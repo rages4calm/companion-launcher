@@ -63,9 +63,27 @@ Closing the launcher only disposes process handles. It does not kill the game. C
 an adapter-owned setup process stops that child tree, drains output and reports cancellation;
 staging/validation/commit remain the adapter's responsibility.
 
+## Updates (optional)
+
+`Companion.Launcher.Updates` has no GUI or engine dependency and no dependency on the core.
+An adapter that also implements `IUpdatableGame` gets an `UpdateService` in either shell.
+The updater reads the GitHub releases API, picks the highest semver release with this
+platform's zip, and downloads only over HTTPS from GitHub hosts (re-checked after redirects).
+The zip must match the asset's `digest` or a `.sha256` sidecar (both must agree when both exist).
+
+Installation is side by side: the verified zip is unpacked in a work folder beside the install,
+checked (no absolute/`..` paths, no duplicates, bounded size, launcher present), renamed into
+place as `v<version>`, then the adapter's `MigrateInstall` hook copies install-local files
+(it reads the old folder and writes only the new one). A marker records the source and
+`companion-current.json` beside the version folders is replaced atomically. Any failure up to
+and including that switch deletes the new folder and restores the pointer. The user data root
+is never written or deleted; the previous version remains as a fallback until the player removes
+it. The new version's first start consumes the marker and reports the result. Preferences
+(`updates.json`) live under the adapter's data folder, which must be outside the install.
+
 ## Versions
 
-Shared packages are pinned to 0.2.0. Consumers include exact-version
+Shared packages are pinned to 0.3.0. Consumers include exact-version
 NuGet references and a restore lock file. Fixes are implemented here, tested with consumers,
 packed as a new version and deliberately adopted. Do not silently overwrite an installed
 game's launcher merely because a shared package changed.

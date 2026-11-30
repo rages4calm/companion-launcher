@@ -79,6 +79,55 @@ EarthBound's existing achievement document is not assumed to have this schema. A
 adapter can translate its established records into `AchievementSnapshot` read-only rather
 than rewriting earned dates, converting saves or moving profile paths.
 
+## 5. Updates (optional)
+
+Implement `IUpdatableGame` on the same adapter class to get the Updates page in both shells.
+Games that do not implement it are unchanged. Stamp the launcher with its release version
+(`<Version>1.4.0</Version>` in the project, or override `CurrentVersion`).
+
+```csharp
+using Companion.Launcher.Updates;
+
+public sealed class GameAdapter : JsonGameAdapterBase, IUpdatableGame
+{
+    public UpdateSource UpdateSource { get; } = new("my-org", "my-game-releases",
+        new Dictionary<string, string>
+        {
+            ["windows-x64"] = "my-game-{version}-windows-x64.zip",
+            ["linux-x64"] = "my-game-{version}-linux-x64.zip",
+        },
+        launcherPath: "my-game.Companion.exe")
+    {
+        // Test hook only: a releases JSON at a file:, loopback or other HTTPS URL.
+        FeedOverride = Environment.GetEnvironmentVariable("MY_GAME_UPDATE_FEED") is { Length: > 0 } feed ? new Uri(feed) : null,
+    };
+
+    // Outside the install folder: update preferences (opt-out, skipped version) live here.
+    public string UpdateDataDirectory => Path.Combine(DataRoot, Definition.Id);
+
+    // Only for files the game keeps inside its install folder. Data in the user data root needs nothing.
+    public void MigrateInstall(UpdateMigrationContext context)
+    {
+        context.CarryFile("portable.ini", replacePackaged: true);
+        context.CarryDirectory("screenshots");
+    }
+}
+```
+
+Publish each release as a GitHub release tagged with a semantic version (`v1.4.0`), with one zip
+per platform named by the pattern. GitHub's asset `digest` is used when present; otherwise also
+upload `<zip>.sha256` (`sha256sum` format). A release with neither is refused. The zip may contain
+one top folder (it is stripped) and must contain `launcherPath`. Set `IncludePrereleases` to offer
+pre-releases. Ship releases inside a per-game folder (for example `Games/My Game/v1.4.0/`) because
+the next version is created beside the running one; `companion-current.json` in that folder names
+the current version for stubs or scripts. The hook may only read the old install and write the new
+one; throwing from it rolls the update back. Never put saves or settings in a place the hook must
+move: keep them in the user data root, which every version shares.
+
+Shells construct `UpdateService` automatically. Tests or integrations can pass their own
+(`new LauncherForm(controller, service)` / `new CompanionView(controller, launches, service)`),
+for example with a fake `HttpMessageHandler` or `InstallOptions` for shortcut folders.
+
 ## Existing projects: deliberate migration later
 
 - EarthBound: native binary/INI settings, Redux assets and seed rules remain in its adapter.
@@ -91,7 +140,7 @@ then replace only the intended launcher after the owner requests that migration.
 
 ## Verification
 
-`scripts/build.ps1` runs core/process, generator and real Windows interaction checks,
+`scripts/build.ps1` runs core/process/updater, generator and real Windows interaction checks,
 renders the demo, proves two consumers use pinned packages, and exports source/packages.
 Use `-AchievementSdk "../CompanionAchievements"` after building that sibling's synthetic
 host to also validate the native-written progress with the managed achievement reader.

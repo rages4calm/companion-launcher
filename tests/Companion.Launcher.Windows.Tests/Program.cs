@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.IO.Compression;
 using Companion.Launcher.Core;
+using Companion.Launcher.Updates;
 using Companion.Launcher.Windows;
 
 namespace Companion.Launcher.Windows.Tests;
@@ -96,6 +98,7 @@ internal static class Program
             results.Add(new { name = "setup-success-updates-readiness", passed = true, setupCalls = adapter.SetupStarted });
 
             form.Hide();
+            results.Add(UpdatesPage(Path.Combine(data, "updates"), output));
             var report = new { passed = true, cases = results.Count, results, dataRoot = data, noExistingGameData = true };
             File.WriteAllText(Path.Combine(output, "integration.json"), JsonSerializer.Serialize(report, JsonOptions));
             Console.WriteLine(JsonSerializer.Serialize(new { passed = true, cases = results.Count, report = Path.Combine(output, "integration.json") }));
@@ -107,6 +110,70 @@ internal static class Program
             Console.Error.WriteLine(error);
             return 1;
         }
+    }
+
+    /// <summary>Drives the real Updates page against a local file feed: check, notes, opt-out, install and the restart offer.</summary>
+    private static object UpdatesPage(string root, string output)
+    {
+        var install = Path.Combine(root, "Games", "Probe", "v1.0.0");
+        var userData = Path.Combine(root, "UserData");
+        Directory.CreateDirectory(install);
+        File.WriteAllText(Path.Combine(install, "Probe.Companion.exe"), "old launcher");
+        Directory.CreateDirectory(Path.Combine(userData, "settings"));
+        var save = Path.Combine(userData, "ui-probe", "saves", "slot1.sav");
+        Directory.CreateDirectory(Path.GetDirectoryName(save)!);
+        File.WriteAllBytes(save, RandomNumberGenerator.GetBytes(2048));
+        var saveHash = Hash(save);
+        var zip = Path.Combine(root, "probe-1.1.0.zip");
+        using (var archive = ZipFile.Open(zip, ZipArchiveMode.Create))
+        {
+            using (var writer = new StreamWriter(archive.CreateEntry("probe-1.1.0/Probe.Companion.exe").Open())) writer.Write("new launcher");
+            using (var writer = new StreamWriter(archive.CreateEntry("probe-1.1.0/engine.bin").Open())) writer.Write("new engine");
+        }
+        var platform = UpdatePlatform.Current ?? throw new InvalidOperationException("Unsupported test platform.");
+        var asset = $"probe-1.1.0-{platform}.zip";
+        var feed = Path.Combine(root, "feed.json");
+        File.WriteAllText(feed, JsonSerializer.Serialize(new[] { new Dictionary<string, object> {
+            ["tag_name"] = "v1.1.0", ["name"] = "Probe 1.1.0", ["draft"] = false, ["prerelease"] = false, ["body"] = "## What's new\n* Synthetic notes",
+            ["assets"] = new[] { new Dictionary<string, object> { ["name"] = asset, ["size"] = new FileInfo(zip).Length,
+                ["browser_download_url"] = new Uri(zip).AbsoluteUri, ["digest"] = "sha256:" + Hash(zip) } } } }));
+        var source = new UpdateSource("owner", "probe", new Dictionary<string, string> { [platform] = "probe-{version}-" + platform + ".zip" }, "Probe.Companion.exe")
+        { FeedOverride = new Uri(feed) };
+        var adapter = new UpdatableProbeAdapter(Path.Combine(userData, "settings"), Path.Combine(AppContext.BaseDirectory, "Engine", "SampleEngine.exe"),
+            source, Path.Combine(userData, "ui-probe"), install);
+        var service = new UpdateService(adapter, null, platform) { InstallOptions = new() { ShortcutDirectories = Array.Empty<string>() } };
+        using var form = new LauncherForm(new LauncherController(adapter), service)
+        { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-32000, -32000) };
+        form.Show();
+        PumpUntil(() => Navigation(form, "Updates").Text.Contains("1.1.0"), "The start-up check did not announce the new version on the Updates button.");
+        Navigation(form, "Updates").PerformClick();
+        Require(Descendants(form).OfType<TextBox>().Single(box => box.Name == "update.notes").Text.Contains("Synthetic notes"), "Release notes were not shown.");
+        var optOut = Descendants(form).OfType<CheckBox>().Single(box => box.Name == "update.check-on-start");
+        optOut.Checked = false;
+        Require(!UpdatePreferences.Load(adapter.UpdateDataDirectory).CheckOnStart, "Opting out was not stored under the data root.");
+        Action(form, "Check again").PerformClick();
+        PumpUntil(() => HasAction(form, "Download and install"), "Check again did not offer the update.");
+        Capture(form, Path.Combine(output, "updates-available.png"));
+        Action(form, "Download and install").PerformClick();
+        PumpUntil(() => HasAction(form, "Restart now"), "Installing did not finish with a restart offer.");
+        var target = Path.Combine(root, "Games", "Probe", "v1.1.0");
+        Require(File.ReadAllText(Path.Combine(target, "Probe.Companion.exe")) == "new launcher" && File.ReadAllText(Path.Combine(target, "engine.bin")) == "new engine",
+            "The new version was not installed side by side.");
+        Require(File.ReadAllText(Path.Combine(install, "Probe.Companion.exe")) == "old launcher" && Hash(save) == saveHash, "The previous version or player data changed.");
+        Require(VisibleStatus(form, "Installed and verified 1.1.0"), "The install result was not shown.");
+        Capture(form, Path.Combine(output, "updates-installed.png"));
+        form.Hide();
+        service.Dispose();
+        return new { name = "updates-page-check-install-restart-offer", passed = true, newDirectory = target };
+    }
+
+    private static void Capture(Form form, string path)
+    {
+        form.PerformLayout();
+        Application.DoEvents();
+        using var bitmap = new Bitmap(form.Width, form.Height);
+        form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, form.Size));
+        bitmap.Save(path, System.Drawing.Imaging.ImageFormat.Png);
     }
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
@@ -148,7 +215,7 @@ internal static class Program
     }
 }
 
-internal sealed class ProbeAdapter : JsonGameAdapterBase
+internal class ProbeAdapter : JsonGameAdapterBase
 {
     private readonly string engine;
     public bool Ready { get; set; } = true;
@@ -208,4 +275,13 @@ internal sealed class ProbeAdapter : JsonGameAdapterBase
         }
         catch (OperationCanceledException) { SetupCancelled++; throw; }
     }
+}
+
+internal sealed class UpdatableProbeAdapter(string root, string engine, UpdateSource source, string updateData, string install)
+    : ProbeAdapter(root, engine), IUpdatableGame
+{
+    public UpdateSource UpdateSource => source;
+    public string UpdateDataDirectory => updateData;
+    public string? CurrentVersion => "1.0.0";
+    public string InstallDirectory => install;
 }

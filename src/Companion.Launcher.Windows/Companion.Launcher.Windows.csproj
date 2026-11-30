@@ -5,7 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <PackageId>Companion.Launcher.Windows</PackageId>
-    <Version>0.2.0</Version>
+    <Version>0.3.0</Version>
     <Authors>Carl Prewitt Jr.</Authors>
     <Description>Reusable Windows Companion launcher shell with per-game adapters.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
@@ -15,6 +15,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Companion.Launcher.Core/Companion.Launcher.Core.csproj" />
+    <ProjectReference Include="../Companion.Launcher.Updates/Companion.Launcher.Updates.csproj" />
     <None Include="../../README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
 </Project>

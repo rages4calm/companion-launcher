@@ -8,7 +8,7 @@ import json
 import re
 from pathlib import Path
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -32,7 +32,8 @@ def create(game_id: str, title: str, output: Path, feed: Path, platform: str = "
         raise ValueError("platform must be windows, desktop or android")
     required = ["Companion.Launcher.Core", "Companion.Launcher.Windows" if platform == "windows" else "Companion.Launcher.Avalonia"]
     if platform == "android": required.append("Companion.Launcher.Android")
-    for package in required:
+    # The shells depend on the updater package; it must be on the same feed even for games that do not opt in.
+    for package in required + ["Companion.Launcher.Updates"]:
         if not (feed / f"{package}.{VERSION}.nupkg").is_file():
             raise ValueError(f"missing pinned package {package} {VERSION}; run scripts/build.ps1 first")
     qid, qtitle = json.dumps(game_id), json.dumps(title, ensure_ascii=True)
@@ -106,6 +107,7 @@ public sealed class GameAdapter : JsonGameAdapterBase
     }}
 
     // Optional: declare HasSetup/HasAchievements/CanResume and implement those adapter methods.
+    // Optional: implement Companion.Launcher.Updates.IUpdatableGame for verified side-by-side self-update.
     // Existing games must preserve their released save/settings paths instead of adopting new ones blindly.
 }}
 ''',

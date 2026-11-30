@@ -17,9 +17,9 @@ adapter. Built from the Companion launcher used by EarthBound and Zelda ports.
 | macOS | Avalonia desktop shell | .NET 8; Intel or Apple Silicon |
 | Android | Avalonia single-view host + activity bridge | Android 8/API 26+; ARM64 or x64; .NET 10 Android workload to build |
 
-Version **0.2.0** adds the portable host alongside Windows Forms. Windows users
-keep the same launcher interface. Every host uses the same core settings and
-achievement contracts. Existing game installations are not migrated by this SDK.
+Version **0.3.0** adds an optional, verified self-updater (see below). Version 0.2.0
+added the portable host alongside Windows Forms. Every host uses the same core
+settings and achievement contracts. Existing game installations are not migrated by this SDK.
 See [platform details and testing limits](PLATFORMS.md).
 
 ## Run an example
@@ -58,6 +58,7 @@ or GitHub Packages. Pack them first, or use project references while developing:
 
 ```sh
 dotnet pack src/Companion.Launcher.Core -c Release -o packages
+dotnet pack src/Companion.Launcher.Updates -c Release -o packages
 dotnet pack src/Companion.Launcher.Avalonia -c Release -o packages
 # Windows Forms consumers also need Companion.Launcher.Windows.
 # Android consumers also need Companion.Launcher.Android (Android workload required).
@@ -78,9 +79,30 @@ Common behavior includes:
 - Optional cancellable setup and quick-save resume, only when the game supplies them.
 - Read-only achievement browsing with earned/locked indicators and counter progress.
 - Compact touch navigation on handhelds and a familiar desktop layout.
+- Optional self-update from GitHub releases with mandatory SHA-256 verification,
+  side-by-side install and rollback, only for games that opt in.
 
 [Adapter guide](ADAPTER-GUIDE.md) explains the integration boundary.
 [Architecture](ARCHITECTURE.md) explains persistence and process lifetime.
+
+## Updates
+
+A game opts in by implementing `IUpdatableGame` (package `Companion.Launcher.Updates`)
+on its adapter. Both shells then show an Updates page: check, read the release notes,
+download with progress, verify, install beside the current version and restart. Nothing
+is installed without the player's action, and an optional start-up check only announces.
+
+- Releases come from one GitHub repository; each platform has its own zip asset name
+  with a `{version}` placeholder. The highest semantic version wins.
+- Every download must match the asset's GitHub `digest` or a `<asset>.sha256` sidecar.
+  A release with neither is refused. Only HTTPS to GitHub is allowed.
+- The new version unpacks to `v<version>` beside the current folder. The game's migration
+  hook can copy install-local files; settings and saves in the user data root are shared
+  and never deleted. Any failure removes the new folder and leaves the current one as it was.
+- "Skip this version" and the start-up check opt-out live in `updates.json` under the
+  launcher's data root. No telemetry. Android does not use zip self-update.
+
+See [the adapter guide](ADAPTER-GUIDE.md#5-updates-optional) for the opt-in code.
 
 ## Achievements
 

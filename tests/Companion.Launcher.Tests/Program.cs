@@ -140,7 +140,9 @@ using (var child = Process.GetProcessById(independentId))
     child.Kill(entireProcessTree: true);
     await child.WaitForExitAsync();
 }
-Console.WriteLine(JsonSerializer.Serialize(new { passed = true, checks, data = temporary }));
+var updaterChecks = await UpdaterTests.RunAsync(temporary);
+checks += updaterChecks;
+Console.WriteLine(JsonSerializer.Serialize(new { passed = true, checks, updaterChecks, data = temporary }));
 return 0;
 
 class TestAdapter : JsonGameAdapterBase

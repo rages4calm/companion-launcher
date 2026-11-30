@@ -1,0 +1,127 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+
+namespace Companion.Launcher.Updates;
+
+/// <summary>The player's update choices, stored as <c>updates.json</c> under <see cref="IUpdatableGame.UpdateDataDirectory"/>.</summary>
+public sealed record UpdatePreferences(bool CheckOnStart, string? SkippedVersion)
+{
+    public const string FileName = "updates.json";
+
+    public static UpdatePreferences Load(string directory, bool checkOnStartByDefault = true)
+    {
+        try
+        {
+            var path = Path.Combine(directory, FileName);
+            if (!File.Exists(path)) return new(checkOnStartByDefault, null);
+            using var document = JsonDocument.Parse(File.ReadAllText(path));
+            var root = document.RootElement;
+            var check = root.TryGetProperty("checkOnStart", out var value) && value.ValueKind is JsonValueKind.True or JsonValueKind.False ? value.GetBoolean() : checkOnStartByDefault;
+            var skipped = root.TryGetProperty("skippedVersion", out var skip) && skip.ValueKind == JsonValueKind.String && SemanticVersion.TryParse(skip.GetString(), out var version) ? version.ToString() : null;
+            return new(check, skipped);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { return new(checkOnStartByDefault, null); }
+    }
+
+    /// <summary>Atomic write (temporary file + replace) so a crash cannot leave a half-written file.</summary>
+    public void Save(string directory)
+    {
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, FileName);
+        var temporary = path + "." + Guid.NewGuid().ToString("N")[..8] + ".tmp";
+        File.WriteAllText(temporary, JsonSerializer.Serialize(new { checkOnStart = CheckOnStart, skippedVersion = SkippedVersion }, new JsonSerializerOptions { WriteIndented = true }) + "\n", new UTF8Encoding(false));
+        File.Move(temporary, path, overwrite: true);
+    }
+}
+
+/// <summary>
+/// What a shell needs: check (manually or quietly at start), skip, opt out, download + verify + install, and the
+/// new version's first-start report. Never installs without an explicit call from the player's action.
+/// </summary>
+public sealed class UpdateService : IDisposable
+{
+    private readonly UpdateClient client;
+
+    /// <summary>Uses the running platform (<see cref="UpdatePlatform.Current"/>).</summary>
+    public UpdateService(IUpdatableGame game, HttpMessageHandler? handler = null) : this(game, handler, UpdatePlatform.Current) { }
+
+    /// <param name="game">The opted-in game adapter.</param>
+    /// <param name="handler">Optional HTTP transport (tests pass a fake).</param>
+    /// <param name="platform">Platform ID to update, or null where zip self-update does not apply.</param>
+    public UpdateService(IUpdatableGame game, HttpMessageHandler? handler, string? platform)
+    {
+        Game = game ?? throw new ArgumentNullException(nameof(game));
+        Source = game.UpdateSource ?? throw new ArgumentException("The game did not declare an update source.", nameof(game));
+        Platform = platform;
+        CurrentVersion = SemanticVersion.TryParse(game.CurrentVersion, out var version) ? version : null;
+        client = new UpdateClient(Source, handler);
+        Preferences = UpdatePreferences.Load(game.UpdateDataDirectory, Source.CheckOnStartByDefault);
+    }
+
+    public IUpdatableGame Game { get; }
+    public UpdateSource Source { get; }
+    public string? Platform { get; }
+    public SemanticVersion? CurrentVersion { get; }
+    public UpdatePreferences Preferences { get; private set; }
+    /// <summary>Install options for integrations and tests (shortcut folders, failure injection).</summary>
+    public UpdateInstallOptions InstallOptions { get; init; } = new();
+
+    /// <summary>Whether this platform has published builds at all (shells hide the page otherwise).</summary>
+    public bool PlatformPublished => Platform is not null && Source.AssetPatterns.ContainsKey(Platform);
+
+    /// <summary>Null when this install can update itself; otherwise the reason to show.</summary>
+    public string? CannotInstallReason => UpdateInstaller.CannotSelfUpdateReason(Game, Platform);
+
+    public async Task<UpdateCheck> CheckAsync(CancellationToken cancel = default)
+    {
+        if (Platform is null || !PlatformPublished) return new(CurrentVersion, null);
+        return new(CurrentVersion, await client.FetchLatestAsync(Platform, cancel).ConfigureAwait(false));
+    }
+
+    /// <summary>
+    /// The start-up check: returns a newer, not-skipped release, or null. Does nothing (no request at all) when the
+    /// player opted out. Errors are swallowed: offline or rate-limited simply means no notice.
+    /// </summary>
+    public async Task<UpdateCheck?> QuietCheckAsync(CancellationToken cancel = default)
+    {
+        if (!Preferences.CheckOnStart || !PlatformPublished) return null;
+        try
+        {
+            var check = await CheckAsync(cancel).ConfigureAwait(false);
+            return check.IsNewer && !IsSkipped(check.Latest!) ? check : null;
+        }
+        catch (Exception error) when (error is UpdateException or IOException or HttpRequestException or OperationCanceledException) { return null; }
+    }
+
+    public bool IsSkipped(UpdateRelease release) =>
+        Preferences.SkippedVersion is { } skipped && SemanticVersion.TryParse(skipped, out var version) && release.Version <= version;
+
+    /// <summary>Hide this version (and older) from the start-up notice. A later release is offered again.</summary>
+    public void SkipVersion(SemanticVersion version) => Save(Preferences with { SkippedVersion = version.ToString() });
+
+    public void SetCheckOnStart(bool enabled) => Save(Preferences with { CheckOnStart = enabled });
+
+    private void Save(UpdatePreferences next)
+    {
+        next.Save(Game.UpdateDataDirectory);
+        Preferences = next;
+    }
+
+    /// <summary>Downloads, verifies and installs beside the current version. Call only from the player's explicit action.</summary>
+    public Task<UpdateInstallResult> DownloadAndInstallAsync(UpdateRelease release, IProgress<UpdateProgress>? progress = null, CancellationToken cancel = default)
+    {
+        if (CannotInstallReason is { } reason) throw new UpdateException(reason);
+        if (CurrentVersion is not null && !(release.Version > CurrentVersion)) throw new UpdateException("That version is not newer than this one.");
+        return UpdateInstaller.DownloadAndInstallAsync(Game, release, client, progress, InstallOptions, cancel);
+    }
+
+    /// <summary>The first-start report of a freshly installed version, or null.</summary>
+    public UpdateFinish? FinishPending() => UpdateInstaller.FinishPending(Game.InstallDirectory);
+
+    /// <summary>Starts the newly installed launcher. The caller then closes the current one.</summary>
+    public static Process? StartInstalledLauncher(UpdateInstallResult result) =>
+        Process.Start(new ProcessStartInfo(result.Launcher) { WorkingDirectory = result.NewDirectory, UseShellExecute = false });
+
+    public void Dispose() => client.Dispose();
+}

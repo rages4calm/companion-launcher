@@ -32,7 +32,7 @@ def verify() -> dict:
         (output / "build.log").write_text(log, encoding="utf-8")
         lock = json.loads((output / "packages.lock.json").read_text(encoding="utf-8"))
         dependencies = next(iter(lock["dependencies"].values()))
-        for package in ("Companion.Launcher.Core", "Companion.Launcher.Windows"):
+        for package in ("Companion.Launcher.Core", "Companion.Launcher.Windows", "Companion.Launcher.Updates"):
             if dependencies[package]["resolved"] != VERSION:
                 raise RuntimeError("consumer did not resolve the exact shared package")
         assets = json.loads((output / "obj" / "project.assets.json").read_text(encoding="utf-8"))
@@ -48,7 +48,7 @@ def verify() -> dict:
         if (proof / "data").exists():
             raise RuntimeError("read-only smoke unexpectedly wrote settings")
         projects.append({"gameId": game_id, "project": str(output), "builtFromPackages": True,
-                         "packageVersions": {name: dependencies[name]["resolved"] for name in ("Companion.Launcher.Core", "Companion.Launcher.Windows")},
+                         "packageVersions": {name: dependencies[name]["resolved"] for name in ("Companion.Launcher.Core", "Companion.Launcher.Windows", "Companion.Launcher.Updates")},
                          "renderedPages": result["pageCount"], "gameLaunched": False, "settingsApplied": False})
     packages = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (ROOT / "packages").glob(f"*.{VERSION}.nupkg")}
     receipt = {"passed": True, "launcherVersion": VERSION, "packages": packages, "consumers": projects}

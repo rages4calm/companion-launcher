@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Companion.Launcher.Core;
+using Companion.Launcher.Updates;
 
 namespace Companion.Launcher.Windows;
 
@@ -26,10 +27,33 @@ public sealed class LauncherForm : Form
     private string currentPage = "play";
     private Exception? pageError;
     private bool syncingProfile;
+    private readonly UpdateService? updates;
+    private readonly bool ownsUpdates;
+    private UpdateCheck? updateCheck;
+    private UpdateInstallResult? updateInstalled;
+    private CancellationTokenSource? updateOperation;
+    private string? updateMessage;
+    private bool updateMessageError;
+    private Label? updateDetail;
+    private ProgressBar? updateProgress;
+    private Button? updateInstallButton;
 
-    public LauncherForm(LauncherController controller)
+    public LauncherForm(LauncherController controller) : this(controller, null) { }
+
+    /// <param name="controller">The game's launcher controller.</param>
+    /// <param name="updateService">
+    /// Optional updater. When null and the adapter implements <see cref="IUpdatableGame"/>, one is created.
+    /// Games that do not opt in get no Updates page.
+    /// </param>
+    public LauncherForm(LauncherController controller, UpdateService? updateService)
     {
         this.controller = controller ?? throw new ArgumentNullException(nameof(controller));
+        if (updateService is not null) updates = updateService;
+        else if (controller.Adapter is IUpdatableGame updatable)
+        {
+            try { updates = new UpdateService(updatable); ownsUpdates = true; }
+            catch (Exception error) when (error is ArgumentException or InvalidOperationException) { updates = null; }
+        }
         palette = new LauncherPalette(controller.Definition.Theme);
         sections = controller.Definition.Options.Select(option => option.Section).Distinct(StringComparer.Ordinal).ToList();
         Text = controller.Definition.Title.Contains("Companion", StringComparison.OrdinalIgnoreCase)
@@ -68,6 +92,7 @@ public sealed class LauncherForm : Form
         foreach (var section in sections) AddNavigation("section:" + section, section);
         if (controller.Definition.HasAchievements) AddNavigation("achievements", "Achievements");
         if (controller.Definition.HasSetup) AddNavigation("setup", "Game setup");
+        if (updates is { PlatformPublished: true }) AddNavigation("updates", "Updates");
 
         var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Padding = new Padding(32, 20, 28, 8), BackColor = palette.Background };
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 60));
@@ -125,6 +150,7 @@ public sealed class LauncherForm : Form
         gameTimer.Tick += (_, _) => RefreshRunningGames();
         gameTimer.Start();
         FormClosing += HandleClosing;
+        if (updates is { PlatformPublished: true }) Shown += async (_, _) => await StartUpdatesAsync();
     }
 
     private void AddNavigation(string key, string title)
@@ -146,6 +172,9 @@ public sealed class LauncherForm : Form
         page.Controls.Clear();
         playButton = resumeButton = null;
         readinessLabel = null;
+        updateDetail = null;
+        updateProgress = null;
+        updateInstallButton = null;
         foreach (var entry in navigationButtons)
         {
             entry.Value.BackColor = entry.Key == key ? palette.Surface : palette.Rail;
@@ -157,6 +186,7 @@ public sealed class LauncherForm : Form
             if (key == "play") BuildPlayPage();
             else if (key == "achievements") BuildAchievementsPage();
             else if (key == "setup") BuildSetupPage();
+            else if (key == "updates") BuildUpdatesPage();
             else BuildOptionsPage(key[8..]);
         }
         catch (Exception error) { ShowPageError(error); }
@@ -392,6 +422,183 @@ public sealed class LauncherForm : Form
         }
     }
 
+    // ---------- updates (only for adapters that implement IUpdatableGame) ----------
+
+    private async Task StartUpdatesAsync()
+    {
+        var service = updates!;
+        try
+        {
+            if (service.FinishPending() is { } finished)
+                Notify(finished.PreviousStillPresent
+                    ? $"Updated to {finished.Version}. Your settings and saves came along; the previous version stays in {finished.PreviousDirectory} until you remove it."
+                    : $"Updated to {finished.Version}. Your settings and saves came along.");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        var quiet = await service.QuietCheckAsync();
+        if (quiet?.Latest is not { } latest || IsDisposed) return;
+        updateCheck ??= quiet;
+        if (navigationButtons.TryGetValue("updates", out var button))
+        {
+            button.Text = "Updates · " + latest.Version;
+            button.AccessibleDescription = $"Version {latest.Version} is available";
+        }
+        if (currentPage == "updates") ShowPage("updates");
+        else if (status.ForeColor != palette.Error) Notify($"Version {latest.Version} is available. Open Updates to read what's new.");
+    }
+
+    private bool CanInstallUpdate(out string? reason)
+    {
+        reason = updates?.CannotInstallReason;
+        if (reason is null && runningGames.Count > 0) reason = "Close the game before updating.";
+        if (reason is null && setupCancellation is not null) reason = "Wait for setup to finish before updating.";
+        if (reason is null && controller.HasChanges) reason = "Apply or revert your settings before updating.";
+        return reason is null && updateOperation is null && updateInstalled is null && updateCheck?.IsNewer == true;
+    }
+
+    private void BuildUpdatesPage()
+    {
+        var service = updates!;
+        Heading("Updates", "Nothing is downloaded or installed until you choose to.");
+        page.Controls.Add(palette.Label("This version: " + (service.CurrentVersion?.ToString() ?? "unknown"), 12));
+        var latest = updateCheck?.Latest;
+        var skipped = latest is not null && service.IsSkipped(latest);
+        string summary;
+        Color color;
+        if (updateInstalled is { } installed) { summary = $"Version {installed.Version} is installed. Restart to start using it."; color = palette.Success; }
+        else if (updateCheck is null) { summary = "Check to see whether a newer version is available."; color = palette.Muted; }
+        else if (latest is null) { summary = "No release for this computer was found."; color = palette.Muted; }
+        else if (updateCheck.IsNewer) { summary = $"Version {latest.Version} is available · {Megabytes(latest.Package.Size)} download" + (skipped ? " · you skipped this version" : ""); color = palette.Accent; }
+        else { summary = $"You have the latest version ({updateCheck.Current})."; color = palette.Success; }
+        var heading = palette.Label(summary, 13, color);
+        heading.Font = LauncherPalette.Font(13, FontStyle.Bold);
+        heading.Name = "update.summary";
+        page.Controls.Add(heading);
+        if (latest is not null && updateInstalled is null)
+        {
+            page.Controls.Add(palette.Label(latest.Title, 11, palette.Muted));
+            var notes = new TextBox
+            {
+                Name = "update.notes", Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, WordWrap = true, Height = 190,
+                Text = latest.Notes.Length == 0 ? "This release has no notes." : latest.Notes.Replace("\n", Environment.NewLine),
+                BackColor = palette.Surface, ForeColor = palette.Text, BorderStyle = BorderStyle.None, Font = LauncherPalette.Font(10),
+                AccessibleName = "What's new in this release", Margin = new Padding(0, 0, 0, 10)
+            };
+            page.Controls.Add(notes);
+        }
+        updateDetail = palette.Label(updateMessage ?? "", 10, updateMessageError ? palette.Error : palette.Muted);
+        updateDetail.Name = "update.detail";
+        page.Controls.Add(updateDetail);
+        updateProgress = new ProgressBar { Height = 14, Visible = updateOperation is not null, Margin = new Padding(0, 4, 0, 10), AccessibleName = "Update progress" };
+        page.Controls.Add(updateProgress);
+        var actions = Actions();
+        if (updateInstalled is not null)
+            actions.Controls.Add(palette.Button("Restart now", RestartIntoUpdate, primary: true, width: 170));
+        else if (updateOperation is not null)
+            actions.Controls.Add(palette.Button("Cancel", () => updateOperation?.Cancel(), width: 120));
+        else
+        {
+            var newer = updateCheck?.IsNewer == true;
+            if (newer)
+            {
+                updateInstallButton = palette.Button("Download and install", () => _ = InstallUpdateAsync(), primary: true, width: 220);
+                actions.Controls.Add(updateInstallButton);
+            }
+            actions.Controls.Add(palette.Button(updateCheck is null ? "Check for updates" : "Check again", () => _ = CheckUpdatesAsync(), primary: !newer, width: 190));
+            if (newer && !skipped) actions.Controls.Add(palette.Button("Skip this version", SkipUpdate, width: 180));
+            if (newer && !CanInstallUpdate(out var reason) && reason is not null) page.Controls.Add(palette.Label(reason, 10, palette.Muted));
+        }
+        var checkOnStart = new CheckBox
+        {
+            Name = "update.check-on-start", Text = "Check for updates when the launcher starts", AutoSize = true, Height = 34,
+            Checked = service.Preferences.CheckOnStart, ForeColor = palette.Text, Margin = new Padding(0, 8, 0, 6)
+        };
+        checkOnStart.CheckedChanged += (_, _) =>
+        {
+            try { service.SetCheckOnStart(checkOnStart.Checked); Notify(checkOnStart.Checked ? "The launcher will check for updates when it starts." : "The launcher will not check for updates on its own."); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Notify("Could not save that choice: " + error.Message, true); }
+        };
+        page.Controls.Add(checkOnStart);
+        page.Controls.Add(palette.Label("Updates install beside this folder as a new version folder. Your settings and saves stay in your user data folder " +
+            "and are never deleted, and this version stays in place as a fallback. Downloads are refused unless they match their published SHA-256 checksum.", 10, palette.Muted));
+    }
+
+    private async Task RunUpdateOperationAsync(Func<CancellationToken, Task> work)
+    {
+        if (updateOperation is not null) return;
+        updateOperation = new CancellationTokenSource();
+        var operation = updateOperation;
+        updateMessage = null;
+        updateMessageError = false;
+        ShowPage("updates");
+        try { await work(operation.Token); }
+        catch (OperationCanceledException) { SetUpdateMessage("Cancelled. Nothing was changed.", false); }
+        catch (UpdateException error) { SetUpdateMessage(error.Message, true); }
+        catch (Exception error) { SetUpdateMessage("The update stopped: " + error.Message, true); }
+        finally
+        {
+            updateOperation = null;
+            operation.Dispose();
+            if (!IsDisposed) { ShowPage(currentPage); }
+        }
+    }
+
+    private void SetUpdateMessage(string message, bool error)
+    {
+        updateMessage = message;
+        updateMessageError = error;
+        Notify(message, error);
+    }
+
+    private Task CheckUpdatesAsync() => RunUpdateOperationAsync(async token =>
+    {
+        if (updateProgress is not null) updateProgress.Style = ProgressBarStyle.Marquee;
+        if (updateDetail is not null) updateDetail.Text = "Checking for a newer version…";
+        updateCheck = await updates!.CheckAsync(token);
+        SetUpdateMessage(updateCheck.IsNewer ? "Read what's new, then choose Download and install." : updateCheck.Latest is null ? "No downloadable release was found." : "Nothing to do.", false);
+    });
+
+    private async Task InstallUpdateAsync()
+    {
+        if (!CanInstallUpdate(out var reason)) { if (reason is not null) Notify(reason, true); return; }
+        var release = updateCheck!.Latest!;
+        await RunUpdateOperationAsync(async token =>
+        {
+            var progress = new Progress<UpdateProgress>(value =>
+            {
+                if (IsDisposed || updateOperation is null || updateProgress is null || updateDetail is null) return;   // a late report must not overwrite the result
+                updateProgress.Style = value.Fraction is null ? ProgressBarStyle.Marquee : ProgressBarStyle.Continuous;
+                if (value.Fraction is { } fraction) updateProgress.Value = (int)(fraction * 100);
+                updateDetail.Text = value.Phase == "Downloading" ? $"Downloading · {Megabytes(value.Done)} of {Megabytes(value.Total)}" : value.Phase + "…";
+            });
+            updateInstalled = await updates!.DownloadAndInstallAsync(release, progress, token);
+            var shortcuts = updateInstalled.Shortcuts.Count == 0 ? "" : $" Updated {updateInstalled.Shortcuts.Count} shortcut{(updateInstalled.Shortcuts.Count == 1 ? "" : "s")}.";
+            SetUpdateMessage($"Installed and verified {release.Version} in {updateInstalled.NewDirectory}.{shortcuts} {string.Join(" ", updateInstalled.Warnings)}".Trim(), false);
+        });
+    }
+
+    private void SkipUpdate()
+    {
+        if (updateCheck?.Latest is not { } latest) return;
+        try
+        {
+            updates!.SkipVersion(latest.Version);
+            if (navigationButtons.TryGetValue("updates", out var button)) button.Text = "Updates";
+            SetUpdateMessage($"Version {latest.Version} will not be announced at start-up. A later version will be.", false);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { SetUpdateMessage("Could not save that choice: " + error.Message, true); }
+        ShowPage("updates");
+    }
+
+    private void RestartIntoUpdate()
+    {
+        if (updateInstalled is null) return;
+        try { UpdateService.StartInstalledLauncher(updateInstalled); Close(); }
+        catch (Exception error) { Notify("Could not start the new version: " + error.Message + " Start it from " + updateInstalled.NewDirectory + ".", true); }
+    }
+
+    private static string Megabytes(long bytes) => bytes < 1048576 ? $"{Math.Max(1, bytes / 1024)} KB" : $"{bytes / 1048576.0:0.0} MB";
+
     private FlowLayoutPanel Actions()
     {
         var actions = new FlowLayoutPanel { Height = 60, WrapContents = true, Margin = new Padding(0, 6, 0, 12), AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
@@ -500,7 +707,7 @@ public sealed class LauncherForm : Form
 
     private void RefreshActions()
     {
-        var busy = setupCancellation is not null;
+        var busy = setupCancellation is not null || updateOperation is not null;
         apply.Enabled = !busy && controller.HasChanges;
         revert.Enabled = !busy && controller.HasChanges;
         profiles.Enabled = !busy && runningGames.Count == 0;
@@ -517,12 +724,14 @@ public sealed class LauncherForm : Form
             if (playButton is not null) playButton.Enabled = launchable;
             if (resumeButton is not null) resumeButton.Enabled = launchable;
         }
+
         catch (Exception error)
         {
             if (playButton is not null) playButton.Enabled = false;
             if (resumeButton is not null) resumeButton.Enabled = false;
             if (readinessLabel is not null) { readinessLabel.Text = error.Message; readinessLabel.ForeColor = palette.Error; }
         }
+        if (updateInstallButton is not null) updateInstallButton.Enabled = CanInstallUpdate(out _);
     }
 
     private void Notify(string message, bool error = false)
@@ -551,6 +760,13 @@ public sealed class LauncherForm : Form
 
     private void HandleClosing(object? sender, FormClosingEventArgs args)
     {
+        if (updateOperation is not null)
+        {
+            updateOperation.Cancel();
+            args.Cancel = true;
+            Notify("Cancelling the update safely. Close the launcher when it has finished.");
+            return;
+        }
         if (setupCancellation is not null)
         {
             setupCancellation.Cancel();
@@ -643,6 +859,8 @@ public sealed class LauncherForm : Form
             gameTimer.Dispose();
             help.Dispose();
             setupCancellation?.Cancel();
+            updateOperation?.Cancel();
+            if (ownsUpdates) updates?.Dispose();
             foreach (var running in runningGames) running.Dispose();
             runningGames.Clear();
         }

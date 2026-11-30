@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Companion.Launcher.Core/Companion.Launcher.Core.csproj" />
+    <ProjectReference Include="../../src/Companion.Launcher.Updates/Companion.Launcher.Updates.csproj" />
     <ProjectReference Include="../../samples/SampleEngine/SampleEngine.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
   <Target Name="CopyFixture" AfterTargets="Build">

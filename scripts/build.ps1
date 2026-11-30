@@ -30,6 +30,8 @@ try {
     $smokeResult = Get-Content -Raw -LiteralPath (Join-Path $smokeOutput 'smoke-test.json') | ConvertFrom-Json
     & dotnet pack src/Companion.Launcher.Core/Companion.Launcher.Core.csproj -c $Configuration -o packages
     if ($LASTEXITCODE -ne 0) { throw 'Core package failed.' }
+    & dotnet pack src/Companion.Launcher.Updates/Companion.Launcher.Updates.csproj -c $Configuration -o packages
+    if ($LASTEXITCODE -ne 0) { throw 'Updates package failed.' }
     & dotnet pack src/Companion.Launcher.Windows/Companion.Launcher.Windows.csproj -c $Configuration -o packages
     if ($LASTEXITCODE -ne 0) { throw 'Windows package failed.' }
     & dotnet pack src/Companion.Launcher.Avalonia/Companion.Launcher.Avalonia.csproj -c $Configuration -o packages
@@ -47,8 +49,9 @@ try {
         launcherVersion = (Get-Content -Raw -LiteralPath VERSION).Trim()
         platform = 'Windows'
         coreAndProcessChecks = $coreResult.checks
+        updaterChecks = $coreResult.updaterChecks
         nativeAchievementInteropTested = [bool]$AchievementSdk
-        generatorTests = 5
+        generatorTests = 6
         windowsInteractionCases = $interactionResult.cases
         windowsInteractionReport = (Join-Path $interactionOutput 'integration.json')
         demoRenderedPages = $smokeResult.pageCount
