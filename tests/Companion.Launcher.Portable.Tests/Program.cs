@@ -9,6 +9,8 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Companion.Launcher.Avalonia;
 using Companion.Launcher.Core;
+using Companion.Launcher.Input;
+using Companion.Launcher.RetroAchievements;
 using Companion.Launcher.Updates;
 using System.IO.Compression;
 using System.Security.Cryptography;
@@ -66,18 +68,17 @@ internal static class Program
         Click("resume"); Until(() => !view.IsBusy);
         using (var receipt = JsonDocument.Parse(File.ReadAllText(adapter.Receipt)))
             Check(receipt.RootElement.GetProperty("arguments").EnumerateArray().Any(value => value.GetString() == "--resume"), "Resume reaches actual process");
-        view.Navigate("achievements"); Pump();
-        Check(window.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == "1 of 3 earned"), "achievement browser uses earned/partial/locked shared data");
-        using (var image = window.CaptureRenderedFrame() ?? throw new Exception("No pixels rendered.")) image.Save(Path.Combine(output, "desktop-achievements.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+        Check(!view.PageIds.Contains("achievements"), "the retired Achievements page is not offered");
+        view.Navigate("section:Audio"); Pump();
         window.Width = 390; window.Height = 760; Pump();
         Check(Control<ComboBox>("navigation").IsVisible, "compact touch navigation shown");
-        Check(Control<ComboBox>("navigation").SelectedIndex == view.PageIds.ToList().IndexOf("achievements"), "compact navigation tracks the displayed page");
-        using (var image = window.CaptureRenderedFrame() ?? throw new Exception("No compact pixels rendered.")) image.Save(Path.Combine(output, "mobile-achievements.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+        Check(Control<ComboBox>("navigation").SelectedIndex == view.PageIds.ToList().IndexOf("section:Audio"), "compact navigation tracks the displayed page");
         view.Navigate("section:Display"); Pump();
         using (var image = window.CaptureRenderedFrame()!) image.Save(Path.Combine(output, "mobile-options.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
         Control<CheckBox>("option:display.integer").IsChecked = true; Pump();
         Check(!view.CanClose, "closing cannot silently lose a draft"); Click("revert"); Check(view.CanClose, "reverted view can close");
         window.Close();
+        checks += KitProbe(output);
         checks += UpdatesProbe(output);
         var result = new { passed = true, checks, platform = System.Runtime.InteropServices.RuntimeInformation.OSDescription, output, syntheticOnly = true };
         File.WriteAllText(Path.Combine(output, "verification.json"), JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true }));
@@ -135,6 +136,96 @@ internal static class Program
         return count;
     }
 
+    /// <summary>
+    /// The 0.4.0 portable pages: Controller (simulated SN30 Pro USB, manual layout, diagram hit test at two sizes,
+    /// Remap with the inline Swap prompt, capture, Apply writes the runtime file) and RetroAchievements against an
+    /// in-process synthetic server. Controllers are simulated, not hardware.
+    /// </summary>
+    static int KitProbe(string output)
+    {
+        var count = 0;
+        void Check(bool condition, string name) { if (!condition) throw new Exception("FAIL: " + name); count++; }
+        var root = Path.Combine(output, "kit");
+        var adapter = new KitAdapter(root);
+        var backend = new SimulatedControllerBackend();
+        var controller = new LauncherController(adapter);
+        var view = new CompanionView(controller, new DesktopLaunchService(), null, backend);
+        var window = new Window { Width = 1120, Height = 900, Content = view };
+        window.Show(); Pump();
+        var session = view.ControllerSession ?? throw new Exception("FAIL: no controller session");
+        T Control<T>(string name) where T : Avalonia.Controls.Control => window.GetVisualDescendants().OfType<T>().Single(control => control.Name == name);
+        bool Has(string name) => window.GetVisualDescendants().OfType<Avalonia.Controls.Control>().Any(control => control.Name == name);
+        bool Says(string words) => window.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text?.Contains(words, StringComparison.Ordinal) == true);
+        void Click(string name) { Control<Button>(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump(); }
+        // The page polls on a DispatcherTimer; headless time does not advance it, so the test polls the same session.
+        void Settle(Func<bool> condition) => Until(() => { session.Poll(); Pump(); return condition(); });
+        void Save(string name) { using var image = window.CaptureRenderedFrame()!; image.Save(Path.Combine(output, name), new Avalonia.Media.Imaging.PngBitmapEncoderOptions()); }
+
+        Check(new[] { "controller", "retroachievements", "saves" }.All(view.PageIds.Contains) && !view.PageIds.Contains("achievements"), "0.4.0 pages offered, retired page absent");
+        view.Navigate("controller"); Pump();
+        Check(Says("SIMULATED CONTROLLERS") && Says("No controller detected"), "empty state and simulated label");
+        var pad = backend.Connect(new ControllerDeviceInfo("sim-1", "Xbox 360 Controller", 0x045e, 0x028e, "0300fa675e0400008e02000014017801", "XBOX360", "usb", Rumble: true));
+        Settle(() => session.SelectedDevice is not null && Says("Uncertain"));
+        pad.Buttons[(int)PhysicalControl.South] = true;
+        Settle(() => session.Pressed.Contains(PhysicalControl.South));
+        Check(session.Label(PhysicalControl.South) == "A", "shared Xbox 360 ID starts with Xbox labels");
+        var layout = Control<ComboBox>("controller.layout");
+        layout.SelectedIndex = layout.Items.Cast<object>().ToList().FindIndex(item => item!.ToString()!.Contains("SN30 Pro USB"));
+        Settle(() => session.Layout.Id == "8bitdo-sn30pro-usb" && Says("Your choice"));
+        Check(session.Label(PhysicalControl.South) == "B" && session.Profile.BindingsFor("snes.b")[0].Control == PhysicalControl.South, "manual layout relabels only");
+        pad.Buttons[(int)PhysicalControl.South] = false; pad.LeftX = 0.7; pad.RightTrigger = 1;
+        Settle(() => session.ProcessedStick(AnalogStick.Left).X > 0.5);
+        Save("portable-controller-sn30.png");
+        pad.LeftX = 0; pad.RightTrigger = 0;
+
+        foreach (var (width, height) in new[] { (900.0, 800.0), (1500.0, 1000.0) })
+        {
+            window.Width = width; window.Height = height; Pump();
+            Settle(() => view.Diagram is { Bounds.Width: > 100 });
+            var diagram = view.Diagram!;
+            var east = diagram.CenterOf(PhysicalControl.East) ?? throw new Exception("FAIL: East not drawn");
+            Check(diagram.ClickAt(east) == PhysicalControl.East, $"diagram hit test at {width}x{height}");
+            Settle(() => Has("controller.editor"));
+        }
+
+        Check(!Control<ComboBox>("binding-choice:snes.a").IsEnabled, "Test mode never edits");
+        Control<RadioButton>("controller.mode.remap").IsChecked = true;
+        Settle(() => Has("binding-choice:snes.a") && Control<ComboBox>("binding-choice:snes.a").IsEnabled);
+        var choice = Control<ComboBox>("binding-choice:snes.a");
+        choice.SelectedIndex = choice.Items.Cast<object>().ToList().FindIndex(item => item!.ToString()!.EndsWith("Bottom face button", StringComparison.Ordinal));
+        Settle(() => Has("conflict.swap"));
+        Save("portable-controller-conflict.png");
+        Click("conflict.swap");
+        Settle(() => session.Profile.BindingsFor("snes.a")[0].Control == PhysicalControl.South);
+        Check(session.Profile.BindingsFor("snes.b")[0].Control == PhysicalControl.East, "inline Swap moved the other action");
+        Click("binding-capture:snes.y");
+        Settle(() => session.Capturing is not null);
+        pad.Buttons[(int)PhysicalControl.RightStickPress] = true;
+        Settle(() => session.Capturing is null && session.Profile.BindingsFor("snes.y")[0].Control == PhysicalControl.RightStickPress);
+        pad.Buttons[(int)PhysicalControl.RightStickPress] = false;
+        Check(controller.HasChanges, "controller edits are a draft");
+        Click("apply");
+        Settle(() => !controller.HasChanges);
+        var runtime = File.ReadAllText(Path.Combine(adapter.ProfileDirectory(controller.Profile), "companion-input.ini"));
+        Check(runtime.Contains("device=045e:028e:xbox-360-controller") && runtime.Contains("action.snes.y=right-stick"), "Apply wrote companion-input.ini");
+
+        view.Navigate("retroachievements"); Pump();
+        Check(Control<TextBox>("ra.password").PasswordChar == '•', "password is masked");
+        Control<TextBox>("ra.user").Text = "player";
+        Control<TextBox>("ra.password").Text = "correct horse";
+        Click("ra.sign-in");
+        Until(() => Has("ra.account"));
+        Check(File.ReadAllText(adapter.TokenPath) == "player\nsynthetic-token\n", "only the token is stored");
+        Click("ra.refresh");
+        Until(() => Has("ra.progress") && Control<TextBlock>("ra.progress").Text!.Contains("1 of 2 earned"));
+        Save("portable-retroachievements.png");
+        Click("ra.sign-out");
+        Check(!File.Exists(adapter.TokenPath) && Has("ra.sign-in"), "sign out removes the token");
+        window.Close();
+        view.Shutdown();
+        return count;
+    }
+
     static void Pump() => Dispatcher.UIThread.RunJobs();
     static void Until(Func<bool> condition)
     {
@@ -153,7 +244,7 @@ sealed class ProbeAdapter(string root) : JsonGameAdapterBase(Game, Profiles2, ro
 {
     public static readonly GameDefinition Game = new("example-trail", "Companion Template", "Synthetic portable probe", new[] {
         new OptionDefinition("display.integer", "Display", "Integer scaling", OptionKind.Boolean, OptionValue.From(true)),
-        new OptionDefinition("volume", "Audio", "Music volume", OptionKind.Integer, OptionValue.From(80), Minimum: 0, Maximum: 100) }, HasSetup: true, HasAchievements: true, CanResume: true);
+        new OptionDefinition("volume", "Audio", "Music volume", OptionKind.Integer, OptionValue.From(80), Minimum: 0, Maximum: 100) }, HasSetup: true, CanResume: true);
     public static readonly ProfileDescriptor[] Profiles2 = { new("original", "Original", "original"), new("challenge", "Challenge", "challenge") };
     public bool FastSetup { get; set; }
     public string Marker => Path.Combine(ProfileDirectory(Profiles[0]), "ready.txt");
@@ -170,8 +261,6 @@ sealed class ProbeAdapter(string root) : JsonGameAdapterBase(Game, Profiles2, ro
         ApplySettings(profile, state.Values, state.Revision);
         File.WriteAllText(Marker, "synthetic-ready");
     }
-    public override AchievementSnapshot ReadAchievements(ProfileDescriptor profile) => AchievementJsonReader.Read(
-        Path.Combine(AppContext.BaseDirectory, "Data", "catalog.json"), Path.Combine(AppContext.BaseDirectory, "Data", "progress.json"), "example-trail", "original");
 }
 
 sealed class UpdatableProbe(string root, UpdateSource source, string updateData, string install) : JsonGameAdapterBase(ProbeAdapter.Game, ProbeAdapter.Profiles2, root), IUpdatableGame
@@ -182,4 +271,57 @@ sealed class UpdatableProbe(string root, UpdateSource source, string updateData,
     public string InstallDirectory => install;
     public override Readiness CheckReady(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values) => new(true, "Ready.");
     public override LaunchPlan BuildLaunchPlan(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values, bool resume) => throw new NotSupportedException();
+}
+
+/// <summary>Synthetic adapter for the 0.4.0 pages. All data lives under the test's own output folder.</summary>
+sealed class KitAdapter : JsonGameAdapterBase, IRetroAchievementsGame, IControllerAwareGame, IGameSaves
+{
+    public static readonly GameDefinition KitGame = new("example-trail", "Companion Template", "Synthetic portable kit probe", new[] {
+        new OptionDefinition("display.integer", "Display", "Integer scaling", OptionKind.Boolean, OptionValue.From(true)),
+        new OptionDefinition("retroachievements.enabled", "RetroAchievements", "Use RetroAchievements", OptionKind.Boolean, OptionValue.From(false)) });
+    public KitAdapter(string root) : base(KitGame, new[] { new ProfileDescriptor("original", "Original", "original") }, root)
+    {
+        Directory.CreateDirectory(ProfileDirectory(Profiles[0]));
+        File.WriteAllText(Path.Combine(ProfileDirectory(Profiles[0]), "config.ini"), "[GamepadMap]\nControls = DpadUp, DpadDown, DpadLeft, DpadRight, Back, Start, B, A, Y, X, L1, R1\n");
+    }
+    public string TokenPath => Path.Combine(DataRoot, "retroachievements.token");
+    public override Readiness CheckReady(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values) => new(true, "Ready.");
+    public override LaunchPlan BuildLaunchPlan(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values, bool resume) => throw new NotSupportedException();
+
+    public string RaClientName => "PortableProbe";
+    public IRaCredentialStore CredentialStore(ProfileDescriptor profile) => new TokenFileStore(TokenPath);
+    public RaGameReference? GameFor(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values) => new("Synthetic", GameId: 7);
+    public HttpMessageHandler? RaHttpHandler { get; } = new SyntheticRa();
+    public Uri? RaEndpoint => new("https://ra.synthetic.invalid/dorequest.php");
+
+    public IReadOnlyList<InputActionDefinition> InputActions { get; } = SnesRecompGamepadMap.SnesActions();
+    public string ControllerConfigurationPath(ProfileDescriptor profile) => Path.Combine(DataRoot, "controllers.json");
+    public ControllerConfiguration? ImportExisting(ProfileDescriptor profile) => null;
+    public void ExportToRuntime(ProfileDescriptor profile, ControllerConfiguration configuration) =>
+        CompanionInputIni.WriteFile(Path.Combine(ProfileDirectory(profile), "companion-input.ini"), configuration, InputActions);
+    public ControllerRuntimeFeatures RuntimeFeatures => new(Vibration: true, StickInversion: true, Sensitivity: true, TriggerDeadzone: true);
+
+    public IReadOnlyList<string> SaveSources(ProfileDescriptor profile) => new[] { Path.Combine(ProfileDirectory(profile), "saves") };
+    public string BackupDirectory(ProfileDescriptor profile) => Path.Combine(ProfileDirectory(profile), "save-backups");
+    public bool BackupBeforePlay => false;
+}
+
+/// <summary>In-process stand-in for retroachievements.org. Nothing leaves the machine.</summary>
+sealed class SyntheticRa : HttpMessageHandler
+{
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var form = (await request.Content!.ReadAsStringAsync(cancellationToken)).Split('&').Select(pair => pair.Split('=', 2)).ToDictionary(pair => pair[0], pair => System.Net.WebUtility.UrlDecode(pair[1]));
+        object reply = form["r"] switch
+        {
+            "login2" when form.GetValueOrDefault("p") == "correct horse" => new { Success = true, User = "player", Token = "synthetic-token", Score = 1, SoftcoreScore = 2 },
+            "login2" => new { Success = false, Error = "Invalid user/password combination." },
+            "patch" => new { Success = true, PatchData = new { ID = 7, Title = "Synthetic", Achievements = new object[] {
+                new { ID = 1, Title = "One", Description = "Synthetic", Points = 5, BadgeName = "1", Flags = 3 },
+                new { ID = 2, Title = "Two", Description = "Synthetic", Points = 5, BadgeName = "2", Flags = 3 } } } },
+            "unlocks" => new { Success = true, UserUnlocks = form["h"] == "1" ? Array.Empty<int>() : new[] { 2 } },
+            _ => new { Success = false, Error = "unknown" },
+        };
+        return new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(reply)) };
+    }
 }

@@ -10,7 +10,7 @@
   <ItemGroup>
     <ProjectReference Include="../../src/Companion.Launcher.Windows/Companion.Launcher.Windows.csproj" />
     <ProjectReference Include="../SampleEngine/SampleEngine.csproj" ReferenceOutputAssembly="false" />
-    <Content Include="Data/*.json" CopyToOutputDirectory="PreserveNewest" />
+    <ProjectReference Include="../PortableDemo.Shared/PortableDemo.Shared.csproj" />
   </ItemGroup>
   <Target Name="CopySyntheticEngine" AfterTargets="Build">
     <ItemGroup><EngineFiles Include="../SampleEngine/bin/$(Configuration)/net8.0/SampleEngine*" /></ItemGroup>

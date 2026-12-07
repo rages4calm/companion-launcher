@@ -5,7 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <PackageId>Companion.Launcher.Windows</PackageId>
-    <Version>0.3.0</Version>
+    <Version>0.4.0</Version>
     <Authors>Carl Prewitt Jr.</Authors>
     <Description>Reusable Windows Companion launcher shell with per-game adapters.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
@@ -16,6 +16,11 @@
   <ItemGroup>
     <ProjectReference Include="../Companion.Launcher.Core/Companion.Launcher.Core.csproj" />
     <ProjectReference Include="../Companion.Launcher.Updates/Companion.Launcher.Updates.csproj" />
+    <ProjectReference Include="../Companion.Launcher.RetroAchievements/Companion.Launcher.RetroAchievements.csproj" />
+    <ProjectReference Include="../Companion.Launcher.Input/Companion.Launcher.Input.csproj" />
+    <ProjectReference Include="../Companion.Launcher.RetroAchievements/Companion.Launcher.RetroAchievements.csproj" />
+    <ProjectReference Include="../Companion.Launcher.Input/Companion.Launcher.Input.csproj" />
     <None Include="../../README.md" Pack="true" PackagePath="/" />
+    <InternalsVisibleTo Include="Companion.Launcher.Windows.Tests" />
   </ItemGroup>
 </Project>

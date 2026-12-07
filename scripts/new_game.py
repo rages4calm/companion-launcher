@@ -8,7 +8,7 @@ import json
 import re
 from pathlib import Path
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -32,7 +32,9 @@ def create(game_id: str, title: str, output: Path, feed: Path, platform: str = "
         raise ValueError("platform must be windows, desktop or android")
     required = ["Companion.Launcher.Core", "Companion.Launcher.Windows" if platform == "windows" else "Companion.Launcher.Avalonia"]
     if platform == "android": required.append("Companion.Launcher.Android")
-    # The shells depend on the updater package; it must be on the same feed even for games that do not opt in.
+    # Every adapter uses the RetroAchievements and controller packages; the shells also depend on the updater,
+    # so all of them must be on the same feed even for games that do not opt in to updates.
+    required += ["Companion.Launcher.Input", "Companion.Launcher.RetroAchievements"]
     for package in required + ["Companion.Launcher.Updates"]:
         if not (feed / f"{package}.{VERSION}.nupkg").is_file():
             raise ValueError(f"missing pinned package {package} {VERSION}; run scripts/build.ps1 first")
@@ -52,6 +54,8 @@ def create(game_id: str, title: str, output: Path, feed: Path, platform: str = "
   <ItemGroup>
     <PackageReference Include="Companion.Launcher.Core" Version="[{VERSION}]" />
     <PackageReference Include="Companion.Launcher.Windows" Version="[{VERSION}]" />
+    <PackageReference Include="Companion.Launcher.Input" Version="[{VERSION}]" />
+    <PackageReference Include="Companion.Launcher.RetroAchievements" Version="[{VERSION}]" />
   </ItemGroup>
 </Project>
 ''',
@@ -78,15 +82,21 @@ internal static class Program
 ''',
         "GameAdapter.cs": f'''using System.Text.Json;
 using Companion.Launcher.Core;
+using Companion.Launcher.Input;
+using Companion.Launcher.RetroAchievements;
 
 // This is the only game-specific layer. Declare settings only when the engine implements them.
-public sealed class GameAdapter : JsonGameAdapterBase
+public sealed class GameAdapter : JsonGameAdapterBase, IRetroAchievementsGame, IControllerAwareGame, IGameSaves
 {{
     private static readonly GameDefinition Game = new(
         {qid}, {qtitle}, "Choose your native game executable to begin.",
-        new[] {{ new OptionDefinition("engine.path", "Game", "Native executable", OptionKind.Text,
-            OptionValue.From(Path.Combine(AppContext.BaseDirectory, "Game", "Game.exe")),
-            "An existing native executable. ROM conversion and engine settings belong in this adapter.") }});
+        new[] {{
+            new OptionDefinition("engine.path", "Game", "Native executable", OptionKind.Text,
+                OptionValue.From(Path.Combine(AppContext.BaseDirectory, "Game", "Game.exe")),
+                "An existing native executable. ROM conversion and engine settings belong in this adapter."),
+            // Shown on the RetroAchievements page. The runtime (rcheevos rc_client) reads it and does the awarding.
+            new OptionDefinition("retroachievements.enabled", "RetroAchievements", "Use RetroAchievements", OptionKind.Boolean,
+                OptionValue.From(false), "The game signs in with the saved token and awards Casual (softcore) achievements while you play.") }});
 
     public GameAdapter(string? dataRoot = null) : base(Game, new[] {{ new ProfileDescriptor("original", "Original", "original") }}, dataRoot ??
         Environment.GetEnvironmentVariable("COMPANION_DATA_ROOT") ??
@@ -106,11 +116,38 @@ public sealed class GameAdapter : JsonGameAdapterBase
         return new(executable, Path.GetDirectoryName(executable)!, Array.Empty<string>());
     }}
 
-    // Optional: declare HasSetup/HasAchievements/CanResume and implement those adapter methods.
-    // Optional: implement Companion.Launcher.Updates.IUpdatableGame for verified side-by-side self-update.
+    // ---- RetroAchievements: the launcher signs in and shows progress; the game's rcheevos client awards unlocks. ----
+    public string RaClientName => {json.dumps(re.sub(r"[^A-Za-z0-9]", "", title.title()) or "Game")} + "Companion";
+    // The runtime reads this two-line file (user, token). The password is never stored.
+    public IRaCredentialStore CredentialStore(ProfileDescriptor profile) => new TokenFileStore(Path.Combine(DataRoot, "retroachievements.token"));
+    // Return the verified ROM's RetroAchievements hash: RomIdentity.Compute(romPath, CopierHeaderRule.Snes512).Md5.
+    // Return null for content with no set (randomizer seeds, translations, mods) so unlocks stay off.
+    public RaGameReference? GameFor(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values) => null;
+
+    // ---- Controllers: positional SNES actions; the runtime reads the files written by ExportToRuntime. ----
+    public IReadOnlyList<InputActionDefinition> InputActions {{ get; }} = SnesRecompGamepadMap.SnesActions();
+    public string ControllerConfigurationPath(ProfileDescriptor profile) => Path.Combine(DataRoot, "controllers.json");
+    public void ExportToRuntime(ProfileDescriptor profile, ControllerConfiguration configuration)
+    {{
+        // snesrecomp runtimes: also write config.ini [GamepadMap] Controls with SnesRecompGamepadMap.Write(...)
+        // through NativeFileStore so existing builds keep working. companion-input.ini carries per-device profiles.
+        CompanionInputIni.WriteFile(Path.Combine(ProfileDirectory(profile), "companion-input.ini"), configuration, InputActions);
+    }}
+    // Point this at the folder holding the game's SDL3 library so the launcher sees controllers exactly as the game does.
+    public IEnumerable<string> Sdl3SearchDirectories => new[] {{ Path.Combine(AppContext.BaseDirectory, "Game") }};
+    // Turn on only what the runtime implements; unimplemented settings stay hidden.
+    public ControllerRuntimeFeatures RuntimeFeatures => new(StickShaping: true);
+
+    // ---- Saves: backed up before every session and restorable from the Saves page. ----
+    public IReadOnlyList<string> SaveSources(ProfileDescriptor profile) => new[] {{ Path.Combine(ProfileDirectory(profile), "saves") }};
+    public string BackupDirectory(ProfileDescriptor profile) => Path.Combine(ProfileDirectory(profile), "save-backups");
+
+    // Optional: IGameTools, IGamePresets, IGameDiagnostics, HasSetup/CanResume, and
+    // Companion.Launcher.Updates.IUpdatableGame for verified side-by-side self-update.
     // Existing games must preserve their released save/settings paths instead of adopting new ones blindly.
 }}
 ''',
+
         "README.md": f'''# {title} Companion
 
 Generated from Companion Launcher {VERSION}. Shared implementation lives in the packages;
@@ -131,8 +168,12 @@ or configure your own feed for another machine; the generated project does not c
 New settings go under `CompanionGames/{game_id}/original/original/unseeded` in local application data.
 `COMPANION_DATA_ROOT` can select an isolated test root. Native saves remain the adapter's responsibility.
 
-For achievements, use the sibling CompanionAchievements SDK, define a game-specific catalog,
-and emit completed gameplay events. The launcher reads progress; it never awards achievements.
+RetroAchievements: the game links rcheevos (rc_client) and awards unlocks itself. The launcher
+signs the player in (storing only the returned token), shows progress, and writes the
+`retroachievements.enabled` option. Return the verified ROM's hash from `GameFor` to enable it.
+
+Controllers: the Controller page edits `controllers.json`; Apply writes `companion-input.ini`
+for the runtime (see `runtime/companion_input.h` in the Companion.Launcher.Input package).
 ''',
         ".gitignore": "bin/\nobj/\n.vs/\n*.user\n",
     }
@@ -241,9 +282,9 @@ arguments in GameAdapter.cs. Android: replace the placeholder Activity and valid
 app-private game assets; readiness deliberately stays disabled until that integration exists.
 Use Android's document picker for imports, not broad filesystem permissions.
 
-Achievements are optional: define your game's catalog with CompanionAchievements, connect
-completed gameplay events, then supply a read-only provider to the launcher. Preserve
-released save/settings namespaces when migrating an existing game.
+RetroAchievements and the controller manager come from the Companion.Launcher.RetroAchievements
+and Companion.Launcher.Input packages; the runtime awards achievements and reads companion-input.ini.
+Preserve released save/settings namespaces when migrating an existing game.
 """
     output.mkdir(parents=True, exist_ok=False)
     for relative, contents in files.items():

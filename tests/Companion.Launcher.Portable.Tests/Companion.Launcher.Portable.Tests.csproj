@@ -5,7 +5,6 @@
     <ProjectReference Include="../../samples/SampleEngine/SampleEngine.csproj" ReferenceOutputAssembly="false" />
     <PackageReference Include="Avalonia.Headless" Version="12.1.4" />
     <PackageReference Include="Avalonia.Skia" Version="12.1.4" />
-    <Content Include="../../samples/Companion.Demo/Data/*.json" Link="Data/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="CopyFixture" AfterTargets="Build">
     <ItemGroup><EngineFiles Include="../../samples/SampleEngine/bin/$(Configuration)/net8.0/SampleEngine*" /></ItemGroup>

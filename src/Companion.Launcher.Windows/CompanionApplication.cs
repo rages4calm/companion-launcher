@@ -17,8 +17,9 @@ public static class CompanionApplication
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             var controller = new LauncherController(adapter);
-            using var form = new LauncherForm(controller);
             var smoke = Array.IndexOf(args, "--smoke-test");
+            // A smoke render must not depend on (or touch) whatever controllers happen to be plugged in.
+            using var form = new LauncherForm(controller, null, smoke >= 0 ? new Companion.Launcher.Input.SimulatedControllerBackend() : null);
             if (smoke >= 0)
             {
                 var destination = smoke + 1 < args.Length && !args[smoke + 1].StartsWith("--", StringComparison.Ordinal)

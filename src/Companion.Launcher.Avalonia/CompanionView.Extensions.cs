@@ -1,0 +1,600 @@
+using System.Diagnostics;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
+using Companion.Launcher.Core;
+using Companion.Launcher.Input;
+using Companion.Launcher.RetroAchievements;
+
+namespace Companion.Launcher.Avalonia;
+
+/// <summary>Pages added in 0.4.0: Controller, RetroAchievements, Saves and Tools, plus presets and run diagnostics.</summary>
+public sealed partial class CompanionView
+{
+    ControllerSession? controllerSession;
+    RetroAchievementsService? retro;
+    readonly DispatcherTimer inputTimer = new() { Interval = TimeSpan.FromMilliseconds(33) };
+    ControllerDiagramControl? diagram;
+    TextBlock? liveReadout;
+    string? controllerNote;
+    bool diagramShowsActions = true, rebuildPending, quietEdit, rebuilding;
+    (string ActionId, PadBinding Binding, int Slot, BindingConflict Conflict)? pendingConflict;
+    string? confirmRestore;
+    CancellationTokenSource? raOperation, toolOperation;
+    string? lastRunError;
+
+    /// <summary>Test hook: chooses how a binding conflict is resolved. Null shows Swap/Replace/Cancel on the page.</summary>
+    public Func<BindingConflict, ConflictPolicy?>? ResolveConflict { get; set; }
+    public ControllerSession? ControllerSession => controllerSession;
+    public RetroAchievementsService? RetroAchievements => retro;
+    internal ControllerDiagramControl? Diagram => diagram;
+
+    void InitializeExtensions(IControllerBackend? backend)
+    {
+        if (controller.Adapter is IRetroAchievementsGame game) retro = new RetroAchievementsService(game);
+        if (controller.Adapter is not IControllerAwareGame input) return;
+        // Android has no SDL3 in the launcher process; the game reads the same profile file at start-up.
+        if (backend is null && !OperatingSystem.IsAndroid() && !OperatingSystem.IsIOS()) backend = new Sdl3ControllerBackend(input.Sdl3SearchDirectories);
+        controllerSession = new ControllerSession(input, controller.Profile, backend);
+        controller.AddExtension(controllerSession);
+        controllerSession.Changed += () => { if (!quietEdit) ScheduleControllerRebuild(); };
+        controllerSession.Captured += (action, slot, binding) => AssignWithPrompt(action, binding, slot);
+        inputTimer.Tick += (_, _) => PollInput();
+        KeyDown += (_, args) => { if (args.Key == Key.Escape && controllerSession.Capturing is not null) { controllerSession.CancelCapture(); controllerNote = "Capture cancelled."; args.Handled = true; } };
+        DetachedFromVisualTree += (_, _) => inputTimer.Stop();
+    }
+
+    void AddExtensionPages()
+    {
+        if (controllerSession is not null) pages.Add("controller", "Controller");
+        if (retro is not null) pages.Add("retroachievements", "RetroAchievements");
+        if (controller.Adapter is IGameSaves) pages.Add("saves", "Saves");
+        if (controller.Adapter is IGameTools { Tools.Count: > 0 }) pages.Add("tools", "Tools");
+    }
+
+    bool IsOwnSection(string section) => retro is not null && section == "RetroAchievements";
+
+    void LeavingPage()
+    {
+        inputTimer.Stop();
+        diagram = null; liveReadout = null; confirmRestore = null;
+        // A re-render of the Controller page keeps an in-progress capture; leaving the page cancels it.
+        if (!rebuilding && controllerSession?.Capturing is not null) controllerSession.CancelCapture();
+    }
+
+    bool BuildExtensionPage(string id)
+    {
+        switch (id)
+        {
+            case "controller": BuildController(); return true;
+            case "retroachievements": BuildRetro(); return true;
+            case "saves": BuildSaves(); return true;
+            case "tools": BuildTools(); return true;
+            default: return false;
+        }
+    }
+
+    Border Card(Control child) => new() { Background = surface, Padding = new Thickness(16), CornerRadius = new CornerRadius(4), Child = child };
+    Button Primary(string text, string name, Action click) { var button = Button(text, name, click); button.Background = accent; button.Foreground = background; return button; }
+
+    // ---------- play extras ----------
+
+    void AddPlayExtras()
+    {
+        if (lastRunError is { } failure)
+        {
+            page.Children.Add(Text("The last session ended unexpectedly: " + failure, 14, accent));
+            if (DiagnosticsDirectory() is { } logs) page.Children.Add(Text("Logs: " + logs, 12, muted));
+        }
+        if (retro is not null) page.Children.Add(Text("RetroAchievements: " + retro.SessionSummary(controller.Profile, controller.Snapshot.Values), 13, muted));
+        if (controller.Presets.Count == 0) return;
+        page.Children.Add(Text("Quick setup", 18));
+        var row = new WrapPanel();
+        var matching = controller.MatchingPreset();
+        foreach (var preset in controller.Presets)
+        {
+            var button = Button(preset.Title + (matching?.Id == preset.Id ? " ✓" : ""), "preset:" + preset.Id, () => Try(() => { controller.ApplyPreset(preset.Id); Navigate("play"); Notify($"{preset.Title} loaded. Apply settings to keep it."); }));
+            ToolTip.SetTip(button, preset.Description);
+            row.Children.Add(button);
+        }
+        page.Children.Add(row);
+    }
+
+    string? DiagnosticsDirectory()
+    {
+        try { return controller.Adapter is IGameDiagnostics diagnostics && diagnostics.LogDirectory(controller.Profile) is { } path && Directory.Exists(path) ? path : null; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
+    }
+
+    string BackupBeforePlay()
+    {
+        if (controller.Adapter is not IGameSaves saves || !saves.BackupBeforePlay) return "";
+        try { return SaveBackups.Create(saves.SaveSources(controller.Profile), saves.BackupDirectory(controller.Profile), automatic: true, saves.KeepBackups) is null ? "" : " Your saves were backed up first."; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException) { return " (The save backup failed: " + error.Message + ")"; }
+    }
+
+    // ---------- controller ----------
+
+    void ScheduleControllerRebuild()
+    {
+        if (current != "controller" || rebuildPending) { Refresh(); return; }
+        rebuildPending = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            rebuildPending = false;
+            if (current != "controller") return;
+            rebuilding = true;
+            try { Navigate("controller"); } finally { rebuilding = false; }
+        });
+    }
+
+    void PollInput()
+    {
+        if (controllerSession is null || current != "controller" || busy) return;
+        try { controllerSession.Poll(); }
+        catch (Exception error) { controllerNote = "Controller input stopped: " + error.Message; inputTimer.Stop(); return; }
+        diagram?.InvalidateVisual();
+        if (liveReadout is not null && controllerSession.State is not null)
+        {
+            var (lx, ly) = controllerSession.ProcessedStick(AnalogStick.Left);
+            var (rx, ry) = controllerSession.ProcessedStick(AnalogStick.Right);
+            var pressed = controllerSession.Pressed.Select(controllerSession.Label).ToArray();
+            liveReadout.Text = $"Live: left {lx:+0.00;-0.00;0.00}, {ly:+0.00;-0.00;0.00} · right {rx:+0.00;-0.00;0.00}, {ry:+0.00;-0.00;0.00}" + (pressed.Length > 0 ? " · pressed: " + string.Join(", ", pressed) : "");
+        }
+    }
+
+    ComboBox Choice(string caption, string name, IReadOnlyList<(string Value, string Text)> items, string selected, Action<string> changed, StackPanel into)
+    {
+        var box = new StackPanel { Spacing = 4, Margin = new Thickness(0, 0, 12, 6), MinWidth = 180 };
+        box.Children.Add(Text(caption.ToUpperInvariant(), 11, muted));
+        var values = items.Select(item => new ValueDisplay(item.Value, item.Text)).ToArray();
+        var combo = new ComboBox { Name = name, ItemsSource = values, SelectedIndex = Math.Max(0, Array.FindIndex(values, item => item.Value == selected)), HorizontalAlignment = HorizontalAlignment.Stretch };
+        combo.SelectionChanged += (_, _) => { if (combo.SelectedItem is ValueDisplay item && item.Value != selected) Try(() => changed(item.Value)); };
+        box.Children.Add(combo);
+        into.Children.Add(box);
+        return combo;
+    }
+
+    void BuildController()
+    {
+        var session = controllerSession!;
+        if (!busy) { try { session.Poll(); } catch (Exception error) { controllerNote = error.Message; } }
+        page.Children.Add(Text("Controller", 26));
+        page.Children.Add(Text("Press buttons to see them light up. Tap a control to change what it does. Choosing a layout or button labels never changes your bindings.", 14, muted));
+        var backend = session.Backend;
+        if (backend?.IsSimulated == true) page.Children.Add(Text("SIMULATED CONTROLLERS (test fixture, not hardware)", 11, accent));
+        var status = backend is null ? "Live controller testing is not available here. Your choices still apply when the game starts."
+            : !backend.Available ? backend.UnavailableReason ?? "Live controller testing is not available."
+            : session.Devices.Count == 0 ? "No controller detected. Connect one to test it, or edit the default profile below." : null;
+        if (status is not null) page.Children.Add(Text(status, 13, muted));
+
+        var wrap = new WrapPanel();
+        void Add(Func<StackPanel, ComboBox> make) { var holder = new StackPanel(); make(holder); wrap.Children.Add(holder); }
+        Add(holder => Choice("Controller", "controller.device",
+            new[] { ("", "No controller · default profile") }.Concat(session.Devices.Select(device => (device.InstanceId, device.Name))).ToArray(),
+            session.SelectedDeviceId ?? "", value => session.SelectDevice(value.Length == 0 ? null : value), holder));
+        Add(holder => Choice("Layout", "controller.layout", ControllerLayouts.Menu.Select(item => (item.Id, item.Title)).ToArray(), session.Profile.Layout, value => session.SetLayout(value), holder));
+        if (session.Profile.Layout == "custom")
+            Add(holder => Choice("Diagram", "controller.custom-diagram", ControllerLayouts.All.Select(layout => (layout.Id, layout.Title)).ToArray(), session.Profile.CustomDiagramLayout ?? "generic", value => session.SetLayout("custom", value), holder));
+        Add(holder => Choice("Button labels", "controller.prompts", Enum.GetValues<PromptStyle>().Select(style => (style.ToString(), style == PromptStyle.Auto ? "Match layout" : style == PromptStyle.Snes ? "SNES" : style.ToString())).ToArray(),
+            session.Profile.Prompts.ToString(), value => session.SetPrompts(Enum.Parse<PromptStyle>(value)), holder));
+        if (session.MaxPlayers > 1)
+            Add(holder => Choice("Player", "controller.seat", Enumerable.Range(1, session.MaxPlayers).Select(seat => (seat.ToString(), "Player " + seat)).ToArray(), session.Seat.ToString(), value => { session.Seat = int.Parse(value); ScheduleControllerRebuild(); }, holder));
+        page.Children.Add(wrap);
+
+        if (session.SelectedDevice is { } device && session.Identification is { } identification)
+        {
+            page.Children.Add(Text($"{device.Name} · {device.Api} ({device.BackendType}) · {device.Connection} · USB ID {device.HardwareId}" + (device.Rumble ? " · vibration" : ""), 12, muted));
+            var confidence = identification.Confidence switch { IdentificationConfidence.Exact => "Identified", IdentificationConfidence.Manual => "Your choice", IdentificationConfidence.Likely => "Probably", IdentificationConfidence.Ambiguous => "Uncertain", _ => "Unknown" };
+            page.Children.Add(Text($"{confidence}: {identification.Layout.Title}. {identification.Reason}", 12,
+                identification.Confidence is IdentificationConfidence.Ambiguous or IdentificationConfidence.Unknown ? accent : muted));
+            if (session.MaxPlayers > 1) page.Children.Add(Button($"Use for player {session.Seat}", "controller.assign-seat", () => Try(() => session.AssignSeat(session.Seat, device.ProfileKey))));
+        }
+        page.Children.Add(Text(session.EditingDeviceProfile ? $"Editing the saved profile for {session.Profile.Name}. Other controllers keep their own settings."
+            : session.SelectedDevice is null ? "Editing the default profile, used by controllers without their own." : "This controller uses the default profile. Your first change creates its own profile.", 12, muted));
+
+        var modes = new WrapPanel();
+        var test = new RadioButton { Name = "controller.mode.test", Content = "Test buttons", GroupName = "controller-mode", IsChecked = session.Mode == ControllerMode.Test, Margin = new Thickness(0, 0, 16, 0) };
+        var remap = new RadioButton { Name = "controller.mode.remap", Content = "Remap", GroupName = "controller-mode", IsChecked = session.Mode == ControllerMode.Remap, Margin = new Thickness(0, 0, 16, 0) };
+        test.IsCheckedChanged += (_, _) => { if (test.IsChecked == true && session.Mode != ControllerMode.Test) { session.Mode = ControllerMode.Test; session.CancelCapture(); ScheduleControllerRebuild(); } };
+        remap.IsCheckedChanged += (_, _) => { if (remap.IsChecked == true && session.Mode != ControllerMode.Remap) { session.Mode = ControllerMode.Remap; ScheduleControllerRebuild(); } };
+        var showActions = new CheckBox { Name = "controller.show-actions", Content = "Show actions on the diagram", IsChecked = diagramShowsActions };
+        showActions.IsCheckedChanged += (_, _) => { diagramShowsActions = showActions.IsChecked == true; if (diagram is not null) { diagram.ShowActions = diagramShowsActions; diagram.InvalidateVisual(); } };
+        modes.Children.Add(test); modes.Children.Add(remap); modes.Children.Add(showActions);
+        page.Children.Add(modes);
+
+        if (session.Capturing is { } capture)
+            page.Children.Add(Text($"Press the controller button for “{session.Actions.First(action => action.Id == capture.ActionId).Label}”. Esc cancels.", 16, accent));
+        if (pendingConflict is { } pending) BuildConflictPrompt(session, pending);
+        if (controllerNote is not null) page.Children.Add(Text(controllerNote, 13, muted));
+
+        diagram = new ControllerDiagramControl(session, background, surface, foreground, muted, accent) { Name = "controller.diagram", ShowActions = diagramShowsActions, MaxWidth = 960, HorizontalAlignment = HorizontalAlignment.Left };
+        diagram.ControlActivated += _ => { controllerNote = null; ScheduleControllerRebuild(); };
+        page.Children.Add(diagram);
+        liveReadout = Text(session.State is null ? "" : "Live:", 12, muted);
+        liveReadout.Name = "controller.live";
+        page.Children.Add(liveReadout);
+
+        if (session.Selected is { } selected) BuildControlEditor(session, selected);
+        BuildAnalog(session);
+        BuildBindingList(session);
+        var footerRow = new WrapPanel();
+        footerRow.Children.Add(Button("Restore default controls", "controller.restore-defaults", () => Try(() => { session.RestoreDefaults(); controllerNote = "Default controls restored in your draft. Apply to keep them."; })));
+        if (session.EditingDeviceProfile) footerRow.Children.Add(Button("Use the default profile", "controller.forget-device", () => Try(() => { session.ForgetDeviceProfile(); controllerNote = "This controller will use the default profile after you apply."; })));
+        page.Children.Add(footerRow);
+        page.Children.Add(Text($"Saved to {session.StorePath}. The game reads its own copy; the launcher does not need to stay open.", 11, muted));
+        if (session.Migrated) page.Children.Add(Text("These controls were read from the game's existing settings. Nothing has been rewritten yet.", 11, muted));
+        if (!busy && session.Backend is { Available: true }) inputTimer.Start();
+    }
+
+    void BuildConflictPrompt(ControllerSession session, (string ActionId, PadBinding Binding, int Slot, BindingConflict Conflict) pending)
+    {
+        var words = new StackPanel { Spacing = 8 };
+        var action = session.Actions.First(value => value.Id == pending.ActionId);
+        words.Children.Add(Text($"{pending.Binding.Describe(session.Layout)} on the controller is already used for “{pending.Conflict.ActionLabel}”.", 15, accent));
+        var row = new WrapPanel();
+        row.Children.Add(Primary("Swap", "conflict.swap", () => FinishConflict(ConflictPolicy.Swap)));
+        row.Children.Add(Button($"Replace ({pending.Conflict.ActionLabel} loses it)", "conflict.replace", () => FinishConflict(ConflictPolicy.Replace)));
+        row.Children.Add(Button("Cancel", "conflict.cancel", () => FinishConflict(null)));
+        words.Children.Add(Text($"Swap gives “{pending.Conflict.ActionLabel}” {action.Label}'s old button.", 12, muted));
+        words.Children.Add(row);
+        page.Children.Add(Card(words));
+    }
+
+    void FinishConflict(ConflictPolicy? policy)
+    {
+        if (pendingConflict is not { } pending) return;
+        pendingConflict = null;
+        if (policy is null) { controllerNote = "Nothing changed."; ScheduleControllerRebuild(); return; }
+        Commit(pending.ActionId, pending.Binding, pending.Slot, policy.Value);
+    }
+
+    void AssignWithPrompt(string actionId, PadBinding binding, int slot)
+    {
+        var session = controllerSession!;
+        try
+        {
+            var conflict = BindingEditor.FindConflicts(session.Profile, session.Actions, actionId, binding).FirstOrDefault();
+            if (conflict is null) { Commit(actionId, binding, slot, ConflictPolicy.Replace); return; }
+            if (ResolveConflict is not null)
+            {
+                if (ResolveConflict(conflict) is { } chosen) Commit(actionId, binding, slot, chosen);
+                else { controllerNote = "Nothing changed."; ScheduleControllerRebuild(); }
+                return;
+            }
+            pendingConflict = (actionId, binding, slot, conflict);
+            ScheduleControllerRebuild();
+        }
+        catch (Exception error) when (error is InvalidOperationException or ArgumentException or FormatException) { controllerNote = error.Message; ScheduleControllerRebuild(); }
+    }
+
+    void Commit(string actionId, PadBinding binding, int slot, ConflictPolicy policy)
+    {
+        var session = controllerSession!;
+        try
+        {
+            var change = session.Assign(actionId, binding, slot, policy);
+            controllerNote = $"{session.Actions.First(value => value.Id == actionId).Label} → {binding.Describe(session.Layout)}" +
+                (change.Conflict is { } c ? policy == ConflictPolicy.Swap && change.DisplacedTo is not null ? $"; {c.ActionLabel} moved to {PadBinding.Parse(change.DisplacedTo).Describe(session.Layout)}" : $"; {c.ActionLabel} is now unbound" : "") + ". Apply to keep it.";
+            Notify("Unapplied changes.");
+        }
+        catch (Exception error) when (error is InvalidOperationException or ArgumentException or FormatException) { controllerNote = error.Message; ScheduleControllerRebuild(); }
+    }
+
+    void BuildControlEditor(ControllerSession session, PhysicalControl selected)
+    {
+        var panel = new StackPanel { Name = "controller.editor", Spacing = 8 };
+        var label = session.Label(selected);
+        panel.Children.Add(Text($"{label}  ·  {PhysicalControls.PositionName(selected)}", 18));
+        var on = BindingEditor.ActionsOn(session.Profile, session.Actions, selected);
+        if (on.Count == 0) panel.Children.Add(Text("Nothing is bound here.", 13, muted));
+        foreach (var (action, binding) in on)
+        {
+            var row = new WrapPanel();
+            row.Children.Add(new TextBlock { Text = $"{action.Label}{(action.OriginalButton is { } original ? " (" + original + ")" : "")}{(binding.Modifier is { } m ? " · with " + session.Label(m) : "")}", Foreground = foreground, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) });
+            if (session.Mode == ControllerMode.Remap)
+            {
+                var slot = session.Profile.BindingsFor(action.Id).ToList().IndexOf(binding);
+                row.Children.Add(Button("Remove", "editor.remove:" + action.Id, () => Try(() => { session.ClearBinding(action.Id, slot); controllerNote = $"{action.Label} removed from {label}."; })));
+            }
+            panel.Children.Add(row);
+        }
+        if (session.Mode == ControllerMode.Test) panel.Children.Add(Text("Testing: presses only light up. Choose Remap to change bindings.", 12, muted));
+        else
+        {
+            var assignable = session.Actions.Where(action => !on.Any(pair => pair.Action.Id == action.Id)).Select(action => new ActionDisplay(action)).ToArray();
+            if (assignable.Length > 0)
+            {
+                var pick = new ComboBox { Name = "controller.editor.action", ItemsSource = assignable, SelectedIndex = 0, MinWidth = 240 };
+                var row = new WrapPanel();
+                row.Children.Add(pick);
+                row.Children.Add(Primary($"Put on {label}", "controller.editor.assign", () =>
+                {
+                    if (pick.SelectedItem is ActionDisplay item) AssignWithPrompt(item.Action.Id, new PadBinding(selected), Math.Min(session.Profile.BindingsFor(item.Action.Id).Count, item.Action.MaximumBindings - 1));
+                }));
+                panel.Children.Add(row);
+            }
+            panel.Children.Add(Button("Close", "controller.editor.close", () => { session.Selected = null; ScheduleControllerRebuild(); }));
+        }
+        page.Children.Add(Card(panel));
+    }
+
+    void BuildAnalog(ControllerSession session)
+    {
+        var features = session.Features;
+        var caps = session.Capabilities;
+        var profile = session.Profile;
+        var panel = new WrapPanel { Name = "controller.analog" };
+        void Slider(string name, string text, int min, int max, int value, Action<int> set)
+        {
+            var box = new StackPanel { Spacing = 2, Width = 240, Margin = new Thickness(0, 0, 20, 8) };
+            var caption = Text($"{text}: {value}%", 12, muted);
+            var slider = new Slider { Name = name, Minimum = min, Maximum = max, Value = Math.Clamp(value, min, max), IsSnapToTickEnabled = true, TickFrequency = 1 };
+            AutomationProperties2.SetName(slider, text);
+            slider.ValueChanged += (_, _) =>
+            {
+                var v = (int)Math.Round(slider.Value);
+                caption.Text = $"{text}: {v}%";
+                quietEdit = true;
+                try { set(v); Notify("Unapplied changes."); } catch (Exception error) { Notify(error.Message); } finally { quietEdit = false; }
+                Refresh(); diagram?.InvalidateVisual();
+            };
+            box.Children.Add(caption); box.Children.Add(slider); panel.Children.Add(box);
+        }
+        void Toggle(string name, string text, bool value, Action<bool> set)
+        {
+            var box = new CheckBox { Name = name, Content = text, IsChecked = value, Margin = new Thickness(0, 0, 20, 8) };
+            box.IsCheckedChanged += (_, _) => { quietEdit = true; try { set(box.IsChecked == true); Notify("Unapplied changes."); } finally { quietEdit = false; } Refresh(); };
+            panel.Children.Add(box);
+        }
+        if (features.StickShaping && caps.LeftStick) Slider("controller.left-deadzone", "Left stick deadzone", 0, 60, (int)Math.Round(profile.LeftStick.InnerDeadzone * 100), v => session.SetLeftStick(session.Profile.LeftStick with { InnerDeadzone = v / 100.0 }));
+        if (features.StickShaping && caps.RightStick) Slider("controller.right-deadzone", "Right stick deadzone", 0, 60, (int)Math.Round(profile.RightStick.InnerDeadzone * 100), v => session.SetRightStick(session.Profile.RightStick with { InnerDeadzone = v / 100.0 }));
+        if (features.Sensitivity && caps.LeftStick) Slider("controller.left-sensitivity", "Left stick sensitivity", 25, 300, (int)Math.Round(profile.LeftStick.Sensitivity * 100), v => session.SetLeftStick(session.Profile.LeftStick with { Sensitivity = v / 100.0 }));
+        if (features.Sensitivity && caps.RightStick) Slider("controller.right-sensitivity", "Right stick sensitivity", 25, 300, (int)Math.Round(profile.RightStick.Sensitivity * 100), v => session.SetRightStick(session.Profile.RightStick with { Sensitivity = v / 100.0 }));
+        if (features.TriggerDeadzone && caps.AnalogTriggers)
+        {
+            Slider("controller.trigger-deadzone", "Trigger deadzone", 0, 40, (int)Math.Round(profile.Triggers.Deadzone * 100), v => session.SetTriggers(session.Profile.Triggers with { Deadzone = v / 100.0 }));
+            Slider("controller.trigger-press", "Trigger press point", 10, 95, (int)Math.Round(profile.Triggers.PressThreshold * 100), v => session.SetTriggers(session.Profile.Triggers with { PressThreshold = v / 100.0 }));
+        }
+        if (features.StickInversion && caps.LeftStick)
+        {
+            Toggle("controller.left-invert-x", "Invert left stick X", profile.LeftStick.InvertX, v => session.SetLeftStick(session.Profile.LeftStick with { InvertX = v }));
+            Toggle("controller.left-invert-y", "Invert left stick Y", profile.LeftStick.InvertY, v => session.SetLeftStick(session.Profile.LeftStick with { InvertY = v }));
+        }
+        if (features.StickInversion && caps.RightStick)
+        {
+            Toggle("controller.right-invert-x", "Invert right stick X", profile.RightStick.InvertX, v => session.SetRightStick(session.Profile.RightStick with { InvertX = v }));
+            Toggle("controller.right-invert-y", "Invert right stick Y", profile.RightStick.InvertY, v => session.SetRightStick(session.Profile.RightStick with { InvertY = v }));
+        }
+        if (features.SwapSticks && caps.LeftStick && caps.RightStick) Toggle("controller.swap-sticks", "Swap left and right sticks", profile.SwapSticks, session.SetSwapSticks);
+        if (features.Vibration)
+        {
+            Toggle("controller.vibration", "Vibration", profile.Vibration.Enabled, v => session.SetVibration(session.Profile.Vibration with { Enabled = v }));
+            Slider("controller.vibration-strength", "Vibration strength", 0, 100, profile.Vibration.Strength, v => session.SetVibration(session.Profile.Vibration with { Strength = v }));
+            var testButton = Button("Test vibration", "controller.vibration-test", () => Notify(session.TestVibration() ? "Vibration sent to the controller." : "This controller did not accept vibration (or vibration is off)."));
+            testButton.IsEnabled = session.SelectedDevice?.Rumble == true && profile.Vibration.Enabled;
+            panel.Children.Add(testButton);
+        }
+        if (panel.Children.Count == 0) return;
+        page.Children.Add(Text("Sticks, triggers and vibration", 18));
+        page.Children.Add(panel);
+    }
+
+    void BuildBindingList(ControllerSession session)
+    {
+        page.Children.Add(Text("All controls", 18));
+        page.Children.Add(Text("The same bindings as the diagram, as a list. The original button is what the console called it.", 12, muted));
+        foreach (var (a, b, binding) in BindingEditor.AllConflicts(session.Profile, session.Actions))
+            page.Children.Add(Text($"Note: {session.Actions.First(x => x.Id == a).Label} and {session.Actions.First(x => x.Id == b).Label} share {binding.Describe(session.Layout)}.", 12, accent));
+        var caps = session.Capabilities;
+        var controls = session.Diagram.VisibleControls(caps).Select(control => control.Control)
+            .Concat(new[] { PhysicalControl.LeftStickUp, PhysicalControl.LeftStickDown, PhysicalControl.LeftStickLeft, PhysicalControl.LeftStickRight }.Where(caps.Has)).Distinct().ToArray();
+        var remap = session.Mode == ControllerMode.Remap;
+        foreach (var group in session.Actions.GroupBy(action => action.Group))
+        {
+            page.Children.Add(Text(group.Key.ToUpperInvariant(), 11, muted));
+            foreach (var action in group)
+            {
+                var bindings = session.Profile.BindingsFor(action.Id);
+                var current = bindings.FirstOrDefault();
+                var items = new List<ControlDisplay> { new(null, "Not bound") };
+                items.AddRange(controls.Select(control => new ControlDisplay(new PadBinding(control), session.Label(control) + "  ·  " + PhysicalControls.PositionName(control))));
+                if (current is { Modifier: not null }) items.Add(new ControlDisplay(current, current.Describe(session.Layout)));
+                var choice = new ComboBox { Name = "binding-choice:" + action.Id, ItemsSource = items, SelectedIndex = Math.Max(0, items.FindIndex(item => item.Binding == current)), IsEnabled = remap, MinWidth = 220 };
+                AutomationProperties2.SetName(choice, action.Label + " controller binding");
+                choice.SelectionChanged += (_, _) =>
+                {
+                    if (choice.SelectedItem is not ControlDisplay item || item.Binding == current) return;
+                    if (item.Binding is null) Try(() => session.ClearBinding(action.Id, 0)); else AssignWithPrompt(action.Id, item.Binding, 0);
+                };
+                var row = new WrapPanel();
+                row.Children.Add(new TextBlock { Text = action.Label + (action.OriginalButton is { } original ? "  ·  " + original : ""), Foreground = foreground, Width = 220, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
+                row.Children.Add(choice);
+                var press = Button("Press…" + (bindings.Count > 1 ? " +" + (bindings.Count - 1) : ""), "binding-capture:" + action.Id, () => Try(() => { session.BeginCapture(action.Id, 0); controllerNote = null; }));
+                press.IsEnabled = remap && session.Backend is { Available: true };
+                row.Children.Add(press);
+                var clear = Button("Clear", "binding-clear:" + action.Id, () => Try(() => session.ClearBinding(action.Id, 0)));
+                clear.IsEnabled = remap && bindings.Count > 0;
+                row.Children.Add(clear);
+                var restore = Button("Default", "binding-default:" + action.Id, () => Try(() => session.RestoreBinding(action.Id)));
+                restore.IsEnabled = remap;
+                row.Children.Add(restore);
+                page.Children.Add(new Border { Name = "binding:" + action.Id, Background = surface, Padding = new Thickness(12, 6), CornerRadius = new CornerRadius(4), Child = row });
+            }
+        }
+    }
+
+    // ---------- RetroAchievements ----------
+
+    void BuildRetro()
+    {
+        var service = retro!;
+        var profile = controller.Profile;
+        page.Children.Add(Text("RetroAchievements", 26));
+        page.Children.Add(Text("Earn achievements on retroachievements.org. The game awards them while you play; this page signs you in and shows your progress.", 14, muted));
+        foreach (var option in controller.Definition.Options.Where(option => option.Section == "RetroAchievements")) AddOptionCard(option);
+        var summary = Text(service.SessionSummary(profile, controller.Snapshot.Values), 16, accent);
+        summary.Name = "ra.summary";
+        page.Children.Add(summary);
+        if (!service.Game.HardcoreSupported) page.Children.Add(Text("This game supports Casual (softcore) mode only. Hardcore is not offered because the runtime does not enforce its rules.", 12, muted));
+        if (service.Game.BlockedReason(profile, controller.Snapshot.Values) is { } blocked) page.Children.Add(Text(blocked, 13, accent));
+        if (service.Account(profile) is { } account)
+        {
+            var who = Text("Signed in as " + account.User, 18);
+            who.Name = "ra.account";
+            page.Children.Add(who);
+            var row = new WrapPanel();
+            row.Children.Add(Primary("Refresh progress", "ra.refresh", () => _ = RefreshRetroAsync()));
+            row.Children.Add(Button("Sign out", "ra.sign-out", () => Try(() => { service.SignOut(profile); Notify("Signed out. The sign-in token was removed."); Navigate("retroachievements"); })));
+            page.Children.Add(row);
+            BuildRetroProgress(service);
+        }
+        else
+        {
+            page.Children.Add(Text("Sign in", 18));
+            var user = new TextBox { Name = "ra.user", PlaceholderText = "User name", MaxLength = 64 };
+            var password = new TextBox { Name = "ra.password", PlaceholderText = "Password", PasswordChar = '•', MaxLength = 256 };
+            password.KeyDown += (_, args) => { if (args.Key == Key.Enter) { args.Handled = true; _ = SignInRetroAsync(user, password); } };
+            page.Children.Add(user); page.Children.Add(password);
+            page.Children.Add(Primary("Sign in", "ra.sign-in", () => _ = SignInRetroAsync(user, password)));
+            string where;
+            try { where = service.Game.CredentialStore(profile).Description; } catch (Exception error) { where = error.Message; }
+            page.Children.Add(Text("No account? Create one at " + RetroAchievementsClient.SignUpPage.AbsoluteUri, 12, muted));
+            page.Children.Add(Text("Your password goes to RetroAchievements once and is never saved. Only the sign-in token it returns is kept, at " + where + ", for the game to use.", 12, muted));
+        }
+        if (service.LastError is { } lastError) page.Children.Add(Text(lastError, 13, accent));
+    }
+
+    void BuildRetroProgress(RetroAchievementsService service)
+    {
+        if (service.LastProgress is not { } progress)
+        {
+            page.Children.Add(Text(service.Game.GameFor(controller.Profile, controller.Snapshot.Values) is null ? "This profile's content has no RetroAchievements set." : "Choose Refresh progress to load this game's achievements.", 13, muted));
+            return;
+        }
+        var heading = Text($"{progress.Title}: {progress.Earned} of {progress.Official.Count()} earned · {progress.PointsEarned} of {progress.PointsTotal} points", 16, accent);
+        heading.Name = "ra.progress";
+        page.Children.Add(heading);
+        foreach (var achievement in progress.Official.OrderByDescending(value => value.Unlocked || value.UnlockedHardcore).ThenBy(value => value.Id))
+        {
+            var earned = achievement.Unlocked || achievement.UnlockedHardcore;
+            var words = new StackPanel { Spacing = 4 };
+            words.Children.Add(Text((earned ? "★  " : "○  ") + achievement.Title + $" · {achievement.Points} pts" + (achievement.UnlockedHardcore ? " · Hardcore" : ""), 16, earned ? accent : foreground));
+            words.Children.Add(Text(achievement.Description, 13, muted));
+            page.Children.Add(Card(words));
+        }
+    }
+
+    async Task SignInRetroAsync(TextBox user, TextBox password)
+    {
+        if (raOperation is not null) return;
+        var name = user.Text ?? "";
+        var secret = password.Text ?? "";
+        password.Text = "";
+        raOperation = new CancellationTokenSource();
+        Notify("Signing in to RetroAchievements…");
+        try { var account = await retro!.SignInAsync(controller.Profile, name, secret, raOperation.Token); Notify("Signed in as " + account.User + ". The game will use this account next time it starts."); }
+        catch (RetroAchievementsException error) { Notify(error.Message); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException) { Notify("Signed in, but the token could not be saved: " + error.Message); }
+        finally { raOperation.Dispose(); raOperation = null; if (current == "retroachievements") Navigate("retroachievements"); }
+    }
+
+    async Task RefreshRetroAsync()
+    {
+        if (raOperation is not null) return;
+        raOperation = new CancellationTokenSource();
+        Notify("Loading achievements from RetroAchievements…");
+        try { var progress = await retro!.RefreshAsync(controller.Profile, controller.Snapshot.Values, raOperation.Token); Notify(progress is null ? "This profile has no RetroAchievements set." : $"{progress.Earned} of {progress.Official.Count()} achievements earned."); }
+        catch (RetroAchievementsException error) { Notify(error.Message); }
+        finally { raOperation.Dispose(); raOperation = null; if (current == "retroachievements") Navigate("retroachievements"); }
+    }
+
+    // ---------- saves ----------
+
+    void BuildSaves()
+    {
+        var saves = (IGameSaves)controller.Adapter;
+        var profile = controller.Profile;
+        var directory = saves.BackupDirectory(profile);
+        page.Children.Add(Text("Saves", 26));
+        page.Children.Add(Text(saves.BackupBeforePlay ? "Your saves are backed up automatically before each session. Restoring first backs up what you have now." : "Back up and restore this profile's saves.", 14, muted));
+        var now = Primary("Back up now", "saves.backup", () => Try(() => { Notify(SaveBackups.Create(saves.SaveSources(profile), directory, automatic: false) is null ? "There are no save files yet." : "Backup created."); Navigate("saves"); }));
+        now.IsEnabled = !busy;
+        page.Children.Add(now);
+        page.Children.Add(Text("Backups are kept in " + directory, 12, muted));
+        var list = SaveBackups.List(directory);
+        if (list.Count == 0) page.Children.Add(Text("No backups yet.", 13, muted));
+        foreach (var entry in list)
+        {
+            var row = new StackPanel { Spacing = 6 };
+            row.Children.Add(Text($"{entry.Created.LocalDateTime:g} · {(entry.Automatic ? "before playing" : "manual")} · {entry.FileCount} file{(entry.FileCount == 1 ? "" : "s")}", 14));
+            var confirming = confirmRestore == entry.Name;
+            var restore = Button(confirming ? "Confirm restore (current saves are backed up first)" : "Restore", "backup-restore:" + entry.Name, () =>
+            {
+                if (confirmRestore != entry.Name) { confirmRestore = entry.Name; Navigate("saves"); return; }
+                confirmRestore = null;
+                Try(() => { SaveBackups.Restore(entry, saves.SaveSources(profile), directory); Notify("Saves restored. Your previous saves were backed up first."); });
+                Navigate("saves");
+            });
+            restore.IsEnabled = !busy;
+            row.Children.Add(restore);
+            page.Children.Add(Card(row));
+        }
+    }
+
+    // ---------- tools ----------
+
+    void BuildTools()
+    {
+        page.Children.Add(Text("Tools", 26));
+        foreach (var tool in ((IGameTools)controller.Adapter).Tools)
+        {
+            var words = new StackPanel { Spacing = 6 };
+            words.Children.Add(Text(tool.Title, 16));
+            words.Children.Add(Text(tool.Description, 13, muted));
+            var run = Button("Open", "tool-run:" + tool.Id, () => _ = RunToolAsync(tool));
+            run.IsEnabled = toolOperation is null && !busy && !(tool.RequiresCleanDraft && controller.HasChanges);
+            words.Children.Add(run);
+            page.Children.Add(Card(words));
+        }
+        if (controller.HasChanges) page.Children.Add(Text("Apply or revert your changes to use tools that change game files.", 12, muted));
+    }
+
+    async Task RunToolAsync(LauncherTool tool)
+    {
+        if (toolOperation is not null || (tool.RequiresCleanDraft && controller.HasChanges)) return;
+        toolOperation = new CancellationTokenSource();
+        try
+        {
+            await tool.RunAsync(new LauncherToolContext(controller.Profile, controller.Snapshot.Values, TopLevel.GetTopLevel(this), new Progress<OperationProgress>(value => Dispatcher.UIThread.Post(() => Notify(value.Detail))), toolOperation.Token));
+            if (!controller.HasChanges) controller.Reload();
+            Notify(tool.Title + " finished.");
+        }
+        catch (OperationCanceledException) { Notify(tool.Title + " was cancelled."); }
+        catch (Exception error) { Notify(error.Message); }
+        finally { toolOperation.Dispose(); toolOperation = null; Navigate(current); }
+    }
+
+    /// <summary>Releases the controller backend and cancels network work. Hosts call this when the window closes.</summary>
+    public void Shutdown() => DisposeExtensions();
+
+    void DisposeExtensions()
+    {
+        inputTimer.Stop();
+        raOperation?.Cancel(); toolOperation?.Cancel();
+        retro?.Dispose();
+        controllerSession?.Dispose();
+    }
+
+    record ValueDisplay(string Value, string Text) { public override string ToString() => Text; }
+    record ActionDisplay(InputActionDefinition Action) { public override string ToString() => Action.Label + (Action.OriginalButton is { } original ? " (" + original + ")" : ""); }
+    record ControlDisplay(PadBinding? Binding, string Text) { public override string ToString() => Text; }
+}
+
+static class AutomationProperties2
+{
+    public static void SetName(Control control, string name) => global::Avalonia.Automation.AutomationProperties.SetName(control, name);
+}

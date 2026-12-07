@@ -63,8 +63,10 @@ catch (IOException) { checks++; }
 Check(File.ReadAllBytes(store.FilePath).SequenceEqual(beforeSetup), "failed adapter setup leaves authoritative settings unchanged");
 Throws<NotSupportedException>(() => controller.BuildLaunchPlan(resume: true), "undeclared resume rejected");
 
-var catalog = Path.Combine(root, "samples", "Companion.Demo", "Data", "catalog.json");
-var progress = Path.Combine(root, "samples", "Companion.Demo", "Data", "progress.json");
+// Companion Achievements are retired (new games use RetroAchievements); the reader stays for released 0.x adapters.
+#pragma warning disable CS0618
+var catalog = Path.Combine(root, "tests", "Companion.Launcher.Tests", "Fixtures", "legacy-catalog.json");
+var progress = Path.Combine(root, "tests", "Companion.Launcher.Tests", "Fixtures", "legacy-progress.json");
 var browser = AchievementJsonReader.Read(catalog, progress, "example-trail", "original");
 Check(browser.Entries.Count == 3 && browser.Entries.Count(entry => entry.UnlockedAt > 0) == 1 && browser.Entries[1].Progress == 2, "shared achievement schema earned/partial/locked");
 Throws<InvalidDataException>(() => AchievementJsonReader.Read(catalog, progress, "different", "original"), "cross-game catalog rejected");
@@ -101,6 +103,8 @@ if (sdkIndex >= 0)
     Check(File.Exists(runtime) && native.Entries.Count(entry => entry.UnlockedAt > 0) == 2 && native.Entries[1].Progress == 2,
         "native C host committed progress consumed by managed launcher");
 }
+
+#pragma warning restore CS0618
 
 var exe = Path.Combine(AppContext.BaseDirectory, "Engine", OperatingSystem.IsWindows() ? "SampleEngine.exe" : "SampleEngine");
 var receipt = Path.Combine(temporary, "arguments with spaces.json");
@@ -142,7 +146,9 @@ using (var child = Process.GetProcessById(independentId))
 }
 var updaterChecks = await UpdaterTests.RunAsync(temporary);
 checks += updaterChecks;
-Console.WriteLine(JsonSerializer.Serialize(new { passed = true, checks, updaterChecks, data = temporary }));
+var kitChecks = await KitTests.RunAsync(temporary, root);
+checks += kitChecks.Core + kitChecks.RetroAchievements + kitChecks.Controllers;
+Console.WriteLine(JsonSerializer.Serialize(new { passed = true, checks, updaterChecks, coreHelperChecks = kitChecks.Core, retroAchievementsChecks = kitChecks.RetroAchievements, controllerChecks = kitChecks.Controllers, data = temporary }));
 return 0;
 
 class TestAdapter : JsonGameAdapterBase

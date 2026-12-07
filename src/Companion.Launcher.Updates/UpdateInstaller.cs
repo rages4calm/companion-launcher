@@ -117,6 +117,8 @@ public static class UpdateInstaller
         try { install = Path.GetFullPath(game.InstallDirectory); }
         catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException) { return "The install folder could not be read."; }
         if (Path.GetDirectoryName(install.TrimEnd(Path.DirectorySeparatorChar)) is null) return "The launcher cannot update itself from a drive's root folder.";
+        if (UpdateEnvironment.IsManagedByRecompLauncher(install))
+            return "RecompLauncher manages this install. Update the game from RecompLauncher instead.";
         if (!File.Exists(UpdatePaths.Combine(install, game.UpdateSource.LauncherPath)))
             return "This launcher is not running from an installed release folder, so it cannot update itself.";
         if (UpdatePaths.IsInside(game.UpdateDataDirectory, install))

@@ -3,6 +3,8 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.IO.Compression;
 using Companion.Launcher.Core;
+using Companion.Launcher.Input;
+using Companion.Launcher.RetroAchievements;
 using Companion.Launcher.Updates;
 using Companion.Launcher.Windows;
 
@@ -99,6 +101,7 @@ internal static class Program
 
             form.Hide();
             results.Add(UpdatesPage(Path.Combine(data, "updates"), output));
+            results.AddRange(KitPages(Path.Combine(data, "kit"), output));
             var report = new { passed = true, cases = results.Count, results, dataRoot = data, noExistingGameData = true };
             File.WriteAllText(Path.Combine(output, "integration.json"), JsonSerializer.Serialize(report, JsonOptions));
             Console.WriteLine(JsonSerializer.Serialize(new { passed = true, cases = results.Count, report = Path.Combine(output, "integration.json") }));
@@ -167,6 +170,147 @@ internal static class Program
         return new { name = "updates-page-check-install-restart-offer", passed = true, newDirectory = target };
     }
 
+    /// <summary>
+    /// Controller, RetroAchievements, Saves, Tools and presets through the real form. Controllers are SIMULATED devices
+    /// (SimulatedControllerBackend) and RetroAchievements is an in-process synthetic server: this proves the UI wiring,
+    /// not hardware support or the live service.
+    /// </summary>
+    private static IEnumerable<object> KitPages(string root, string output)
+    {
+        var results = new List<object>();
+        Directory.CreateDirectory(root);
+        var server = new SyntheticRa();
+        var adapter = new KitProbeAdapter(root, Path.Combine(AppContext.BaseDirectory, "Engine", "SampleEngine.exe"), server);
+        var backend = new SimulatedControllerBackend();
+        var controller = new LauncherController(adapter);
+        using var form = new LauncherForm(controller, null, backend)
+        { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-32000, -32000), ResolveConflict = _ => ConflictPolicy.Swap, Confirm = _ => true };
+        form.Show();
+        Application.DoEvents();
+        var session = form.ControllerSession!;
+        Require(Descendants(form).OfType<Button>().Count(button => button.AccessibleName is "Controller" or "RetroAchievements" or "Saves" or "Tools") == 4, "The new pages are not in the navigation rail.");
+        Require(!Descendants(form).OfType<Button>().Any(button => button.AccessibleName == "Achievements"), "The retired Achievements page is still offered.");
+
+        // Keyboard-only first: no device, default profile, still editable.
+        Navigation(form, "Controller").PerformClick();
+        Require(VisibleStatus(form, "No controller detected") && VisibleStatus(form, "SIMULATED CONTROLLERS"), "The empty state or the simulated-backend label is missing.");
+
+        // Hot-plug an SN30 Pro USB, which reports Microsoft's shared Xbox 360 ID.
+        var pad = backend.Connect(new ControllerDeviceInfo("sim-1", "Xbox 360 Controller", 0x045e, 0x028e, "0300fa675e0400008e02000014017801", "XBOX360", "usb", Rumble: true));
+        PumpUntil(() => session.SelectedDevice is not null && VisibleStatus(form, "Uncertain"), "The hot-plugged controller was not picked up and flagged as uncertain.");
+        pad.Buttons[(int)PhysicalControl.South] = true;
+        PumpUntil(() => session.Pressed.Contains(PhysicalControl.South), "A live press did not reach the page.");
+        Require(session.Label(PhysicalControl.South) == "A", "The shared ID should start with Xbox labels.");
+        Capture(form, Path.Combine(output, "controller-xbox-guess.png"));
+        var layout = Descendants(form).OfType<ComboBox>().Single(box => box.Name == "controller.layout");
+        layout.SelectedIndex = layout.Items.Cast<object>().ToList().FindIndex(item => item.ToString()!.Contains("SN30 Pro USB"));
+        PumpUntil(() => session.Layout.Id == "8bitdo-sn30pro-usb" && VisibleStatus(form, "Your choice"), "Choosing the SN30 layout did not take effect.");
+        Require(session.Label(PhysicalControl.South) == "B" && session.Pressed.Contains(PhysicalControl.South), "The same physical press must now read B.");
+        Require(session.Profile.BindingsFor("snes.b")[0].Control == PhysicalControl.South, "Changing the layout changed a binding.");
+        Capture(form, Path.Combine(output, "controller-sn30-override.png"));
+        PumpUntil(() => form.DiagramView is { Width: > 100 }, "The diagram did not lay out.");
+        pad.LeftX = 0.7; pad.LeftY = -0.45; pad.RightTrigger = 1;
+        PumpUntil(() => session.ProcessedStick(AnalogStick.Left).X > 0.5, "The live stick did not reach the preview.");
+        CaptureControl(form.DiagramView!, Path.Combine(output, "diagram-sn30pro-usb-south-pressed.png"));
+        pad.LeftX = 0; pad.LeftY = 0; pad.RightTrigger = 0;
+        foreach (var id in new[] { "xbox", "dualsense", "switch-pro", "snes", "generic", "steam-deck", "switch2-pro" })
+        {
+            session.SetLayout(id);
+            PumpUntil(() => form.DiagramView is { Width: > 100 } view && view.Session.Layout.Id == id, "The diagram did not switch to " + id + ".");
+            CaptureControl(form.DiagramView!, Path.Combine(output, $"diagram-{id}.png"));
+        }
+        session.SetLayout("8bitdo-sn30pro-usb");
+        PumpUntil(() => session.Layout.Id == "8bitdo-sn30pro-usb", "Layout did not return to SN30.");
+        pad.Buttons[(int)PhysicalControl.South] = false;
+        results.Add(new { name = "controller-sn30-manual-override-relabels-only", passed = true, simulated = true });
+
+        // Diagram hit regions stay aligned at different window sizes.
+        foreach (var size in new[] { new Size(980, 760), new Size(1600, 1050) })
+        {
+            form.ClientSize = size;
+            PumpUntil(() => form.DiagramView is { Width: > 100 }, "The diagram did not lay out.");
+            var view = form.DiagramView!;
+            var east = view.CenterOf(PhysicalControl.East) ?? throw new InvalidOperationException("East is not drawn.");
+            Require(view.ClickAt(east) == PhysicalControl.East, $"A click on East at {size} did not select East.");
+            PumpUntil(() => Descendants(form).Any(control => control.Name == "controller.editor"), "Clicking a control did not open its editor.");
+        }
+        results.Add(new { name = "controller-diagram-hit-test-at-two-sizes", passed = true });
+
+        // Test mode never edits; Remap swaps on conflict; capture by pressing.
+        Require(!Descendants(form).OfType<ComboBox>().Single(box => box.Name == "binding-choice:snes.a").Enabled, "Test mode allowed editing.");
+        Descendants(form).OfType<RadioButton>().Single(button => button.Name == "controller.mode.remap").Checked = true;
+        PumpUntil(() => Descendants(form).OfType<ComboBox>().Any(box => box.Name == "binding-choice:snes.a" && box.Enabled), "Remap mode did not enable editing.");
+        var choice = Descendants(form).OfType<ComboBox>().Single(box => box.Name == "binding-choice:snes.a");
+        choice.SelectedIndex = choice.Items.Cast<object>().ToList().FindIndex(item => item.ToString()!.EndsWith("Bottom face button", StringComparison.Ordinal));
+        PumpUntil(() => session.Profile.BindingsFor("snes.a")[0].Control == PhysicalControl.South, "Choosing a binding from the list did not apply.");
+        Require(session.Profile.BindingsFor("snes.b")[0].Control == PhysicalControl.East, "The conflict was not swapped.");
+        Descendants(form).OfType<Button>().Single(button => button.Name == "binding-capture:snes.y").PerformClick();
+        PumpUntil(() => session.Capturing is not null, "Capture did not start.");
+        pad.Buttons[(int)PhysicalControl.RightStickPress] = true;
+        try { PumpUntil(() => session.Capturing is null && session.Profile.BindingsFor("snes.y")[0].Control == PhysicalControl.RightStickPress, "A captured press was not bound."); }
+        catch (TimeoutException) { throw new TimeoutException($"capture={session.Capturing} y={string.Join(",", session.Profile.BindingsFor("snes.y"))} caps={session.Capabilities} pressed={string.Join(",", session.Pressed)} note={Descendants(form).OfType<Label>().LastOrDefault(l => l.Text.Contains("→") || l.Text.Contains("cannot") || l.Text.Contains("not"))?.Text}"); }
+        pad.Buttons[(int)PhysicalControl.RightStickPress] = false;
+        Require(controller.HasChanges, "Controller edits did not count as unapplied changes.");
+        Action(form, "Apply settings").PerformClick();
+        PumpUntil(() => !controller.HasChanges, "Apply did not commit the controller draft.");
+        var runtime = File.ReadAllText(Path.Combine(adapter.ProfileDirectory(controller.Profile), "companion-input.ini"));
+        Require(runtime.Contains("device=045e:028e:xbox-360-controller") && runtime.Contains("action.snes.y=right-stick") && runtime.Contains("layout=8bitdo-sn30pro-usb"), "The runtime file was not written.");
+        Require(File.ReadAllText(Path.Combine(adapter.ProfileDirectory(controller.Profile), "config.ini")).Contains("Controls = DpadUp, DpadDown, DpadLeft, DpadRight, Back, Start, B, A, Y, X, L1, R1"),
+            "The default profile's Controls line changed although only the SN30 profile was edited.");
+        results.Add(new { name = "controller-remap-swap-capture-apply", passed = true, simulated = true });
+
+        // RetroAchievements: sign in (password never stored), refresh progress, sign out.
+        Navigation(form, "RetroAchievements").PerformClick();
+        Require(Descendants(form).OfType<CheckBox>().Any(box => box.AccessibleName == "Use RetroAchievements"), "The RetroAchievements toggle is not on its own page.");
+        Require(!Descendants(form).OfType<Button>().Any(button => button.AccessibleName == "RetroAchievements" && button.Text != "RetroAchievements"), "Unexpected navigation duplicate.");
+        Descendants(form).OfType<TextBox>().Single(box => box.Name == "ra.user").Text = "player";
+        var password = Descendants(form).OfType<TextBox>().Single(box => box.Name == "ra.password");
+        Require(password.UseSystemPasswordChar, "The password box shows the password.");
+        password.Text = "correct horse";
+        Descendants(form).OfType<Button>().Single(button => button.Name == "ra.sign-in").PerformClick();
+        PumpUntil(() => Descendants(form).OfType<Label>().Any(label => label.Name == "ra.account"), "Sign-in did not finish.");
+        Require(File.ReadAllText(adapter.TokenPath) == "player\nsynthetic-token\n", "The token file is wrong.");
+        Descendants(form).OfType<Button>().Single(button => button.Text == "Refresh progress").PerformClick();
+        PumpUntil(() => Descendants(form).OfType<Label>().Any(label => label.Name == "ra.progress" && label.Text.Contains("1 of 2 earned")), "Progress did not load.");
+        Capture(form, Path.Combine(output, "retroachievements.png"));
+        Descendants(form).OfType<Button>().Single(button => button.Name == "ra.sign-out").PerformClick();
+        Require(!File.Exists(adapter.TokenPath), "Sign out left the token behind.");
+        results.Add(new { name = "retroachievements-sign-in-progress-sign-out", passed = true, syntheticServer = true, passwordStored = false });
+
+        // Saves: back up, change, restore.
+        var save = Path.Combine(adapter.SaveFolder(controller.Profile), "slot1.srm");
+        Directory.CreateDirectory(Path.GetDirectoryName(save)!);
+        File.WriteAllText(save, "before");
+        Navigation(form, "Saves").PerformClick();
+        Descendants(form).OfType<Button>().Single(button => button.Name == "saves.backup").PerformClick();
+        PumpUntil(() => Descendants(form).OfType<Button>().Any(button => button.Name.StartsWith("backup-restore:", StringComparison.Ordinal)), "The backup is not listed.");
+        File.WriteAllText(save, "after");
+        Descendants(form).OfType<Button>().First(button => button.Name.StartsWith("backup-restore:", StringComparison.Ordinal)).PerformClick();
+        Require(File.ReadAllText(save) == "before", "Restore did not bring the save back.");
+        results.Add(new { name = "saves-backup-restore", passed = true });
+
+        // Tools and presets.
+        Navigation(form, "Tools").PerformClick();
+        Descendants(form).OfType<Button>().Single(button => button.Name == "tool-run:report").PerformClick();
+        PumpUntil(() => File.Exists(adapter.ReportPath(controller.Profile)) && VisibleStatus(form, "finished"), "The tool did not run.");
+        Navigation(form, "Play").PerformClick();
+        Descendants(form).OfType<Button>().Single(button => button.Name == "preset:soft").PerformClick();
+        Require(controller.HasOptionChanges && controller.Snapshot.Values["display.integer"].ValueKind == JsonValueKind.False, "The preset did not load into the draft.");
+        Action(form, "Revert").PerformClick();
+        Require(!controller.HasChanges, "Revert did not drop the preset.");
+        results.Add(new { name = "tools-and-presets", passed = true });
+        form.Hide();
+        return results;
+    }
+
+    private static void CaptureControl(Control control, string path)
+    {
+        Application.DoEvents();
+        using var bitmap = new Bitmap(control.Width, control.Height);
+        control.DrawToBitmap(bitmap, new Rectangle(Point.Empty, control.Size));
+        bitmap.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+    }
+
     private static void Capture(Form form, string path)
     {
         form.PerformLayout();
@@ -229,9 +373,9 @@ internal class ProbeAdapter : JsonGameAdapterBase
     public string NormalReceipt => Path.Combine(DataRoot, "normal-receipt.json");
     public string ResumeReceipt => Path.Combine(DataRoot, "resume-receipt.json");
 
-    public ProbeAdapter(string root, string engine) : base(
+    public ProbeAdapter(string root, string engine, params OptionDefinition[] extraOptions) : base(
         new GameDefinition("ui-probe", "Synthetic UI Probe", "A private integration probe.", new[] {
-            new OptionDefinition("display.integer", "Display", "Integer scaling", OptionKind.Boolean, OptionValue.From(true), "Synthetic boolean setting.") },
+            new OptionDefinition("display.integer", "Display", "Integer scaling", OptionKind.Boolean, OptionValue.From(true), "Synthetic boolean setting.") }.Concat(extraOptions).ToArray(),
             HasSetup: true, CanResume: true),
         new[] { new ProfileDescriptor("original", "Synthetic original", "original") }, root)
     {
@@ -284,4 +428,74 @@ internal sealed class UpdatableProbeAdapter(string root, string engine, UpdateSo
     public string UpdateDataDirectory => updateData;
     public string? CurrentVersion => "1.0.0";
     public string InstallDirectory => install;
+}
+
+/// <summary>Adapter for the 0.4.0 pages. Everything is synthetic and lives under the test's own data folder.</summary>
+internal sealed class KitProbeAdapter : ProbeAdapter, IRetroAchievementsGame, IControllerAwareGame, IGameSaves, IGameTools, IGamePresets
+{
+    private readonly HttpMessageHandler ra;
+    public KitProbeAdapter(string root, string engine, HttpMessageHandler ra) : base(root, engine,
+        new OptionDefinition("retroachievements.enabled", "RetroAchievements", "Use RetroAchievements", OptionKind.Boolean, OptionValue.From(false)))
+    {
+        this.ra = ra;
+        Directory.CreateDirectory(ProfileDirectory(Profiles[0]));
+        File.WriteAllText(Path.Combine(ProfileDirectory(Profiles[0]), "config.ini"), "[GamepadMap]\nControls = DpadUp, DpadDown, DpadLeft, DpadRight, Back, Start, B, A, Y, X, L1, R1\n");
+    }
+    public string TokenPath => Path.Combine(DataRoot, "retroachievements.token");
+    public string SaveFolder(ProfileDescriptor profile) => Path.Combine(ProfileDirectory(profile), "saves");
+    public string ReportPath(ProfileDescriptor profile) => Path.Combine(ProfileDirectory(profile), "report.txt");
+
+    public string RaClientName => "UiProbe";
+    public IRaCredentialStore CredentialStore(ProfileDescriptor profile) => new TokenFileStore(TokenPath);
+    public RaGameReference? GameFor(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values) => new("Synthetic", GameId: 7);
+    public HttpMessageHandler? RaHttpHandler => ra;
+    public Uri? RaEndpoint => new("https://ra.synthetic.invalid/dorequest.php");
+
+    public IReadOnlyList<InputActionDefinition> InputActions { get; } = SnesRecompGamepadMap.SnesActions();
+    public string ControllerConfigurationPath(ProfileDescriptor profile) => Path.Combine(DataRoot, "controllers.json");
+    public ControllerConfiguration? ImportExisting(ProfileDescriptor profile)
+    {
+        var (document, _) = new NativeFileStore(Path.Combine(ProfileDirectory(profile), "config.ini")).ReadIni();
+        if (document?.Get("GamepadMap", "Controls") is not { } controls) return null;
+        var configuration = ControllerConfiguration.CreateDefault(InputActions);
+        foreach (var (id, bindings) in SnesRecompGamepadMap.Read(controls, SnesRecompGamepadMap.SnesActionIds())) configuration.DefaultProfile.Bindings[id] = bindings;
+        return configuration;
+    }
+    public void ExportToRuntime(ProfileDescriptor profile, ControllerConfiguration configuration)
+    {
+        var store = new NativeFileStore(Path.Combine(ProfileDirectory(profile), "config.ini"));
+        var (document, revision) = store.ReadIni();
+        document!.Set("GamepadMap", "Controls", SnesRecompGamepadMap.Write(configuration.DefaultProfile, SnesRecompGamepadMap.SnesActionIds()));
+        store.Write(document.ToBytes(), revision);
+        CompanionInputIni.WriteFile(Path.Combine(ProfileDirectory(profile), "companion-input.ini"), configuration, InputActions);
+    }
+    public ControllerRuntimeFeatures RuntimeFeatures => new(Vibration: true, StickInversion: true, Sensitivity: true, TriggerDeadzone: true);
+
+    public IReadOnlyList<string> SaveSources(ProfileDescriptor profile) => new[] { SaveFolder(profile) };
+    public string BackupDirectory(ProfileDescriptor profile) => Path.Combine(ProfileDirectory(profile), "save-backups");
+    public bool BackupBeforePlay => false;
+    public IReadOnlyList<LauncherTool> Tools => new[] { new LauncherTool("report", "Write a report", "Synthetic tool.", context =>
+        File.WriteAllTextAsync(ReportPath(context.Profile), "synthetic", context.CancellationToken)) };
+    public IReadOnlyList<OptionPreset> Presets { get; } = new[] { new OptionPreset("sharp", "Sharp", "Integer scaling on.", new Dictionary<string, JsonElement> { ["display.integer"] = OptionValue.From(true) }),
+        new OptionPreset("soft", "Soft", "Integer scaling off.", new Dictionary<string, JsonElement> { ["display.integer"] = OptionValue.From(false) }) };
+}
+
+/// <summary>In-process stand-in for retroachievements.org. Nothing leaves the machine.</summary>
+internal sealed class SyntheticRa : HttpMessageHandler
+{
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var form = (await request.Content!.ReadAsStringAsync(cancellationToken)).Split('&').Select(pair => pair.Split('=', 2)).ToDictionary(pair => pair[0], pair => System.Net.WebUtility.UrlDecode(pair[1]));
+        object reply = form["r"] switch
+        {
+            "login2" when form.GetValueOrDefault("p") == "correct horse" => new { Success = true, User = "player", Token = "synthetic-token", Score = 1, SoftcoreScore = 2 },
+            "login2" => new { Success = false, Error = "Invalid user/password combination." },
+            "patch" => new { Success = true, PatchData = new { ID = 7, Title = "Synthetic", Achievements = new object[] {
+                new { ID = 1, Title = "One", Description = "Synthetic", Points = 5, BadgeName = "1", Flags = 3 },
+                new { ID = 2, Title = "Two", Description = "Synthetic", Points = 5, BadgeName = "2", Flags = 3 } } } },
+            "unlocks" => new { Success = true, UserUnlocks = form["h"] == "1" ? Array.Empty<int>() : new[] { 2 } },
+            _ => new { Success = false, Error = "unknown" },
+        };
+        return new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(reply)) };
+    }
 }

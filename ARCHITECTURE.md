@@ -1,21 +1,19 @@
 # Shared code and game boundaries
 
 ```
-Each game's small adapter + branding + optional achievement provider
+Each game's small adapter + branding + optional capabilities
                               |
-              Companion.Launcher.Windows 0.1.0
-              (familiar Companion UI; declared pages)
+      Companion.Launcher.Windows / .Avalonia 0.4.0 (declared pages)
                               |
-                 Companion.Launcher.Core 0.1.0
-                 (contracts, drafts, JSON, processes)
+   Core (contracts, drafts, INI/JSON, ROM identity, save backups, processes)
+   Input (controller model, identification, diagrams, profiles, runtime export)
+   RetroAchievements (sign-in, token store, progress)    Updates (self-update)
                               |
             Game's own native engine / setup tools / data
 
-Game gameplay events --> CompanionAchievements C core --> transactional game writer
-                                      |
-                           catalog/progress schema v1
-                                      |
-                      read-only launcher achievement browser
+Launcher Apply --> controllers.json --> adapter ExportToRuntime --> config.ini [GamepadMap]
+                                                               \-> companion-input.ini --> companion_input.h in the game
+Launcher sign-in --> retroachievements.token --> rcheevos in the game awards achievements
 ```
 
 ## Shared launcher
@@ -24,9 +22,12 @@ Game gameplay events --> CompanionAchievements C core --> transactional game wri
 - Configurable palette, title and description; no embedded game artwork.
 - Draft/Apply/Revert, validation, stale-write conflict detection and unknown JSON-key preservation.
 - Stable game/profile/edition/seed namespaces. Null seed and a seed literally named `unseeded` differ.
-- Readiness and declared optional setup/achievements/quick-save resume capabilities.
+- Readiness and declared optional setup/quick-save resume capabilities.
+- Optional capabilities by interface: RetroAchievements, controllers, saves, tools, presets,
+  diagnostics and updates. A page appears only when the adapter implements it.
+- `IDraftExtension`: extra drafts (controller profiles) block Play and switch profiles exactly
+  like options, are applied by Apply and dropped by Revert.
 - Structured executable/cwd/argument/environment plans, process status, explicit setup cancellation.
-- Read-only achievement catalog/progress validation, locked/earned/progress presentation.
 - Windows page rendering and draft safety smoke checks.
 
 The core does not depend on WinForms, Avalonia, SDL, a ROM, an emulator or an engine.
@@ -37,7 +38,7 @@ for desktop processes; Android uses the injected in-package activity launch serv
 
 The adapter defines supported settings and maps them to the native format. It validates
 ROM/assets, performs staged setup, chooses exact native flags/environment, preserves
-released save paths and supplies achievement locations. It does not assume all games
+released save paths and says where the runtime reads tokens and input files. It does not assume all games
 use the same input actions, widescreen implementation, binary saves or engine settings.
 
 `JsonGameAdapterBase` is for a new integration where launcher JSON is authoritative.
@@ -56,8 +57,9 @@ revision check; adapters for such engines must apply that engine's own synchroni
 Settings namespace for new adapters:
 `<data-root>/<game-id>/<edition-id>/<profile-id>/unseeded/settings.json`, or
 `.../<profile-id>/seeded/<seed-id>/settings.json`.
-Achievement providers use their own tested progress locations; matching IDs are checked
-inside JSON, so the browser does not assume the settings folder equals the progress folder.
+Controller documents (`controllers.json`) use the same atomic, revision-checked writer and
+are usually per game, not per profile. RetroAchievements tokens live wherever the adapter's
+`IRaCredentialStore` says; the default token file is written atomically (owner-only on Unix).
 
 Closing the launcher only disposes process handles. It does not kill the game. Cancelling
 an adapter-owned setup process stops that child tree, drains output and reports cancellation;
@@ -83,11 +85,12 @@ it. The new version's first start consumes the marker and reports the result. Pr
 
 ## Versions
 
-Shared packages are pinned to 0.3.0. Consumers include exact-version
+Shared packages are pinned to 0.4.0. Consumers include exact-version
 NuGet references and a restore lock file. Fixes are implemented here, tested with consumers,
 packed as a new version and deliberately adopted. Do not silently overwrite an installed
 game's launcher merely because a shared package changed.
 
-CompanionAchievements toolkit 0.2.0 / C ABI 0.1.0 / JSON schema 1 are separate version axes.
-Stable achievement IDs survive a catalog revision; unknown progress IDs are ignored by
-older browsers and are never deleted by the launcher.
+`controllers.json` schema 1 and the `companion-input.ini` format version 1 are separate
+version axes. A newer controller schema is refused rather than overwritten; the C reader
+ignores unknown keys and controls. The 0.1–0.3 Companion Achievements reader remains for
+released consumers only.

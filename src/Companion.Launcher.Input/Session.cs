@@ -1,0 +1,332 @@
+using Companion.Launcher.Core;
+
+namespace Companion.Launcher.Input;
+
+/// <summary>
+/// Opt-in for adapters with controller support. The launcher edits <see cref="ControllerConfiguration"/> and the adapter
+/// writes what its runtime actually reads (snesrecomp <c>[GamepadMap]</c>, the <c>companion_input.h</c> INI, …).
+/// </summary>
+public interface IControllerAwareGame
+{
+    IReadOnlyList<InputActionDefinition> InputActions { get; }
+    /// <summary>Seats the runtime supports. The Controls page only offers player selection above 1.</summary>
+    int MaxPlayers => 1;
+    /// <summary>Where the controller document lives; usually per game (not per profile) under the adapter's data root.</summary>
+    string ControllerConfigurationPath(ProfileDescriptor profile);
+    /// <summary>
+    /// Builds the first document from the runtime's existing files so current players keep their exact mapping.
+    /// Return null to start from <see cref="InputActionDefinition.Defaults"/>.
+    /// </summary>
+    ControllerConfiguration? ImportExisting(ProfileDescriptor profile) => null;
+    /// <summary>Writes the runtime's own input files. Throwing aborts Apply and leaves the saved document unchanged.</summary>
+    void ExportToRuntime(ProfileDescriptor profile, ControllerConfiguration configuration);
+    /// <summary>Folders holding the game's SDL3 library, so the launcher identifies controllers exactly as the game does.</summary>
+    IEnumerable<string> Sdl3SearchDirectories => Array.Empty<string>();
+    /// <summary>Whether the runtime implements rumble/stick shaping/trigger settings. Unimplemented settings are hidden.</summary>
+    ControllerRuntimeFeatures RuntimeFeatures => new();
+}
+
+public sealed record ControllerRuntimeFeatures(bool Vibration = false, bool StickShaping = true, bool StickInversion = false, bool Sensitivity = false, bool SwapSticks = false, bool TriggerDeadzone = false, bool PerDeviceProfiles = true);
+
+public enum ControllerMode { Test, Remap }
+
+/// <summary>
+/// The Controls page's state: draft document, live devices, chosen layout, test/remap mode and input capture.
+/// Implements <see cref="IDraftExtension"/>, so Play, profile switches, Apply and Revert treat it like options.
+/// Changing the visual layout or prompts never changes bindings.
+/// </summary>
+public sealed class ControllerSession : IDraftExtension, IDisposable
+{
+    private readonly IControllerAwareGame game;
+    private ProfileDescriptor profile;
+    private ControllerConfiguration saved;
+    private string savedJson;
+    private string revision;
+    private ControllerConfigurationStore store;
+    private HashSet<PhysicalControl> captureBaseline = new();
+    private PhysicalControl? captureHeld;
+
+    public ControllerSession(IControllerAwareGame game, ProfileDescriptor profile, IControllerBackend? backend)
+    {
+        this.game = game;
+        this.profile = profile;
+        Backend = backend;
+        store = new ControllerConfigurationStore(game.ControllerConfigurationPath(profile));
+        (saved, revision) = Load();
+        savedJson = ControllerConfigurationJson.Serialize(saved);
+        Draft = saved.DeepCopy();
+    }
+
+    public string Name => "controllers";
+    public IReadOnlyList<InputActionDefinition> Actions => game.InputActions;
+    public ControllerRuntimeFeatures Features => game.RuntimeFeatures;
+    public int MaxPlayers => Math.Clamp(game.MaxPlayers, 1, 8);
+    public IControllerBackend? Backend { get; }
+    public ControllerConfiguration Draft { get; private set; }
+    public bool HasChanges => ControllerConfigurationJson.Serialize(Draft) != savedJson;
+    /// <summary>True when the document did not exist and was built from the runtime's existing files or defaults.</summary>
+    public bool Migrated { get; private set; }
+    public string StorePath => store.FilePath;
+
+    public ControllerMode Mode { get; set; } = ControllerMode.Test;
+    public int Seat { get; set; } = 1;
+    public IReadOnlyList<ControllerDeviceInfo> Devices { get; private set; } = Array.Empty<ControllerDeviceInfo>();
+    public string? SelectedDeviceId { get; private set; }
+    public ControllerDeviceInfo? SelectedDevice => Devices.FirstOrDefault(device => device.InstanceId == SelectedDeviceId);
+    public ControllerState? State { get; private set; }
+    public PhysicalControl? Selected { get; set; }
+    public (string ActionId, int Slot)? Capturing { get; private set; }
+    public event Action? Changed;
+
+    // ---------- persistence ----------
+
+    private (ControllerConfiguration, string) Load()
+    {
+        var (configuration, currentRevision) = store.Read();
+        if (configuration is not null) { Migrated = false; return (Normalize(configuration), currentRevision); }
+        Migrated = true;
+        return (Normalize(game.ImportExisting(profile) ?? ControllerConfiguration.CreateDefault(Actions)), currentRevision);
+    }
+
+    /// <summary>Adds bindings for actions declared after the document was written; never removes the player's choices.</summary>
+    private ControllerConfiguration Normalize(ControllerConfiguration configuration)
+    {
+        var profiles = configuration.Profiles.Select(value =>
+        {
+            var bindings = value.Bindings.ToDictionary(pair => pair.Key, pair => pair.Value.ToList(), StringComparer.Ordinal);
+            foreach (var action in Actions) if (!bindings.ContainsKey(action.Id)) bindings[action.Id] = action.Defaults.Select(binding => binding.ToString()).ToList();
+            return value with { Bindings = bindings };
+        }).ToList();
+        var players = configuration.Players.Count == 0 ? new List<PlayerAssignment> { new(1, null, null) } : configuration.Players.ToList();
+        for (var seat = players.Count + 1; seat <= MaxPlayers; seat++) players.Add(new(seat, null, null));
+        return configuration with { Profiles = profiles, Players = players };
+    }
+
+    public IReadOnlyList<string> Validate() =>
+        Draft.Profiles.SelectMany(value => BindingEditor.Validate(value, Actions).Select(error => (value.DeviceKey is null ? "" : value.Name + ": ") + error)).ToArray();
+
+    public void Apply()
+    {
+        var errors = Validate();
+        if (errors.Count > 0) throw new SettingsValidationException(errors);
+        var (_, current) = store.Read();
+        if (current != revision) throw new SettingsConflictException();
+        var copy = Draft.DeepCopy();
+        game.ExportToRuntime(profile, copy);
+        revision = store.Write(copy, revision);
+        saved = copy;
+        savedJson = ControllerConfigurationJson.Serialize(saved);
+        Migrated = false;
+        Changed?.Invoke();
+    }
+
+    public void Reload() => Reload(force: false);
+
+    private void Reload(bool force)
+    {
+        // Window activation reloads often; skip when nothing changed on disk and nothing is pending.
+        if (!force && !HasChanges && store.Read().Revision == revision) return;
+        CancelCapture();
+        (saved, revision) = Load();
+        savedJson = ControllerConfigurationJson.Serialize(saved);
+        Draft = saved.DeepCopy();
+        Changed?.Invoke();
+    }
+
+    public void ProfileChanged(ProfileDescriptor next)
+    {
+        profile = next;
+        store = new ControllerConfigurationStore(game.ControllerConfigurationPath(next));
+        Reload(force: true);
+    }
+
+    // ---------- devices ----------
+
+    /// <summary>Polls the backend (call from a UI timer). Keeps the selection on hot-plug and picks the seat's preferred device.</summary>
+    public void Poll()
+    {
+        if (Backend is null || !Backend.Available) { Devices = Array.Empty<ControllerDeviceInfo>(); State = null; return; }
+        var before = string.Join("|", Devices.Select(device => device.InstanceId));
+        Devices = Backend.Poll();
+        var changed = before != string.Join("|", Devices.Select(device => device.InstanceId));
+        if (SelectedDeviceId is null || SelectedDevice is null)
+        {
+            var preferred = Draft.Players.FirstOrDefault(player => player.Seat == Seat)?.PreferredDeviceKey;
+            var next = Devices.FirstOrDefault(device => device.ProfileKey == preferred) ?? Devices.FirstOrDefault();
+            if (next?.InstanceId != SelectedDeviceId) { SelectedDeviceId = next?.InstanceId; changed = true; }
+        }
+        State = SelectedDeviceId is null ? null : Backend.State(SelectedDeviceId);
+        if (Capturing is not null && State is not null) ProcessCapture(State);
+        if (changed) Changed?.Invoke();
+    }
+
+    public void SelectDevice(string? instanceId)
+    {
+        SelectedDeviceId = Devices.Any(device => device.InstanceId == instanceId) ? instanceId : null;
+        CancelCapture();
+        Changed?.Invoke();
+    }
+
+    public ControllerIdentification? Identification => SelectedDevice is { } device ? ControllerIdentifier.Identify(device, OwnProfile(device)?.Layout) : null;
+
+    // ---------- profiles, layout and prompts ----------
+
+    private ControllerProfile? OwnProfile(ControllerDeviceInfo device) => Draft.Profiles.FirstOrDefault(value => value.DeviceKey == device.ProfileKey);
+
+    /// <summary>The profile being shown and edited: the selected device's own profile, else the default.</summary>
+    public ControllerProfile Profile => SelectedDevice is { } device && Features.PerDeviceProfiles ? OwnProfile(device) ?? Draft.DefaultProfile : Draft.DefaultProfile;
+    public bool EditingDeviceProfile => SelectedDevice is { } device && Features.PerDeviceProfiles && OwnProfile(device) is not null;
+
+    public ControllerLayout Layout
+    {
+        get
+        {
+            var chosen = Profile.Layout;
+            if (chosen == "custom") return ControllerLayouts.Get(Profile.CustomDiagramLayout ?? "generic");
+            if (chosen != ControllerLayouts.Automatic && ControllerLayouts.Exists(chosen)) return ControllerLayouts.Get(chosen);
+            return Identification?.Layout ?? ControllerLayouts.Get("generic");
+        }
+    }
+
+    public PromptStyle Prompts => Profile.Prompts != PromptStyle.Auto ? Profile.Prompts : Layout.Prompts;
+    public ControllerDiagram Diagram => ControllerDiagrams.Get(Layout.DiagramId);
+
+    /// <summary>What can be drawn and bound: the layout's hardware, narrowed by what a connected device reports.</summary>
+    public ControllerCapabilities Capabilities
+    {
+        get
+        {
+            var layout = Layout.Capabilities;
+            if (SelectedDevice?.Reported is not { } reported || Profile.Layout != ControllerLayouts.Automatic) return layout;
+            return new(layout.LeftStick && reported.LeftStick, layout.RightStick && reported.RightStick,
+                layout.AnalogTriggers && reported.AnalogTriggers, layout.DigitalTriggers,
+                layout.Guide && reported.Guide, layout.Misc1 && reported.Misc1, layout.Touchpad && reported.Touchpad, layout.Paddles && reported.Paddles, layout.StickPress && reported.StickPress);
+        }
+    }
+
+    /// <summary>The label printed on a control in the chosen prompt style (the layout's own labels unless prompts are overridden).</summary>
+    public string Label(PhysicalControl control) => Profile.Prompts == PromptStyle.Auto ? Layout.Label(control) : PromptSets.Label(Profile.Prompts, control);
+
+    /// <summary>Visual only: sets the saved layout for this controller (or the default profile when none is connected).</summary>
+    public void SetLayout(string layoutId, string? customDiagramLayout = null)
+    {
+        if (layoutId != ControllerLayouts.Automatic && layoutId != "custom" && !ControllerLayouts.Exists(layoutId)) throw new ArgumentException("Unknown layout.");
+        Mutate(value => value with { Layout = layoutId, CustomDiagramLayout = layoutId == "custom" ? customDiagramLayout ?? value.CustomDiagramLayout ?? Layout.Id : null });
+    }
+
+    public void SetPrompts(PromptStyle style) => Mutate(value => value with { Prompts = style });
+    public void Rename(string name) => Mutate(value => value with { Name = string.IsNullOrWhiteSpace(name) ? value.Name : name.Trim()[..Math.Min(60, name.Trim().Length)] });
+    public void SetLeftStick(StickSettings settings) => Mutate(value => value with { LeftStick = settings });
+    public void SetRightStick(StickSettings settings) => Mutate(value => value with { RightStick = settings });
+    public void SetSwapSticks(bool swap) => Mutate(value => value with { SwapSticks = swap });
+    public void SetTriggers(TriggerSettings settings) => Mutate(value => value with { Triggers = settings });
+    public void SetVibration(VibrationSettings settings) => Mutate(value => value with { Vibration = settings });
+
+    public BindingChange Assign(string actionId, PadBinding binding, int slot, ConflictPolicy policy)
+    {
+        BindingChange? change = null;
+        Mutate(value => { var (next, result) = BindingEditor.Assign(value, Actions, actionId, binding, slot, policy, Capabilities); change = result; return next; });
+        return change!;
+    }
+
+    public void ClearBinding(string actionId, int slot) => Mutate(value => BindingEditor.Clear(value, actionId, slot));
+    public void RestoreBinding(string actionId) => Mutate(value => BindingEditor.RestoreDefault(value, Actions.First(action => action.Id == actionId)));
+    public void RestoreDefaults() => Mutate(value => BindingEditor.RestoreAll(value, Actions) with { Layout = value.Layout, Prompts = value.Prompts, Name = value.Name });
+
+    /// <summary>Deletes the selected device's own profile so it falls back to the default again.</summary>
+    public void ForgetDeviceProfile()
+    {
+        if (SelectedDevice is not { } device) return;
+        Draft = Draft with { Profiles = Draft.Profiles.Where(value => value.DeviceKey != device.ProfileKey).ToList() };
+        Changed?.Invoke();
+    }
+
+    public void AssignSeat(int seat, string? deviceKey)
+    {
+        if (seat < 1 || seat > MaxPlayers) throw new ArgumentOutOfRangeException(nameof(seat));
+        Draft = Draft with { Players = Draft.Players.Select(player => player.Seat == seat ? player with { PreferredDeviceKey = deviceKey } : player).ToList() };
+        Changed?.Invoke();
+    }
+
+    /// <summary>Edits go to the selected device's own profile, created from the default on first edit (copy-on-write).</summary>
+    private void Mutate(Func<ControllerProfile, ControllerProfile> change)
+    {
+        var target = Profile;
+        if (SelectedDevice is { } device && Features.PerDeviceProfiles && target.DeviceKey is null)
+            target = target with { Id = "device-" + device.ProfileKey.Replace(':', '-'), DeviceKey = device.ProfileKey, Name = device.Name };
+        var next = change(target);
+        var profiles = Draft.Profiles.Where(value => value.Id != next.Id).Append(next).OrderBy(value => value.DeviceKey is null ? 0 : 1).ThenBy(value => value.Name, StringComparer.Ordinal).ToList();
+        Draft = Draft with { Profiles = profiles };
+        Changed?.Invoke();
+    }
+
+    // ---------- live testing and capture ----------
+
+    public IReadOnlySet<PhysicalControl> Pressed => State is null ? new HashSet<PhysicalControl>() : State.Pressed(Profile.Triggers).ToHashSet();
+
+    /// <summary>Waits for the next new press on the selected controller. Testing never changes bindings; only capture does.</summary>
+    public void BeginCapture(string actionId, int slot)
+    {
+        if (Mode != ControllerMode.Remap) throw new InvalidOperationException("Switch to Remap to change bindings.");
+        if (SelectedDevice is null) throw new InvalidOperationException("Connect a controller to capture a button, or pick one on the diagram.");
+        Capturing = (actionId, slot);
+        captureBaseline = Pressed.ToHashSet();
+        captureHeld = null;
+        Changed?.Invoke();
+    }
+
+    public void CancelCapture() { if (Capturing is null) return; Capturing = null; captureHeld = null; Changed?.Invoke(); }
+
+    public event Action<string, int, PadBinding>? Captured;
+
+    /// <summary>Feeds a state into capture (Poll calls this). Public so simulated tests can drive it directly.</summary>
+    public void ProcessCapture(ControllerState state)
+    {
+        if (Capturing is not { } capture) return;
+        var pressed = state.Pressed(Profile.Triggers).Where(control => Capabilities.Has(control)).ToHashSet();
+        captureBaseline.IntersectWith(pressed);
+        var fresh = pressed.Except(captureBaseline).Where(control => !PhysicalControls.IsStickDirection(control) || !pressed.Contains(StickPress(control))).ToList();
+        if (fresh.Count == 0) { if (captureHeld is not null) ReleaseCaptureModifier(); return; }
+        var action = Actions.First(value => value.Id == capture.ActionId);
+        if (action.AllowChord && fresh.Count == 1 && captureHeld is null && IsModifierCandidate(fresh[0])) { captureHeld = fresh[0]; return; }
+        PadBinding binding;
+        if (action.AllowChord && captureHeld is { } held && fresh.Count >= 2) binding = new(fresh.First(control => control != held), held);
+        else if (captureHeld is { } single && fresh.Count == 1 && fresh[0] == single) return;
+        else binding = new(fresh[0]);
+        Capturing = null;
+        captureHeld = null;
+        Captured?.Invoke(capture.ActionId, capture.Slot, binding);
+        Changed?.Invoke();
+    }
+
+    /// <summary>Completes a pending chord capture when the held modifier is released alone (it becomes a plain binding).</summary>
+    public void ReleaseCaptureModifier()
+    {
+        if (Capturing is not { } capture || captureHeld is not { } held) return;
+        Capturing = null;
+        captureHeld = null;
+        Captured?.Invoke(capture.ActionId, capture.Slot, new(held));
+        Changed?.Invoke();
+    }
+
+    private static bool IsModifierCandidate(PhysicalControl control) => PhysicalControls.IsTrigger(control) || control is PhysicalControl.LeftShoulder or PhysicalControl.RightShoulder or PhysicalControl.Back or PhysicalControl.Guide;
+    private static PhysicalControl StickPress(PhysicalControl direction) => PhysicalControls.StickOf(direction) == AnalogStick.Left ? PhysicalControl.LeftStickPress : PhysicalControl.RightStickPress;
+
+    public bool TestVibration()
+    {
+        if (SelectedDevice is not { Rumble: true } device || Backend is null || !Profile.Vibration.Enabled) return false;
+        var strength = Profile.Vibration.Strength / 100.0;
+        return Backend.Rumble(device.InstanceId, strength, strength * 0.6, 450);
+    }
+
+    /// <summary>The processed stick values the game will see (deadzone, sensitivity, inversion, swap) for live preview.</summary>
+    public (double X, double Y) ProcessedStick(AnalogStick stick)
+    {
+        if (State is null) return (0, 0);
+        var source = Profile.SwapSticks ? (stick == AnalogStick.Left ? AnalogStick.Right : AnalogStick.Left) : stick;
+        var (x, y) = source == AnalogStick.Left ? (State.LeftX, State.LeftY) : (State.RightX, State.RightY);
+        return (stick == AnalogStick.Left ? Profile.LeftStick : Profile.RightStick).Apply(x, y);
+    }
+
+    public void Dispose() => Backend?.Dispose();
+}

@@ -1,0 +1,9 @@
+# input<TAB>expected slug - shared by the C# tests and tests/runtime/companion_input_test.c
+Xbox 360 Controller	xbox-360-controller
+8BitDo SN30 Pro	8bitdo-sn30-pro
+  --Weird__Name!!  	weird-name
+	unnamed
+!!!	unnamed
+DualSense Wireless Controller	dualsense-wireless-controller
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA BBBB	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa

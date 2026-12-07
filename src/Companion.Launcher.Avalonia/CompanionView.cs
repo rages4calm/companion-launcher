@@ -6,12 +6,13 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Companion.Launcher.Core;
+using Companion.Launcher.Input;
 using Companion.Launcher.Updates;
 
 namespace Companion.Launcher.Avalonia;
 
 /// <summary>Shared desktop/mobile view. Game behavior stays in the adapter and host launch service.</summary>
-public sealed class CompanionView : UserControl
+public sealed partial class CompanionView : UserControl
 {
     readonly LauncherController controller;
     readonly IGameLaunchService launches;
@@ -54,10 +55,17 @@ public sealed class CompanionView : UserControl
     /// <paramref name="updateService"/> is optional: when null and the adapter implements <see cref="IUpdatableGame"/>,
     /// one is created. Games that do not opt in get no Updates page.
     /// </summary>
-    public CompanionView(LauncherController controller, IGameLaunchService launches, UpdateService? updateService)
+    public CompanionView(LauncherController controller, IGameLaunchService launches, UpdateService? updateService) : this(controller, launches, updateService, null) { }
+
+    /// <summary>
+    /// <paramref name="controllerBackend"/> is optional: when null and the adapter implements <see cref="IControllerAwareGame"/>,
+    /// SDL3 is loaded from the game's folders on desktop. Tests pass a <see cref="SimulatedControllerBackend"/>.
+    /// </summary>
+    public CompanionView(LauncherController controller, IGameLaunchService launches, UpdateService? updateService, IControllerBackend? controllerBackend)
     {
         this.controller = controller;
         this.launches = launches;
+        InitializeExtensions(controllerBackend);
         if (updateService is not null) updates = updateService;
         else if (controller.Adapter is IUpdatableGame updatable)
         {
@@ -69,7 +77,8 @@ public sealed class CompanionView : UserControl
         foreground = Brush(theme.Text, "#F1F2F7"); muted = Brush(theme.Muted, "#A3A8BB"); accent = Brush(theme.Accent, "#AD8DFF");
         Background = background;
         pages.Add("play", "Play");
-        foreach (var section in controller.Definition.Options.Select(option => option.Section).Distinct()) pages.Add("section:" + section, section);
+        foreach (var section in controller.Definition.Options.Select(option => option.Section).Distinct().Where(section => !IsOwnSection(section))) pages.Add("section:" + section, section);
+        AddExtensionPages();
         if (controller.Definition.HasSetup) pages.Add("setup", "Game setup");
         if (controller.Definition.HasAchievements) pages.Add("achievements", "Achievements");
         if (updates is { PlatformPublished: true }) pages.Add("updates", "Updates");
@@ -129,6 +138,7 @@ public sealed class CompanionView : UserControl
     public void Navigate(string id)
     {
         if (!pages.ContainsKey(id)) throw new ArgumentException("Unknown launcher page.");
+        LeavingPage();
         current = id;
         navigation.SelectedIndex = pages.Keys.ToList().IndexOf(id);
         foreach (var button in rail.Children.OfType<Button>())
@@ -143,7 +153,7 @@ public sealed class CompanionView : UserControl
             else if (id == "achievements") BuildAchievements();
             else if (id == "setup") BuildSetup();
             else if (id == "updates") BuildUpdates();
-            else BuildOptions(id[8..]);
+            else if (!BuildExtensionPage(id)) BuildOptions(id[8..]);
         }
         catch (Exception error) { page.Children.Add(Text("Could not open this page", 22)); page.Children.Add(Text(error.Message)); Notify(error.Message); }
         Refresh(); UpdateResponsiveLayout();
@@ -160,6 +170,7 @@ public sealed class CompanionView : UserControl
         actions.Children.Add(play);
         if (controller.Definition.CanResume) { resume = Button("Resume quick save", "resume", () => _ = LaunchAsync(true)); actions.Children.Add(resume); }
         page.Children.Add(actions);
+        AddPlayExtras();
         foreach (var pair in pages.Where(pair => pair.Key != "play"))
         {
             var id = pair.Key;
@@ -170,7 +181,11 @@ public sealed class CompanionView : UserControl
     void BuildOptions(string section)
     {
         page.Children.Add(Text(section, 26));
-        foreach (var option in controller.Definition.Options.Where(option => option.Section == section))
+        foreach (var option in controller.Definition.Options.Where(option => option.Section == section)) AddOptionCard(option);
+    }
+
+    void AddOptionCard(OptionDefinition option)
+    {
         {
             var value = controller.Snapshot.Values[option.Id];
             var card = new StackPanel { Spacing = 8 };
@@ -257,11 +272,15 @@ public sealed class CompanionView : UserControl
         try
         {
             var plan = controller.BuildLaunchPlan(isResume);
-            busy = true; Refresh(); Notify("Game running.");
+            var backupNote = BackupBeforePlay();
+            inputTimer.Stop();
+            controllerSession?.Backend?.Suspend();
+            busy = true; Refresh(); Notify("Game running." + backupNote);
+            lastRunError = null;
             await launches.RunAsync(plan);
-            controller.Reload(); Notify("Game closed.");
+            controller.ReloadIfClean(); Notify("Game closed.");
         }
-        catch (Exception error) { Notify(error.Message); }
+        catch (Exception error) { lastRunError = error.Message; Notify(error.Message + (DiagnosticsDirectory() is { } logs ? " Logs: " + logs : "")); }
         finally { busy = false; Navigate(current); }
     }
 

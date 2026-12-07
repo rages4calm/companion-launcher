@@ -129,6 +129,18 @@ public static class UpdateEnvironment
     public static string? EntryAssemblyVersion() =>
         Assembly.GetEntryAssembly()?.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
         ?? Assembly.GetEntryAssembly()?.GetName().Version?.ToString(3);
+
+    /// <summary>
+    /// True when RecompLauncher installed and owns this folder (<c>RECOMPLAUNCHER=1</c> in the environment or a
+    /// <c>recompdata</c> folder in the install). Such installs must be updated by RecompLauncher, never by the game.
+    /// </summary>
+    public static bool IsManagedByRecompLauncher(string installDirectory, Func<string, string?>? environment = null)
+    {
+        var flag = (environment ?? Environment.GetEnvironmentVariable)("RECOMPLAUNCHER");
+        if (flag is "1" || string.Equals(flag, "true", StringComparison.OrdinalIgnoreCase)) return true;
+        try { return Directory.Exists(Path.Combine(Path.GetFullPath(installDirectory), "recompdata")); }
+        catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException) { return false; }
+    }
 }
 
 /// <summary>An asset of a release. <see cref="Sha256"/> comes from GitHub's <c>digest</c> field when present.</summary>

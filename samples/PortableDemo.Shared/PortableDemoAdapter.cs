@@ -1,33 +1,27 @@
-using System.Reflection;
 using System.Text.Json;
 using Companion.Launcher.Core;
+using Companion.Launcher.Input;
+using Companion.Launcher.RetroAchievements;
 
 namespace Companion.Template;
 
-public sealed class PortableDemoAdapter : JsonGameAdapterBase
+public sealed class PortableDemoAdapter : JsonGameAdapterBase, IRetroAchievementsGame, IControllerAwareGame, IGameSaves, IGameTools, IGamePresets, IGameDiagnostics
 {
     readonly bool mobile;
-    readonly string fixtures;
     public static readonly GameDefinition Game = new("example-trail", "Companion Template", "A reusable launcher example. No game or ROM is included.", new OptionDefinition[] {
         new("display.integer", "Display", "Integer scaling", OptionKind.Boolean, OptionValue.From(true), "Example engine setting."),
         new("display.aspect", "Display", "Aspect ratio", OptionKind.Choice, OptionValue.From("16:9"), Choices: new[] { new ChoiceItem("4:3", "4:3"), new ChoiceItem("16:9", "16:9"), new ChoiceItem("21:9", "21:9") }),
         new("audio.volume", "Audio", "Music volume", OptionKind.Integer, OptionValue.From(80), Minimum: 0, Maximum: 100),
-        new("player.label", "Game", "Player label", OptionKind.Text, OptionValue.From("Player")) }, HasSetup: true, HasAchievements: true, CanResume: true);
+        new("player.label", "Game", "Player label", OptionKind.Text, OptionValue.From("Player")),
+        TemplateFeatures.RetroAchievementsOption }, HasSetup: true, CanResume: true);
 
     public PortableDemoAdapter(string dataRoot, bool mobile = false) : base(Game, new[] { new ProfileDescriptor("original", "Original example", "original"), new ProfileDescriptor("challenge", "Challenge example", "challenge") }, dataRoot)
     {
         this.mobile = mobile;
-        fixtures = Path.Combine(DataRoot, "synthetic-catalog");
-        Directory.CreateDirectory(fixtures);
-        foreach (var name in new[] { "catalog.json", "progress.json" })
-        {
-            var path = Path.Combine(fixtures, name);
-            if (File.Exists(path)) continue;
-            using var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("PortableDemo.Shared.Data." + name) ?? throw new IOException("Missing synthetic catalog resource.");
-            using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
-            resource.CopyTo(output);
-        }
     }
+
+    /// <summary>Tests point RetroAchievements at a synthetic server; null uses retroachievements.org.</summary>
+    public HttpMessageHandler? RaHandler { get; init; }
 
     string Engine => Path.Combine(AppContext.BaseDirectory, "Engine", OperatingSystem.IsWindows() ? "SampleEngine.exe" : "SampleEngine");
     string Marker(ProfileDescriptor profile) => Path.Combine(ProfileDirectory(profile), "synthetic-ready.txt");
@@ -46,7 +40,24 @@ public sealed class PortableDemoAdapter : JsonGameAdapterBase
     public override LaunchPlan BuildLaunchPlan(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values, bool resume) =>
         new(mobile ? "embedded-demo" : Engine, ProfileDirectory(profile), new[] { "--receipt", Path.Combine(ProfileDirectory(profile), "last-run.json"), "--profile", profile.Id, resume ? "--resume" : "--new", "--label", values["player.label"].GetString()! });
 
-    public override AchievementSnapshot ReadAchievements(ProfileDescriptor profile) => profile.EditionId == "original"
-        ? AchievementJsonReader.Read(Path.Combine(fixtures, "catalog.json"), Path.Combine(fixtures, "progress.json"), Definition.Id, profile.EditionId)
-        : new("Challenge example: no catalog supplied", Array.Empty<AchievementEntry>());
+    // RetroAchievements
+    public string RaClientName => "CompanionTemplate";
+    public IRaCredentialStore CredentialStore(ProfileDescriptor profile) => TemplateFeatures.CredentialStore(DataRoot);
+    public RaGameReference? GameFor(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values) => TemplateFeatures.GameFor(profile);
+    public HttpMessageHandler? RaHttpHandler => RaHandler;
+
+    // Controllers
+    public IReadOnlyList<InputActionDefinition> InputActions => TemplateFeatures.InputActions;
+    public string ControllerConfigurationPath(ProfileDescriptor profile) => Path.Combine(DataRoot, "controllers.json");
+    public ControllerConfiguration? ImportExisting(ProfileDescriptor profile) => TemplateFeatures.ImportExisting(ProfileDirectory(profile));
+    public void ExportToRuntime(ProfileDescriptor profile, ControllerConfiguration configuration) => TemplateFeatures.ExportToRuntime(ProfileDirectory(profile), configuration);
+    public IEnumerable<string> Sdl3SearchDirectories => new[] { Path.Combine(AppContext.BaseDirectory, "Engine"), AppContext.BaseDirectory };
+    public ControllerRuntimeFeatures RuntimeFeatures => TemplateFeatures.ControllerFeatures;
+
+    // Saves, tools, presets, logs
+    public IReadOnlyList<string> SaveSources(ProfileDescriptor profile) => TemplateFeatures.SaveSources(ProfileDirectory(profile));
+    public string BackupDirectory(ProfileDescriptor profile) => TemplateFeatures.BackupDirectory(ProfileDirectory(profile));
+    public IReadOnlyList<LauncherTool> Tools => new[] { TemplateFeatures.DiagnosticsTool(ProfileDirectory) };
+    public IReadOnlyList<OptionPreset> Presets => TemplateFeatures.Presets;
+    public string? LogDirectory(ProfileDescriptor profile) => TemplateFeatures.LogDirectory(ProfileDirectory(profile));
 }

@@ -2,9 +2,10 @@
 
 [![Build and test](https://github.com/rages4calm/companion-launcher/actions/workflows/ci.yml/badge.svg)](https://github.com/rages4calm/companion-launcher/actions/workflows/ci.yml)
 
-A reusable, offline launcher for native games. Share the settings UI, profiles,
-setup workflow and achievement browser; keep each game's engine rules in a small
-adapter. Built from the Companion launcher used by EarthBound and Zelda ports.
+A reusable launcher for native games and recompiled ports. It shares the settings UI,
+profiles, setup workflow, controller manager and RetroAchievements sign-in, and keeps each
+game's engine rules in a small adapter. It was built from the Companion launchers used by
+the EarthBound, Zelda, Illusion of Gaia and Lagoon ports.
 
 **MIT licensed. No ROMs, games, artwork, music or user saves are included.**
 
@@ -17,9 +18,14 @@ adapter. Built from the Companion launcher used by EarthBound and Zelda ports.
 | macOS | Avalonia desktop shell | .NET 8; Intel or Apple Silicon |
 | Android | Avalonia single-view host + activity bridge | Android 8/API 26+; ARM64 or x64; .NET 10 Android workload to build |
 
-Version **0.3.0** adds an optional, verified self-updater (see below). Version 0.2.0
-added the portable host alongside Windows Forms. Every host uses the same core
-settings and achievement contracts. Existing game installations are not migrated by this SDK.
+Version **0.4.0** adds three things:
+
+- RetroAchievements sign-in and progress, replacing the Companion Achievements browser.
+- A universal controller manager ([controllers](CONTROLLERS.md)).
+- Recomp helpers: INI editing, ROM identity, save backups, tools, presets and run diagnostics.
+
+Version 0.3.0 added the optional verified self-updater; 0.2.0 added the portable host. Every
+host uses the same core contracts. Existing game installations are not migrated by this SDK.
 See [platform details and testing limits](PLATFORMS.md).
 
 ## Run an example
@@ -36,8 +42,9 @@ Windows Forms example:
 dotnet run --project samples/Companion.Demo -c Release
 ```
 
-The examples use synthetic settings and achievements. Run their setup, then Play
-to exercise a tiny process/activity fixture. They are not game ports.
+The examples use synthetic settings, a simulated controller in `--smoke-test`, and a
+RetroAchievements page that only talks to the real site if you sign in. Run their setup,
+then Play to exercise a tiny process/activity fixture. They are not game ports.
 
 Android requires the .NET 10 Android workload, Android SDK and JDK 21:
 
@@ -59,6 +66,8 @@ or GitHub Packages. Pack them first, or use project references while developing:
 ```sh
 dotnet pack src/Companion.Launcher.Core -c Release -o packages
 dotnet pack src/Companion.Launcher.Updates -c Release -o packages
+dotnet pack src/Companion.Launcher.Input -c Release -o packages
+dotnet pack src/Companion.Launcher.RetroAchievements -c Release -o packages
 dotnet pack src/Companion.Launcher.Avalonia -c Release -o packages
 # Windows Forms consumers also need Companion.Launcher.Windows.
 # Android consumers also need Companion.Launcher.Android (Android workload required).
@@ -77,7 +86,12 @@ Common behavior includes:
 - Separate game, edition, profile and seed settings; stale-write detection.
 - Desktop process launch with structured arguments; Android embedded-activity launch.
 - Optional cancellable setup and quick-save resume, only when the game supplies them.
-- Read-only achievement browsing with earned/locked indicators and counter progress.
+- RetroAchievements: sign in once (only the token is kept), see the set and your unlocks.
+- Controller page: live diagram per controller family, Test/Remap, conflicts, capture,
+  deadzones/sensitivity/inversion/vibration when the runtime implements them, per-device
+  profiles and a single-header C reader for the game.
+- Saves page with backup before Play and one-click restore; game tools and presets pages;
+  the last run's exit code with a link to the game's logs.
 - Compact touch navigation on handhelds and a familiar desktop layout.
 - Optional self-update from GitHub releases with mandatory SHA-256 verification,
   side-by-side install and rollback, only for games that opt in.
@@ -104,12 +118,23 @@ is installed without the player's action, and an optional start-up check only an
 
 See [the adapter guide](ADAPTER-GUIDE.md#5-updates-optional) for the opt-in code.
 
-## Achievements
+## RetroAchievements
 
-Use [Companion Achievements](https://github.com/rages4calm/companion-achievements)
-for the gameplay engine: a small C library with per-game JSON catalogs, counters,
-milestones, transactional commits and notification callbacks. The launcher reads
-its catalog/progress schema; it does not award achievements. No accounts or server.
+Games whose runtime embeds rcheevos implement `IRetroAchievementsGame` (package
+`Companion.Launcher.RetroAchievements`). The launcher signs the player in, writes only the
+returned token where the runtime reads it (`retroachievements.token` by default), shows the
+game's set and the player's unlocks, and offers the on/off option. The game awards
+achievements; the launcher never does. Casual (softcore) is the default, and Hardcore is
+offered only when the adapter says its runtime enforces Hardcore rules. The password is
+sent once over HTTPS and never stored.
+
+The 0.1–0.3 Companion Achievements reader (`AchievementJsonReader`, `HasAchievements`) still
+compiles for released consumers, but new games should use RetroAchievements.
+
+## Controllers
+
+See [CONTROLLERS.md](CONTROLLERS.md): identification, the 8BitDo SN30 Pro USB case,
+per-device profiles, the runtime file and what was and was not verified on hardware.
 
 ## Test
 
@@ -117,11 +142,15 @@ its catalog/progress schema; it does not award achievements. No accounts or serv
 dotnet run --project tests/Companion.Launcher.Tests -c Release
 dotnet run --project tests/Companion.Launcher.Portable.Tests -c Release
 python -m unittest discover -s tests -p test_generator.py
+python -m unittest discover -s tests -p test_runtime_header.py   # needs clang or gcc
 ```
 
 On Windows, `scripts/build.ps1` also checks the original Windows interface and
 builds two independent package consumers. The portable probe renders desktop and
-handheld layouts and tests actual settings, setup and process actions. CI runs
+handheld layouts and tests actual settings, setup and process actions. Both shells'
+probes drive the Controller page with a **simulated** controller and the
+RetroAchievements page against an **in-process synthetic server**; neither is hardware
+or the real site. CI runs
 native checks on Windows, Linux and macOS, plus an Android build. These checks
 are not a real-game playthrough or physical-device testing.
 

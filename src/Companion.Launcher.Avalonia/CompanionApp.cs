@@ -25,6 +25,7 @@ public sealed class CompanionApp : Application
             var view = CreateView();
             var window = new Window { Title = view.Controller.Definition.Title + " Companion", Width = 1120, Height = 800, MinWidth = 360, MinHeight = 440, Content = view };
             window.Closing += (_, args) => { if (!view.CanClose) { args.Cancel = true; view.RequestClose(); } };
+            window.Closed += (_, _) => view.Shutdown();
             desktop.MainWindow = window;
         }
         else if (ApplicationLifetime is IActivityApplicationLifetime android) android.MainViewFactory = CreateView;

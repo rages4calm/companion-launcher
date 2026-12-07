@@ -49,7 +49,10 @@ returns to the launcher and is not treated as an engine failure.
 
 Portable tests exercise actual UI callbacks, settings conflicts, profile guards,
 invalid numeric input, cancelled and successful setup, actual desktop Play/Resume,
-achievement browsing and rendered desktop/handheld layouts. GitHub Actions runs
+the Controller page with a simulated controller, RetroAchievements against an in-process
+synthetic server and rendered desktop/handheld layouts. Android has no live controller
+testing in the launcher (no SDL3 in that process); profiles are edited there and read by
+the game at start-up. GitHub Actions runs
 these on Windows, Linux and macOS; the Android job compiles an ARM64 APK. Local
 emulator evidence covers the synthetic activity flow. Physical Android handhelds,
 all GPU/driver combinations, macOS signing and integrations into real games require

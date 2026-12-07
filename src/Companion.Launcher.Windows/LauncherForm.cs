@@ -1,11 +1,13 @@
 using System.Text.Json;
 using Companion.Launcher.Core;
+using Companion.Launcher.Input;
+using Companion.Launcher.RetroAchievements;
 using Companion.Launcher.Updates;
 
 namespace Companion.Launcher.Windows;
 
 /// <summary>A reusable launcher window. All game-specific behavior is supplied by its controller.</summary>
-public sealed class LauncherForm : Form
+public sealed partial class LauncherForm : Form
 {
     private readonly LauncherController controller;
     private readonly LauncherPalette palette;
@@ -45,9 +47,18 @@ public sealed class LauncherForm : Form
     /// Optional updater. When null and the adapter implements <see cref="IUpdatableGame"/>, one is created.
     /// Games that do not opt in get no Updates page.
     /// </param>
-    public LauncherForm(LauncherController controller, UpdateService? updateService)
+    public LauncherForm(LauncherController controller, UpdateService? updateService) : this(controller, updateService, null) { }
+
+    /// <param name="controller">The game's launcher controller.</param>
+    /// <param name="updateService">Optional updater; see the two-argument constructor.</param>
+    /// <param name="controllerBackend">
+    /// Live controller access for the Controller page. When null and the adapter implements <see cref="IControllerAwareGame"/>,
+    /// the SDL3 backend is loaded from the game's folders. Tests pass a <see cref="SimulatedControllerBackend"/>.
+    /// </param>
+    public LauncherForm(LauncherController controller, UpdateService? updateService, IControllerBackend? controllerBackend)
     {
         this.controller = controller ?? throw new ArgumentNullException(nameof(controller));
+        InitializeExtensions(controllerBackend);
         if (updateService is not null) updates = updateService;
         else if (controller.Adapter is IUpdatableGame updatable)
         {
@@ -55,7 +66,7 @@ public sealed class LauncherForm : Form
             catch (Exception error) when (error is ArgumentException or InvalidOperationException) { updates = null; }
         }
         palette = new LauncherPalette(controller.Definition.Theme);
-        sections = controller.Definition.Options.Select(option => option.Section).Distinct(StringComparer.Ordinal).ToList();
+        sections = controller.Definition.Options.Select(option => option.Section).Distinct(StringComparer.Ordinal).Where(section => !IsOwnSection(section)).ToList();
         Text = controller.Definition.Title.Contains("Companion", StringComparison.OrdinalIgnoreCase)
             ? controller.Definition.Title : controller.Definition.Title + " Companion";
         BackColor = palette.Background;
@@ -90,7 +101,11 @@ public sealed class LauncherForm : Form
         navigation.Controls.Add(new Panel { Width = 170, Height = 22, Margin = Padding.Empty });
         AddNavigation("play", "Play");
         foreach (var section in sections) AddNavigation("section:" + section, section);
+        if (controllerSession is not null) AddNavigation("controller", "Controller");
+        if (retro is not null) AddNavigation("retroachievements", "RetroAchievements");
         if (controller.Definition.HasAchievements) AddNavigation("achievements", "Achievements");
+        if (controller.Adapter is IGameSaves) AddNavigation("saves", "Saves");
+        if (controller.Adapter is IGameTools { Tools.Count: > 0 }) AddNavigation("tools", "Tools");
         if (controller.Definition.HasSetup) AddNavigation("setup", "Game setup");
         if (updates is { PlatformPublished: true }) AddNavigation("updates", "Updates");
 
@@ -150,6 +165,7 @@ public sealed class LauncherForm : Form
         gameTimer.Tick += (_, _) => RefreshRunningGames();
         gameTimer.Start();
         FormClosing += HandleClosing;
+        Activated += (_, _) => ReloadAfterExternalChange();
         if (updates is { PlatformPublished: true }) Shown += async (_, _) => await StartUpdatesAsync();
     }
 
@@ -172,6 +188,7 @@ public sealed class LauncherForm : Form
         page.Controls.Clear();
         playButton = resumeButton = null;
         readinessLabel = null;
+        LeavingPage();
         updateDetail = null;
         updateProgress = null;
         updateInstallButton = null;
@@ -187,6 +204,10 @@ public sealed class LauncherForm : Form
             else if (key == "achievements") BuildAchievementsPage();
             else if (key == "setup") BuildSetupPage();
             else if (key == "updates") BuildUpdatesPage();
+            else if (key == "controller") BuildControllerPage();
+            else if (key == "retroachievements") BuildRetroAchievementsPage();
+            else if (key == "saves") BuildSavesPage();
+            else if (key == "tools") BuildToolsPage();
             else BuildOptionsPage(key[8..]);
         }
         catch (Exception error) { ShowPageError(error); }
@@ -228,6 +249,7 @@ public sealed class LauncherForm : Form
             string.IsNullOrWhiteSpace(controller.Profile.SeedId) ? null : "Seed: " + controller.Profile.SeedId
         }.Where(value => value is not null);
         page.Controls.Add(palette.Label(string.Join("  ·  ", profileDetails), 10, palette.Muted));
+        AddPlayExtras();
         if (sections.Count > 0)
         {
             page.Controls.Add(new Panel { Height = 20, Margin = Padding.Empty });
@@ -258,7 +280,11 @@ public sealed class LauncherForm : Form
     private void BuildOptionsPage(string section)
     {
         Heading(section, "Choose your settings, then Apply when you are ready.");
-        foreach (var option in controller.Definition.Options.Where(option => option.Section == section))
+        foreach (var option in controller.Definition.Options.Where(option => option.Section == section)) AddOptionControl(option);
+    }
+
+    private void AddOptionControl(OptionDefinition option)
+    {
         {
             var value = controller.Snapshot.Values.TryGetValue(option.Id, out var saved) ? saved : option.DefaultValue;
             Control input;
@@ -680,9 +706,11 @@ public sealed class LauncherForm : Form
         {
             if (controller.HasChanges) { Notify("Apply or revert your changes before starting the game.", true); return; }
             var plan = controller.BuildLaunchPlan(resume);
+            var backupNote = BackupBeforePlay();
+            controllerSession?.Backend?.Suspend();
             var running = ProcessGameRuntime.Start(plan);
             runningGames.Add(running);
-            Notify("Game started.");
+            Notify("Game started." + backupNote);
         }
         catch (Exception error) { Notify(error.Message, true); }
         RefreshActions();
@@ -691,16 +719,21 @@ public sealed class LauncherForm : Form
     private void RefreshRunningGames()
     {
         var finished = false;
+        int? failedExit = null;
         foreach (var running in runningGames.Where(running => running.HasExited).ToArray())
         {
+            try { if (running.ExitCode != 0) failedExit = running.ExitCode; } catch (InvalidOperationException) { }
             runningGames.Remove(running);
             running.Dispose();
             finished = true;
         }
         if (finished)
         {
-            if (currentPage is "play" or "achievements") ShowPage(currentPage);
-            Notify("Game closed. Your progress is ready to view.");
+            lastExitCode = failedExit;
+            if (controller.ReloadIfClean() && currentPage.StartsWith("section:", StringComparison.Ordinal)) ShowPage(currentPage);
+            if (currentPage is "play" or "achievements" or "retroachievements" or "saves") ShowPage(currentPage);
+            Notify(failedExit is { } code ? $"The game closed unexpectedly (exit code {code})." + (DiagnosticsDirectory() is { } logs ? " Logs: " + logs : "")
+                : "Game closed. Your progress is ready to view.", failedExit is not null);
         }
         RefreshActions();
     }
@@ -820,7 +853,7 @@ public sealed class LauncherForm : Form
 
     private object VerifyDraftControls()
     {
-        var option = controller.Definition.Options.FirstOrDefault(value => value.Kind == OptionKind.Boolean);
+        var option = controller.Definition.Options.FirstOrDefault(value => value.Kind == OptionKind.Boolean && !IsOwnSection(value.Section));
         if (option is null) return new { tested = false, reason = "No boolean option was declared." };
         if (controller.HasChanges) throw new InvalidOperationException("Smoke testing requires a clean saved profile.");
         var originalProfile = controller.Profile.Id;
@@ -861,6 +894,7 @@ public sealed class LauncherForm : Form
             setupCancellation?.Cancel();
             updateOperation?.Cancel();
             if (ownsUpdates) updates?.Dispose();
+            DisposeExtensions();
             foreach (var running in runningGames) running.Dispose();
             runningGames.Clear();
         }

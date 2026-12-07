@@ -1,9 +1,12 @@
 using System.Text.Json;
 using Companion.Launcher.Core;
+using Companion.Launcher.Input;
+using Companion.Launcher.RetroAchievements;
+using Companion.Template;
 
 namespace Companion.Demo;
 
-public sealed class DemoAdapter : JsonGameAdapterBase
+public sealed class DemoAdapter : JsonGameAdapterBase, IRetroAchievementsGame, IControllerAwareGame, IGameSaves, IGameTools, IGamePresets, IGameDiagnostics
 {
     private static readonly GameDefinition Game = new(
         "example-trail", "Companion Template", "A synthetic example for future games. No ROM or game assets are included.",
@@ -11,9 +14,8 @@ public sealed class DemoAdapter : JsonGameAdapterBase
             new("display.aspect", "Display", "Aspect ratio", OptionKind.Choice, OptionValue.From("16:9"), "Each engine decides which display options it supports.", Choices: new[] { new ChoiceItem("4:3", "4:3"), new ChoiceItem("16:9", "16:9"), new ChoiceItem("21:9", "21:9") }),
             new("display.integer", "Display", "Integer scaling", OptionKind.Boolean, OptionValue.From(true), "Example setting passed to the synthetic engine."),
             new("audio.volume", "Audio", "Music volume", OptionKind.Integer, OptionValue.From(80), "Range 0-100.", 0, 100),
-            new("controls.fast-forward", "Controls", "Fast-forward action", OptionKind.Choice, OptionValue.From("hold"), "Bindings use stable action names; every game supplies its own actions.", Choices: new[] { new ChoiceItem("hold", "Hold"), new ChoiceItem("toggle", "Toggle") }),
-            new("player.label", "Game", "Player label", OptionKind.Text, OptionValue.From("Player"), "A harmless text option used by the process fixture.") },
-        HasAchievements: true);
+            new("player.label", "Game", "Player label", OptionKind.Text, OptionValue.From("Player"), "A harmless text option used by the process fixture."),
+            TemplateFeatures.RetroAchievementsOption });
 
     public DemoAdapter() : base(Game, new[] {
         new ProfileDescriptor("original", "Original example", "original"),
@@ -32,11 +34,27 @@ public sealed class DemoAdapter : JsonGameAdapterBase
             "--profile", profile.Id, "--settings", Path.Combine(ProfileDirectory(profile), "settings.json"),
             "--aspect", values["display.aspect"].GetString()!, "--label", values["player.label"].GetString()! });
 
-    public override AchievementSnapshot ReadAchievements(ProfileDescriptor profile)
-    {
-        if (profile.EditionId != "original") return new("Challenge example: no catalog supplied", Array.Empty<AchievementEntry>());
-        var catalog = Path.Combine(AppContext.BaseDirectory, "Data", "catalog.json");
-        var progress = profile.SeedId is null ? Path.Combine(AppContext.BaseDirectory, "Data", "progress.json") : null;
-        return AchievementJsonReader.Read(catalog, progress, Definition.Id, profile.EditionId, profile.SeedId);
-    }
+    /// <summary>Tests point RetroAchievements at a synthetic server; null uses retroachievements.org.</summary>
+    public HttpMessageHandler? RaHandler { get; init; }
+
+    // RetroAchievements: the launcher signs in and shows progress; the game's rcheevos client awards unlocks.
+    public string RaClientName => "CompanionTemplate";
+    public IRaCredentialStore CredentialStore(ProfileDescriptor profile) => TemplateFeatures.CredentialStore(DataRoot);
+    public RaGameReference? GameFor(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values) => TemplateFeatures.GameFor(profile);
+    public HttpMessageHandler? RaHttpHandler => RaHandler;
+
+    // Controllers
+    public IReadOnlyList<InputActionDefinition> InputActions => TemplateFeatures.InputActions;
+    public string ControllerConfigurationPath(ProfileDescriptor profile) => Path.Combine(DataRoot, "controllers.json");
+    public ControllerConfiguration? ImportExisting(ProfileDescriptor profile) => TemplateFeatures.ImportExisting(ProfileDirectory(profile));
+    public void ExportToRuntime(ProfileDescriptor profile, ControllerConfiguration configuration) => TemplateFeatures.ExportToRuntime(ProfileDirectory(profile), configuration);
+    public IEnumerable<string> Sdl3SearchDirectories => new[] { Path.Combine(AppContext.BaseDirectory, "Engine"), AppContext.BaseDirectory };
+    public ControllerRuntimeFeatures RuntimeFeatures => TemplateFeatures.ControllerFeatures;
+
+    // Saves, tools, presets, logs
+    public IReadOnlyList<string> SaveSources(ProfileDescriptor profile) => TemplateFeatures.SaveSources(ProfileDirectory(profile));
+    public string BackupDirectory(ProfileDescriptor profile) => TemplateFeatures.BackupDirectory(ProfileDirectory(profile));
+    public IReadOnlyList<LauncherTool> Tools => new[] { TemplateFeatures.DiagnosticsTool(ProfileDirectory) };
+    public IReadOnlyList<OptionPreset> Presets => TemplateFeatures.Presets;
+    public string? LogDirectory(ProfileDescriptor profile) => TemplateFeatures.LogDirectory(ProfileDirectory(profile));
 }

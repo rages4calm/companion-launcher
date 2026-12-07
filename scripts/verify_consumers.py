@@ -11,6 +11,10 @@ import uuid
 
 from new_game import ROOT, VERSION, create
 
+PACKAGES = ("Companion.Launcher.Core", "Companion.Launcher.Windows", "Companion.Launcher.Updates", "Companion.Launcher.Input", "Companion.Launcher.RetroAchievements")
+# Play, the Game section, Controller, RetroAchievements and Saves.
+EXPECTED_PAGES = 5
+
 
 def run(arguments: list[str], directory: Path, environment: dict | None = None) -> str:
     result = subprocess.run(arguments, cwd=directory, env=environment, capture_output=True, text=True, timeout=120)
@@ -32,7 +36,7 @@ def verify() -> dict:
         (output / "build.log").write_text(log, encoding="utf-8")
         lock = json.loads((output / "packages.lock.json").read_text(encoding="utf-8"))
         dependencies = next(iter(lock["dependencies"].values()))
-        for package in ("Companion.Launcher.Core", "Companion.Launcher.Windows", "Companion.Launcher.Updates"):
+        for package in PACKAGES:
             if dependencies[package]["resolved"] != VERSION:
                 raise RuntimeError("consumer did not resolve the exact shared package")
         assets = json.loads((output / "obj" / "project.assets.json").read_text(encoding="utf-8"))
@@ -43,12 +47,12 @@ def verify() -> dict:
         exe = output / "bin" / "Release" / "net8.0-windows" / f"{game_id}.Companion.exe"
         run([str(exe), "--smoke-test", str(smoke)], output, env)
         result = json.loads((smoke / "smoke-test.json").read_text())
-        if result["gameLaunched"] or result["settingsApplied"] or result["gameId"] != game_id or result["pageCount"] != 2:
+        if result["gameLaunched"] or result["settingsApplied"] or result["gameId"] != game_id or result["pageCount"] != EXPECTED_PAGES:
             raise RuntimeError("generated-app UI smoke contract failed")
         if (proof / "data").exists():
             raise RuntimeError("read-only smoke unexpectedly wrote settings")
         projects.append({"gameId": game_id, "project": str(output), "builtFromPackages": True,
-                         "packageVersions": {name: dependencies[name]["resolved"] for name in ("Companion.Launcher.Core", "Companion.Launcher.Windows", "Companion.Launcher.Updates")},
+                         "packageVersions": {name: dependencies[name]["resolved"] for name in PACKAGES},
                          "renderedPages": result["pageCount"], "gameLaunched": False, "settingsApplied": False})
     packages = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (ROOT / "packages").glob(f"*.{VERSION}.nupkg")}
     receipt = {"passed": True, "launcherVersion": VERSION, "packages": packages, "consumers": projects}

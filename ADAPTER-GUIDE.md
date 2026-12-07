@@ -31,9 +31,10 @@ Compare the expected revision, merge known fields while preserving engine-owned 
 and commit atomically. Do not write defaults over an unreadable owner file or create a
 new settings path that abandons released preferences.
 
-Input bindings are options keyed by names such as `action.fast-forward`. The engine
-adapter decides which actions and physical controls exist; no shared 21-action table or
-hardcoded controller indices are assumed.
+Existing INI files: `NativeFileStore` reads bytes plus a revision, and `IniDocument` edits
+keys while keeping comments, order, unknown keys, BOM and newline style. Write the result
+back through `NativeFileStore.Write(bytes, revision)`, which is atomic and refuses a stale
+revision. Controller bindings are not options: implement `IControllerAwareGame` (section 6).
 
 ## 3. Launch and setup
 
@@ -55,29 +56,39 @@ validate all generated data, then commit. On cancellation/failure leave existing
 unchanged. Progress uses `OperationProgress(detail, fraction)` with fraction 0-1 or null.
 This toolkit contains no generic ROM extractor, patch compiler or downloaded game content.
 
-## 4. Achievements
+## 4. RetroAchievements (optional)
 
-Use the sibling CompanionAchievements toolkit for the gameplay core. Define a catalog and
-generate C definitions with its `tools/catalog.py`. The native adapter emits confirmed wins,
-story completions and other completed events. Save loading and battle entry must not award.
-The game's writer commits before popup/sound; failed commits must preserve the old state.
-
-Declare `HasAchievements` and implement the provider:
+The game's runtime embeds rcheevos and awards achievements. The launcher signs in, stores
+the token where the runtime reads it, shows the set and unlocks, and carries the on/off
+option. Declare a Boolean option in a section named `RetroAchievements` (it moves to its
+own page) and implement:
 
 ```csharp
-public override AchievementSnapshot ReadAchievements(ProfileDescriptor profile) =>
-    AchievementJsonReader.Read(catalogPath, progressPath,
-        Definition.Id, profile.EditionId, profile.SeedId);
+using Companion.Launcher.RetroAchievements;
+
+public sealed class GameAdapter : JsonGameAdapterBase, IRetroAchievementsGame
+{
+    public string RaClientName => "MyGameCompanion";              // User-Agent product token
+    public IRaCredentialStore CredentialStore(ProfileDescriptor profile) =>
+        new TokenFileStore(Path.Combine(InstallRoot, "retroachievements.token")); // what snesrecomp reads
+    public RaGameReference? GameFor(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values) =>
+        IsOriginalRom(profile) ? new("My Game", Hash: RomIdentity.Compute(RomPath(profile)).Md5) : null;
+    public string? BlockedReason(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values) =>
+        CheatsOn(values) ? "Unlocks are paused while cheats are on." : null;
+}
 ```
 
-Schema 1 expects game/edition/seed identity, stable achievement IDs and Unix-second unlock
-timestamps (zero while locked). The browser validates known states, ignores unknown IDs,
-accepts a missing progress file as locked and never writes progress or triggers notifications.
-The demo catalog is synthetic; each real game writes its own goals and titles.
+- `GameFor` returns null when the content has no set (a randomizer seed, translation or
+  mod pack). Give `GameId` when you know it, otherwise the ROM hash RetroAchievements lists.
+- `HardcoreSupported` stays false unless the runtime really enforces Hardcore rules
+  (no save states, cheats, slowdown or rewind). The page then says Casual only.
+- The password is passed straight through and cleared from the box. Only `user` and
+  `token` reach `IRaCredentialStore.Save`.
+- `RaHttpHandler` and `RaEndpoint` are test hooks. Tests use an in-process fake; nothing in
+  the build contacts retroachievements.org.
 
-EarthBound's existing achievement document is not assumed to have this schema. An EarthBound
-adapter can translate its established records into `AchievementSnapshot` read-only rather
-than rewriting earned dates, converting saves or moving profile paths.
+Adapters written for 0.1–0.3 that declare `HasAchievements` and read Companion Achievements
+JSON still compile, but the shells no longer show that page for new games.
 
 ## 5. Updates (optional)
 
@@ -128,22 +139,76 @@ Shells construct `UpdateService` automatically. Tests or integrations can pass t
 (`new LauncherForm(controller, service)` / `new CompanionView(controller, launches, service)`),
 for example with a fake `HttpMessageHandler` or `InstallOptions` for shortcut folders.
 
+## 6. Controllers (optional)
+
+Implement `IControllerAwareGame` (package `Companion.Launcher.Input`). See
+[CONTROLLERS.md](CONTROLLERS.md) for the page itself.
+
+```csharp
+public IReadOnlyList<InputActionDefinition> InputActions { get; } = SnesRecompGamepadMap.SnesActions()
+    .Append(new InputActionDefinition("hotkey.menu", "Open menu", "Hotkeys", new[] { new PadBinding(PhysicalControl.Guide) }))
+    .ToArray();
+public string ControllerConfigurationPath(ProfileDescriptor profile) => Path.Combine(DataRoot, Definition.Id, "controllers.json");
+public ControllerConfiguration? ImportExisting(ProfileDescriptor profile) { /* read config.ini [GamepadMap] Controls */ }
+public void ExportToRuntime(ProfileDescriptor profile, ControllerConfiguration configuration) { /* write it back + companion-input.ini */ }
+public IEnumerable<string> Sdl3SearchDirectories => new[] { InstallRoot };
+public ControllerRuntimeFeatures RuntimeFeatures => new(Vibration: false, StickShaping: true);
+```
+
+- Declare only actions the runtime reads, and only `RuntimeFeatures` it implements.
+  Settings the runtime would ignore are hidden.
+- `ImportExisting` runs once, when `controllers.json` does not exist, so players keep their
+  current mapping. `samples/PortableDemo.Shared/TemplateFeatures.cs` reads and writes snesrecomp's
+  `[GamepadMap]` with `SnesRecompGamepadMap` and also writes `companion-input.ini`.
+- `ExportToRuntime` throwing aborts Apply and leaves the saved document as it was.
+- A runtime with per-device profiles, inversion, sensitivity or rumble reads
+  `companion-input.ini` with `runtime/companion_input.h`: copy the header into the game
+  source and call `ci_load` at start-up, then `ci_profile_for_gamepad` per SDL3 gamepad.
+
+## 7. Saves, tools, presets and diagnostics (optional)
+
+- `IGameSaves`: list save files or folders. The launcher zips them to `BackupDirectory`
+  before each Play (keeping `KeepBackups` automatic snapshots), and the Saves page backs
+  up and restores on demand. Restore first backs up what it replaces.
+- `IGameTools`: game-owned actions (soundtrack import, language packs, save copies, edition
+  rebuilds) on a Tools page, so adapters never reach into a shell's controls.
+- `IGamePresets`: named option sets (Classic, Enhanced) loaded into the draft in one step.
+- `IGameDiagnostics`: the folder with logs or crash reports. After a non-zero exit the Play
+  page shows the exit code and that folder.
+- `RomIdentity.Compute/Verify`: copier-header handling, CRC32/MD5/SHA-1/SHA-256 and a
+  refusal of zip, 7-Zip, RAR and gzip archives before hashing. Use it for setup validation and for
+  `RaGameReference.Hash`.
+
 ## Existing projects: deliberate migration later
 
-- EarthBound: native binary/INI settings, Redux assets and seed rules remain in its adapter.
-- Zelda: native INI, soundtrack and networking/campaign rules remain in its adapter.
-- Other games: native input/setup/state rules remain in their own adapters.
+Illusion of Gaia, Lagoon and EarthBound were surveyed read-only for 0.4.0 and **not edited**.
+What they add on top of 0.2.0, and where it lands now:
 
-Those games were not edited or migrated by this extraction. A future migration should
-first build a private launcher against copied fixtures, prove settings/save path parity,
-then replace only the intended launcher after the owner requests that migration.
+- **Extra pages.** Gaia inserts navigation buttons at run time and Lagoon adds sidebar tools.
+  These become `IGameTools`, `IRetroAchievementsGame` and `IControllerAwareGame`, which
+  the shells already render as pages.
+- **Reflection into a private Revert.** Not needed: the shells reload after tools and
+  external changes.
+- **RetroAchievements.** Gaia and EarthBound already use snesrecomp's rcheevos with a
+  two-line token file. Point `TokenFileStore` at the same path and keep the game's own
+  block rules in `BlockedReason`.
+- **Input.** Gaia's Windows-only XInput controller screen and `[GamepadMap]` editing map
+  directly onto `SnesRecompGamepadMap` and the Controller page. EarthBound's binding
+  arrays stay in its adapter's `ImportExisting`/`ExportToRuntime`.
+- **Settings.** Lagoon's native INI editor maps onto `IniDocument` plus `NativeFileStore`.
+  Its edition chooser, X68000 setup and save-copy tools stay game code, exposed as tools.
+
+A migration should bump the pins to 0.4.0 in a branch of that game, build against copied
+fixtures, prove that settings, save and token paths are unchanged, and replace the released
+launcher only when the owner asks.
 
 ## Verification
 
-`scripts/build.ps1` runs core/process/updater, generator and real Windows interaction checks,
-renders the demo, proves two consumers use pinned packages, and exports source/packages.
-Use `-AchievementSdk "../CompanionAchievements"` after building that sibling's synthetic
-host to also validate the native-written progress with the managed achievement reader.
+`scripts/build.ps1` runs core/process/updater/RetroAchievements/controller checks, the generator
+and runtime-header tests, real Windows interaction checks (Controller, RetroAchievements, Saves,
+Tools), the portable probe, renders the demo, proves two consumers use pinned packages, and
+exports source/packages. Controllers in those checks are simulated and RetroAchievements is an
+in-process synthetic server.
 The demo's `--smoke-test <fresh-dir>` renders every declared page, checks actual boolean
 edits, draft survival, disabled Play, blocked profile switches and Revert without applying.
 The Windows probe also tests Apply, actual Play/Resume processes, cancelled setup data

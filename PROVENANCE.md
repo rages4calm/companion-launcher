@@ -23,3 +23,14 @@ content. SampleEngine is a newly written process fixture.
 The initial extraction did not modify an existing game repository, installed launcher,
 save or asset. The shared source is now public at https://github.com/rages4calm/companion-launcher.
 Portable UI and Android activity support are additive; the Windows Forms implementation is retained.
+
+## 0.4.0
+
+The RetroAchievements, controller and recomp-helper additions were designed after reading
+these projects **read-only**: Illusion of Gaia, Lagoon (SNES and X68000 editions) and
+EarthBound. None of them was edited. The rcheevos request shapes follow the public
+RetroAchievements client protocol; no rcheevos source is included. Controller diagrams are
+original vector paths drawn for this kit. No Kenney, Xelu or platform-holder artwork is
+included. The 8BitDo SN30 Pro USB behaviour was checked on a real pad through SDL3 and
+against public sources listed in [CONTROLLERS.md](CONTROLLERS.md). All test data
+(controllers, the RetroAchievements server, saves and ROM bytes) is synthetic.

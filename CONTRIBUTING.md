@@ -12,7 +12,8 @@ Android changes need an APK build and, where possible, an emulator/device check.
 
 Run the commands in README. Commit source and focused tests; bin/obj/build/packages
 and dist are generated and ignored. Add no mandatory accounts, networking or cloud
-services. Keep schemas and stable achievement IDs compatible. Shared package
+services (RetroAchievements stays opt-in per game and per player). Keep schemas, controller
+profile keys and the `companion-input.ini` format compatible. Shared package
 updates are explicit, tested version changes; do not silently replace another
 game's launcher or move its user data.
 

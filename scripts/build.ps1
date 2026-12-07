@@ -13,6 +13,12 @@ try {
     $coreResult = ($coreOutput | Select-Object -Last 1) | ConvertFrom-Json
     & python -m unittest discover -s tests -p test_generator.py
     if ($LASTEXITCODE -ne 0) { throw 'Generator tests failed.' }
+    # Compiles runtime/companion_input.h and reads the launcher's golden file; skipped (not failed) without a C compiler.
+    # cmd merges stderr so Windows PowerShell does not turn unittest's stderr into a terminating error.
+    $headerLog = & cmd /c "python -m unittest discover -v -s tests -p test_runtime_header.py 2>&1"
+    $headerLog | Write-Output
+    if ($LASTEXITCODE -ne 0) { throw 'Runtime header tests failed.' }
+    $headerCompiled = -not (($headerLog | Out-String) -match 'skipped .no C compiler')
     & dotnet build tests/Companion.Launcher.Windows.Tests/Companion.Launcher.Windows.Tests.csproj -c $Configuration
     if ($LASTEXITCODE -ne 0) { throw 'Windows interaction probe build failed.' }
     $interactionOutput = Join-Path $launcherRoot ('build\ui-integration\' + [Guid]::NewGuid().ToString('N'))
@@ -32,12 +38,18 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Core package failed.' }
     & dotnet pack src/Companion.Launcher.Updates/Companion.Launcher.Updates.csproj -c $Configuration -o packages
     if ($LASTEXITCODE -ne 0) { throw 'Updates package failed.' }
+    & dotnet pack src/Companion.Launcher.Input/Companion.Launcher.Input.csproj -c $Configuration -o packages
+    if ($LASTEXITCODE -ne 0) { throw 'Input package failed.' }
+    & dotnet pack src/Companion.Launcher.RetroAchievements/Companion.Launcher.RetroAchievements.csproj -c $Configuration -o packages
+    if ($LASTEXITCODE -ne 0) { throw 'RetroAchievements package failed.' }
     & dotnet pack src/Companion.Launcher.Windows/Companion.Launcher.Windows.csproj -c $Configuration -o packages
     if ($LASTEXITCODE -ne 0) { throw 'Windows package failed.' }
     & dotnet pack src/Companion.Launcher.Avalonia/Companion.Launcher.Avalonia.csproj -c $Configuration -o packages
     if ($LASTEXITCODE -ne 0) { throw 'Portable package failed.' }
-    & dotnet run --project tests/Companion.Launcher.Portable.Tests -c $Configuration
+    $portableOutput = Join-Path $launcherRoot ('build\portable-smoke\' + [Guid]::NewGuid().ToString('N'))
+    & dotnet run --project tests/Companion.Launcher.Portable.Tests -c $Configuration -- --output $portableOutput
     if ($LASTEXITCODE -ne 0) { throw 'Portable UI checks failed.' }
+    $portableResult = Get-Content -Raw -LiteralPath (Join-Path $portableOutput 'verification.json') | ConvertFrom-Json
     $consumerOutput = @(& python scripts/verify_consumers.py)
     if ($LASTEXITCODE -ne 0) { throw 'Pinned-package consumer proof failed.' }
     $consumerResult = ($consumerOutput -join [Environment]::NewLine) | ConvertFrom-Json
@@ -50,8 +62,13 @@ try {
         platform = 'Windows'
         coreAndProcessChecks = $coreResult.checks
         updaterChecks = $coreResult.updaterChecks
+        retroAchievementsChecks = $coreResult.retroAchievementsChecks
+        controllerChecks = $coreResult.controllerChecks
+        runtimeHeaderCompiled = $headerCompiled
+        portableChecks = $portableResult.checks
+        controllersSimulatedOnly = $true
         nativeAchievementInteropTested = [bool]$AchievementSdk
-        generatorTests = 6
+        generatorTests = 8
         windowsInteractionCases = $interactionResult.cases
         windowsInteractionReport = (Join-Path $interactionOutput 'integration.json')
         demoRenderedPages = $smokeResult.pageCount

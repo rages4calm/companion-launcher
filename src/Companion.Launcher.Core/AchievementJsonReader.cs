@@ -3,7 +3,8 @@ using System.Text.RegularExpressions;
 
 namespace Companion.Launcher.Core;
 
-/// <summary>Read-only browser for Companion Achievements schema v1. Awarding belongs to the game.</summary>
+/// <summary>Read-only browser for the legacy Companion Achievements schema v1. Awarding belongs to the game.</summary>
+[Obsolete("Companion Achievements are retired. New games use RetroAchievements (Companion.Launcher.RetroAchievements). Kept only so released 0.x adapters still compile.")]
 public static partial class AchievementJsonReader
 {
     [GeneratedRegex("^[a-z0-9._-]{1,80}\\z", RegexOptions.CultureInvariant)]
