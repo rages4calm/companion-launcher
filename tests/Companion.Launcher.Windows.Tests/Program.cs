@@ -207,7 +207,14 @@ internal static class Program
         PumpUntil(() => session.Layout.Id == "8bitdo-sn30pro-usb" && VisibleStatus(form, "Your choice"), "Choosing the SN30 layout did not take effect.");
         Require(session.Label(PhysicalControl.South) == "B" && session.Pressed.Contains(PhysicalControl.South), "The same physical press must now read B.");
         Require(session.Profile.BindingsFor("snes.b")[0].Control == PhysicalControl.South, "Changing the layout changed a binding.");
+        var sizeBefore = form.ClientSize;
+        form.ClientSize = new Size(1180, 1180);
+        PumpUntil(() => form.DiagramView is { Width: > 100 }, "The diagram did not lay out.");
+        pad.LeftX = 0.55; pad.LeftY = -0.4; pad.RightTrigger = 0.8;
+        PumpUntil(() => session.ProcessedStick(AnalogStick.Left).X > 0.3, "The live stick did not reach the page.");
         Capture(form, Path.Combine(output, "controller-sn30-override.png"));
+        pad.LeftX = 0; pad.LeftY = 0; pad.RightTrigger = 0;
+        form.ClientSize = sizeBefore;
         PumpUntil(() => form.DiagramView is { Width: > 100 }, "The diagram did not lay out.");
         pad.LeftX = 0.7; pad.LeftY = -0.45; pad.RightTrigger = 1;
         PumpUntil(() => session.ProcessedStick(AnalogStick.Left).X > 0.5, "The live stick did not reach the preview.");

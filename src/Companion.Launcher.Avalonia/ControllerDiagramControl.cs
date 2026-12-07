@@ -151,17 +151,23 @@ internal sealed class ControllerDiagramControl : Control
                 // Small round buttons (View, Create, Options…) carry their word in the caption slot rather than inside the button.
                 var outside = control.LabelOutside(label);
                 var hasCaption = control.Region == "front" && (control.CaptionDX != 0 || control.CaptionDY != 0);
-                if (!outside) Centered(context, label, control.CenterX, control.CenterY, size, labelColor, true);
+                // Shoulders, triggers and paddles sit edge to edge in the inset, so their action goes inside the button, beside the label.
+                var insetAction = ShowActions && control.Region != "front" && control.Shape == DiagramShapeKind.RoundRect
+                    ? BindingEditor.ActionsOn(Session.Profile, Session.Actions, control.Control).Where(pair => pair.Binding.Modifier is null).Select(pair => pair.Action.Label).FirstOrDefault() : null;
+                if (insetAction is not null)
+                {
+                    Centered(context, label, control.X + control.W * .2, control.CenterY, size, labelColor, true);
+                    Centered(context, Trim(insetAction, 13), control.X + control.W * .62, control.CenterY, 12, isPressed ? background : muted, false);
+                }
+                else if (!outside) Centered(context, label, control.CenterX, control.CenterY, size, labelColor, true);
                 else if (!hasCaption) Centered(context, label, control.CenterX, control.CenterY + (control.Shape == DiagramShapeKind.Circle ? control.Radius : control.H / 2) + 12, 12, text, true);
                 var actions = ShowActions ? BindingEditor.ActionsOn(Session.Profile, Session.Actions, control.Control).Where(pair => pair.Binding.Modifier is null).Select(pair => pair.Action.Label).ToArray() : Array.Empty<string>();
                 if (hasCaption)
                 {
                     var caption = Trim(string.Join(" · ", actions), 16);
-                    if (outside) Centered(context, caption.Length > 0 ? label + ": " + caption : label, control.CenterX + control.CaptionDX, control.CenterY + control.CaptionDY, 13, text, false);
+                    if (outside) Centered(context, caption.Length > 0 && caption != label ? label + ": " + caption : label, control.CenterX + control.CaptionDX, control.CenterY + control.CaptionDY, 13, text, false);
                     else if (caption.Length > 0) Centered(context, caption, control.CenterX + control.CaptionDX, control.CenterY + control.CaptionDY, 13, muted, false);
                 }
-                else if (actions.Length > 0 && control.Region != "front")
-                    Centered(context, Trim(actions[0], 14), control.CenterX, control.Y + control.H + 9, 11, muted, false);
             }
             if (Session.State is not null)
                 foreach (var stick in visibleSticks)

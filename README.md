@@ -9,6 +9,29 @@ the EarthBound, Zelda, Illusion of Gaia and Lagoon ports.
 
 **MIT licensed. No ROMs, games, artwork, music or user saves are included.**
 
+## Screenshots
+
+All screenshots come from the synthetic demo and the UI tests. No game content is shown, and
+the controller is the kit's **simulated** test pad.
+
+| Play page | Controller page (Windows) |
+| --- | --- |
+| ![Play page with quick-setup presets and RetroAchievements status](docs/screenshots/play.png) | ![Controller page: an 8BitDo SN30 Pro USB reporting the Xbox 360 ID, relabelled by a saved manual layout, with live stick, trigger and button highlights](docs/screenshots/controller.png) |
+
+| RetroAchievements | Remap conflict (Avalonia, Linux/macOS/Android) |
+| --- | --- |
+| ![RetroAchievements page signed in against the synthetic test server](docs/screenshots/retroachievements.png) | ![Swap, Replace or Cancel prompt when a button is already used](docs/screenshots/controller-portable-conflict.png) |
+
+Controller family diagrams, drawn for this kit:
+
+| Xbox | PlayStation | Switch 2 |
+| --- | --- | --- |
+| ![Xbox diagram](docs/screenshots/diagram-xbox.png) | ![DualSense diagram](docs/screenshots/diagram-dualsense.png) | ![Switch 2 Pro diagram](docs/screenshots/diagram-switch2-pro.png) |
+
+| SNES | 8BitDo SN30 Pro USB (live input) |
+| --- | --- |
+| ![SNES diagram](docs/screenshots/diagram-snes.png) | ![SN30 Pro diagram with B pressed, left stick moved and R2 held](docs/screenshots/diagram-sn30pro-usb.png) |
+
 ## Platforms
 
 | Platform | Host | Requirements |
