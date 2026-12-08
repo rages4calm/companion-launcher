@@ -32,7 +32,9 @@ class RuntimeHeaderTests(unittest.TestCase):
 
     def test_header_reads_launcher_output(self):
         exe = Path(self.temporary.name) / ("companion_input_test.exe" if os.name == "nt" else "companion_input_test")
-        build = subprocess.run([self.cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-O1", str(RUNTIME / "companion_input_test.c"), "-o", str(exe), "-lm"],
+        build = subprocess.run([self.cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-O1", str(RUNTIME / "companion_input_test.c"), "-o", str(exe)]
+                               # The MSVC toolchain (CI's Windows clang) has no separate libm.
+                               + ([] if os.name == "nt" else ["-lm"]),
                                capture_output=True, text=True, timeout=120)
         self.assertEqual(build.returncode, 0, build.stderr)
         run = subprocess.run([str(exe), str(RUNTIME / "companion-input.golden.ini"), str(RUNTIME / "slug-vectors.txt")],
@@ -47,6 +49,8 @@ class RuntimeHeaderTests(unittest.TestCase):
         source = Path(self.temporary.name) / "deprecated.c"
         source.write_text(
             '#include <stdio.h>\n#include <string.h>\n'
+            # Fortified C libraries (macOS, glibc with _FORTIFY_SOURCE) define these as macros.
+            '#undef sscanf\n#undef strcpy\n#undef fopen\n'
             '__attribute__((deprecated("use the _s form"))) int sscanf(const char *, const char *, ...);\n'
             '__attribute__((deprecated("use the _s form"))) char *strcpy(char *, const char *);\n'
             '__attribute__((deprecated("use the _s form"))) FILE *fopen(const char *, const char *);\n'
