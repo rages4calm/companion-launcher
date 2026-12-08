@@ -1,5 +1,6 @@
 /* Checks runtime/companion_input.h against the file the C# launcher writes (companion-input.golden.ini)
  * and the slug vectors the C# tests also use. Synthetic data only. Run through tests/test_runtime_header.py. */
+#define _CRT_SECURE_NO_WARNINGS /* the test itself uses fopen; the header needs no such define */
 #define COMPANION_INPUT_IMPLEMENTATION
 #include "../../runtime/companion_input.h"
 

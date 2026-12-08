@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <Version>0.4.0</Version>
+    <Version>0.4.1</Version>
     <PackageId>Companion.Launcher.Input</PackageId>
     <Authors>Carl Prewitt Jr.</Authors>
     <Description>Universal controller manager for Companion launchers: physical-position bindings, controller identification, persistent per-device profiles, vector controller diagrams and an optional SDL3 live-input backend.</Description>

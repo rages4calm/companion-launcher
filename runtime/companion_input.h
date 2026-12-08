@@ -85,6 +85,19 @@ int ci_rumble(const ci_profile *profile, SDL_Gamepad *pad, float low, float high
 #include <string.h>
 #include <math.h>
 
+/* The MSVC CRT marks sscanf/strcpy/fopen as deprecated. Every use below is bounds-checked, so silence that here
+ * only, without asking the including game to define _CRT_SECURE_NO_WARNINGS for all of its own code. */
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(push)
+#pragma warning(disable : 4996)
+#elif defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+#elif defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+
 static const char *const ci_tokens[] = {
     "south", "east", "west", "north", "back", "guide", "start", "left-stick", "right-stick", "left-shoulder", "right-shoulder",
     "dpad-up", "dpad-down", "dpad-left", "dpad-right", "misc1", "right-paddle-1", "left-paddle-1", "right-paddle-2", "left-paddle-2", "touchpad" };
@@ -340,5 +353,12 @@ int ci_rumble(const ci_profile *p, SDL_Gamepad *pad, float low, float high, unsi
     if (p->vibration <= 0) return 0;
     return SDL_RumbleGamepad(pad, (Uint16)(SDL_clamp(low * k, 0.0f, 1.0f) * 65535), (Uint16)(SDL_clamp(high * k, 0.0f, 1.0f) * 65535), ms);
 }
+#endif
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(pop)
+#elif defined(__clang__)
+#pragma clang diagnostic pop
+#elif defined(__GNUC__)
+#pragma GCC diagnostic pop
 #endif
 #endif /* COMPANION_INPUT_IMPLEMENTATION */

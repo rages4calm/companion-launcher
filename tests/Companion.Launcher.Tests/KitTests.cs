@@ -40,6 +40,7 @@ static class KitTests
 
     static void Core(string root)
     {
+        Paths(root);
         // Line-preserving INI: comments, ordering, unknown keys and CRLF survive an edit.
         var ini = IniDocument.Parse("; keep me\r\n[General]\r\nRetroAchievements = 0\r\nUnknown=7\r\n\r\n[GamepadMap]\r\nControls=a\r\n");
         ini.Set("General", "RetroAchievements", "1");
@@ -137,6 +138,86 @@ static class KitTests
     }
 
     // ---------------------------------------------------------------- RetroAchievements
+
+    // Regressions from game launchers started outside their own folder: a shortcut, a file manager, another
+    // launcher or a terminal somewhere else gives an arbitrary current directory, and a pasted path arrives quoted.
+    static void Paths(string root)
+    {
+        var app = Path.Combine(root, "paths", "app");
+        var elsewhere = Path.Combine(root, "paths", "elsewhere");
+        Directory.CreateDirectory(app); Directory.CreateDirectory(elsewhere);
+        var previous = Directory.GetCurrentDirectory();
+        Directory.SetCurrentDirectory(elsewhere);
+        try
+        {
+            Check(LauncherPaths.ResolveUserPath("data", app) == Path.Combine(app, "data"), "relative path resolves against the base, not the current directory");
+            Check(LauncherPaths.ResolveUserPath("data") == Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "data")), "default base is the launcher folder");
+            Check(LauncherPaths.ResolveUserPath("  \"" + Path.Combine(app, "rom.sfc") + "\"  ") == Path.Combine(app, "rom.sfc"), "Explorer 'Copy as path' quotes are stripped");
+            Check(LauncherPaths.ResolveUserPath("'" + app + "'") == app, "single quotes are stripped");
+            Check(LauncherPaths.ResolveUserPath(Path.Combine("..", "elsewhere"), app) == elsewhere, "parent segments normalise");
+            Environment.SetEnvironmentVariable("COMPANION_TEST_ROOT", app);
+            Check(LauncherPaths.ResolveUserPath(Path.Combine("%COMPANION_TEST_ROOT%", "x")) == Path.Combine(app, "x") || !OperatingSystem.IsWindows(), "environment variables expand");
+            Environment.SetEnvironmentVariable("COMPANION_TEST_ROOT", null);
+            Check(LauncherPaths.ResolveUserPath("~/saves") == Path.GetFullPath(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "saves")), "~ expands to the profile folder");
+            Throws<ArgumentException>(() => LauncherPaths.ResolveUserPath("  \"\"  "), "an empty pasted path is refused");
+
+            // PATH search: relative entries (the current directory) are never used, quoted entries are.
+            var tools = Path.Combine(root, "paths", "tool dir");
+            Directory.CreateDirectory(tools);
+            var name = OperatingSystem.IsWindows() ? "synthtool.exe" : "synthtool";
+            File.WriteAllText(Path.Combine(tools, name), "synthetic");
+            File.WriteAllText(Path.Combine(elsewhere, name), "planted in the current directory");
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(Path.Combine(tools, name), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                File.SetUnixFileMode(Path.Combine(elsewhere, name), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+            var pathVariable = string.Join(Path.PathSeparator, ".", "", "relative" + Path.DirectorySeparatorChar + "bin", "\"" + tools + "\"");
+            Check(LauncherPaths.FindExecutable("synthtool", pathVariable: pathVariable) == Path.Combine(tools, name), "PATH search skips relative entries and unquotes");
+            Check(LauncherPaths.FindExecutable("synthtool", pathVariable: ".") is null, "a tool only in the current directory is not found");
+            Check(LauncherPaths.FindExecutable("missing-synthtool", pathVariable: tools) is null, "missing tool returns null");
+            Check(LauncherPaths.FindExecutable(Path.Combine(tools, "synthtool"), pathVariable: "") == Path.Combine(tools, name), "a full path is used as given");
+            Check(LauncherPaths.FindExecutable("synthtool", new[] { tools }, pathVariable: "") == Path.Combine(tools, name), "extra directories are searched first");
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(Path.Combine(tools, name), UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                Check(LauncherPaths.FindExecutable("synthtool", pathVariable: tools) is null, "a file without the execute bit is not a tool");
+            }
+
+            // ROM paths: a folder is not a ROM, and a quoted relative path is not read from the current directory.
+            Throws<InvalidDataException>(() => RomIdentity.Compute(app), "a folder is refused with an actionable message");
+            File.WriteAllBytes(Path.Combine(app, "synthetic.bin"), new byte[] { 1, 2, 3, 4 });
+            File.WriteAllBytes(Path.Combine(elsewhere, "synthetic.bin"), new byte[] { 9, 9, 9, 9 });
+            Check(RomIdentity.Compute("\"" + Path.Combine(app, "synthetic.bin") + "\"").Path == Path.Combine(app, "synthetic.bin"), "a quoted ROM path is accepted");
+
+            // Script helpers: absolute interpreter, UTF-8 mode, working directory beside the script.
+            var script = Path.Combine(app, "helper.py");
+            File.WriteAllText(script, "print('synthetic')\n");
+            var python = ScriptLaunch.Python(script, new[] { "--flag" }, interpreter: Path.Combine(tools, name));
+            Check(python.Executable == Path.Combine(tools, name) && python.WorkingDirectory == app, "Python plan uses absolute paths");
+            Check(python.Arguments.SequenceEqual(new[] { "-X", "utf8", script, "--flag" }), "Python runs in UTF-8 mode");
+            Check(python.Environment!["PYTHONUTF8"] == "1" && python.Environment["PYTHONIOENCODING"] == "utf-8", "Python output is UTF-8");
+            Throws<FileNotFoundException>(() => ScriptLaunch.Python(Path.Combine(app, "missing.py")), "a missing helper script is reported");
+            if (OperatingSystem.IsWindows())
+            {
+                var ps1 = Path.Combine(app, "setup.ps1");
+                File.WriteAllText(ps1, "Write-Output synthetic\n");
+                var plan = ScriptLaunch.PowerShell(ps1, new[] { "-Mode", "Test" });
+                Check(Path.IsPathFullyQualified(plan.Executable) && plan.Executable.EndsWith(Path.Combine("WindowsPowerShell", "v1.0", "powershell.exe"), StringComparison.OrdinalIgnoreCase), "Windows PowerShell 5.1 by absolute path");
+                Check(plan.Arguments.Take(6).SequenceEqual(new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", ps1 }), "no profile, no prompts");
+                Check(plan.Environment!["PSModulePath"].EndsWith(Path.Combine("WindowsPowerShell", "v1.0", "Modules"), StringComparison.OrdinalIgnoreCase), "PowerShell 7 module path is not inherited");
+            }
+        }
+        finally { Directory.SetCurrentDirectory(previous); }
+
+        // A report that arrives after the operation ended must not replace its outcome.
+        var seen = new List<string>();
+        var gate = new ProgressGate<string>(seen.Add);
+        gate.Report("working");
+        gate.Close();
+        gate.Report("late");
+        Check(seen.SequenceEqual(new[] { "working" }) && gate.IsClosed, "progress gate drops late reports");
+    }
 
     static async Task RetroAchievementsChecks(string root)
     {

@@ -8,7 +8,7 @@ import json
 import re
 from pathlib import Path
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -50,6 +50,8 @@ def create(game_id: str, title: str, output: Path, feed: Path, platform: str = "
     <Nullable>enable</Nullable>
     <AssemblyName>{html.escape(game_id)}.Companion</AssemblyName>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <!-- Puts the win-x64 graph in packages.lock.json, so `dotnet publish -r win-x64` also restores in locked mode. -->
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Companion.Launcher.Core" Version="[{VERSION}]" />
@@ -99,7 +101,7 @@ public sealed class GameAdapter : JsonGameAdapterBase, IRetroAchievementsGame, I
                 OptionValue.From(false), "The game signs in with the saved token and awards Casual (softcore) achievements while you play.") }});
 
     public GameAdapter(string? dataRoot = null) : base(Game, new[] {{ new ProfileDescriptor("original", "Original", "original") }}, dataRoot ??
-        Environment.GetEnvironmentVariable("COMPANION_DATA_ROOT") ??
+        (Environment.GetEnvironmentVariable("COMPANION_DATA_ROOT") is {{ }} root && !string.IsNullOrWhiteSpace(root) ? root : null) ??
         CompanionDataPaths.DesktopRoot()) {{ }}
 
     public override Readiness CheckReady(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values)
@@ -166,7 +168,7 @@ after the first restore; use `dotnet restore --locked-mode` in CI. Distribute th
 or configure your own feed for another machine; the generated project does not copy the shared source.
 
 New settings go under `CompanionGames/{game_id}/original/original/unseeded` in local application data.
-`COMPANION_DATA_ROOT` can select an isolated test root. Native saves remain the adapter's responsibility.
+`COMPANION_DATA_ROOT` can select an isolated test root; a relative value resolves against the launcher folder, not the current directory. Native saves remain the adapter's responsibility.
 
 RetroAchievements: the game links rcheevos (rc_client) and awards unlocks itself. The launcher
 signs the player in (storing only the returned token), shows progress, and writes the

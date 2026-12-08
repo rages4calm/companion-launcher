@@ -50,6 +50,17 @@ public sealed partial class LauncherForm
         }
     }
 
+    private readonly FormSynchronizationContext uiContext;
+
+    /// <summary>Starts async UI work so that all of its continuations come back to this form's thread.</summary>
+    private void StartOnUi(Func<Task> work)
+    {
+        var previous = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(uiContext);
+        try { _ = work(); }
+        finally { SynchronizationContext.SetSynchronizationContext(previous); }
+    }
+
     private void DisposeExtensions()
     {
         inputTimer.Stop();
@@ -518,7 +529,7 @@ public sealed partial class LauncherForm
             who.Name = "ra.account";
             page.Controls.Add(who);
             var actions = Actions();
-            actions.Controls.Add(palette.Button("Refresh progress", () => _ = RefreshRetroAsync(), primary: true, width: 190));
+            actions.Controls.Add(palette.Button("Refresh progress", () => StartOnUi(RefreshRetroAsync), primary: true, width: 190));
             var signOut = palette.Button("Sign out", () =>
             {
                 try { service.SignOut(profile); Notify("Signed out. The sign-in token was removed."); }
@@ -537,10 +548,10 @@ public sealed partial class LauncherForm
             var fields = Actions();
             fields.Controls.Add(user);
             fields.Controls.Add(password);
-            var signIn = palette.Button("Sign in", () => _ = SignInRetroAsync(user, password), primary: true, width: 140);
+            var signIn = palette.Button("Sign in", () => StartOnUi(() => SignInRetroAsync(user, password)), primary: true, width: 140);
             signIn.Name = "ra.sign-in";
             fields.Controls.Add(signIn);
-            password.KeyDown += (_, args) => { if (args.KeyCode == Keys.Enter) { args.SuppressKeyPress = true; _ = SignInRetroAsync(user, password); } };
+            password.KeyDown += (_, args) => { if (args.KeyCode == Keys.Enter) { args.SuppressKeyPress = true; StartOnUi(() => SignInRetroAsync(user, password)); } };
             var create = new LinkLabel { Text = "No account? Create one at retroachievements.org", AutoSize = true, LinkColor = palette.Accent, ActiveLinkColor = palette.Text, Margin = new Padding(0, 4, 0, 8) };
             create.LinkClicked += (_, _) => { try { Process.Start(new ProcessStartInfo { FileName = RetroAchievementsClient.SignUpPage.AbsoluteUri, UseShellExecute = true }); } catch (Exception) { } };
             page.Controls.Add(create);
@@ -680,7 +691,7 @@ public sealed partial class LauncherForm
             card.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
             var words = palette.Label(tool.Title + "\n" + tool.Description, 10);
             card.Controls.Add(words, 0, 0);
-            var run = palette.Button("Open", () => _ = RunToolAsync(tool), width: 130);
+            var run = palette.Button("Open", () => StartOnUi(() => RunToolAsync(tool)), width: 130);
             run.Name = "tool-run:" + tool.Id;
             run.Enabled = toolOperation is null && runningGames.Count == 0 && !(tool.RequiresCleanDraft && controller.HasChanges);
             card.Controls.Add(run, 1, 0);
@@ -693,17 +704,22 @@ public sealed partial class LauncherForm
     {
         if (toolOperation is not null || (tool.RequiresCleanDraft && controller.HasChanges)) return;
         toolOperation = new CancellationTokenSource();
-        var progress = new Progress<OperationProgress>(value => Notify(value.Detail));
+        // Progress<T> posts each report; the gate drops the ones still queued when the tool ends, so a late
+        // status line can never replace the outcome below.
+        var gate = new ProgressGate<OperationProgress>(value => Notify(value.Detail));
+        var progress = new Progress<OperationProgress>(gate.Report);
         try
         {
             await tool.RunAsync(new LauncherToolContext(controller.Profile, controller.Snapshot.Values, this, progress, toolOperation.Token));
+            gate.Close();
             if (!controller.HasChanges) controller.Reload();
             Notify(tool.Title + " finished.");
         }
-        catch (OperationCanceledException) { Notify(tool.Title + " was cancelled."); }
-        catch (Exception error) { Notify(error.Message, true); }
+        catch (OperationCanceledException) { gate.Close(); Notify(tool.Title + " was cancelled."); }
+        catch (Exception error) { gate.Close(); Notify(error.Message, true); }
         finally
         {
+            gate.Close();
             toolOperation.Dispose();
             toolOperation = null;
             if (!IsDisposed) ShowPage(currentPage);

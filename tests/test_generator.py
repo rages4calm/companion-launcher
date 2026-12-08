@@ -17,14 +17,14 @@ class GeneratorTests(unittest.TestCase):
         self.feed = self.root / "feed & space"
         self.feed.mkdir()
         for package in ("Companion.Launcher.Core", "Companion.Launcher.Windows", "Companion.Launcher.Avalonia", "Companion.Launcher.Android", "Companion.Launcher.Updates", "Companion.Launcher.Input", "Companion.Launcher.RetroAchievements"):
-            (self.feed / f"{package}.0.4.0.nupkg").write_bytes(b"synthetic test marker")
+            (self.feed / f"{package}.0.4.1.nupkg").write_bytes(b"synthetic test marker")
 
     def test_reuse_and_isolation(self):
         a, b = self.root / "a", self.root / "b"
         generator.create("game-a", 'A "Quoted" Game', a, self.feed)
         generator.create("game-b", "Game B", b, self.feed)
         self.assertNotEqual((a / "GameAdapter.cs").read_text(), (b / "GameAdapter.cs").read_text())
-        self.assertIn('Version="[0.4.0]"', (a / "Game.Companion.csproj").read_text())
+        self.assertIn('Version="[0.4.1]"', (a / "Game.Companion.csproj").read_text())
         self.assertNotIn("ProjectReference", (a / "Game.Companion.csproj").read_text())
         self.assertIn("&amp;", (a / "nuget.config").read_text())
         self.assertIn("https://api.nuget.org/v3/index.json", (a / "nuget.config").read_text())
@@ -53,7 +53,7 @@ class GeneratorTests(unittest.TestCase):
         for expected in ("IRetroAchievementsGame", "IControllerAwareGame", "IGameSaves", "TokenFileStore", "SnesRecompGamepadMap.SnesActions()", "CompanionInputIni.WriteFile", '"retroachievements.enabled"'):
             self.assertIn(expected, adapter)
         for package in ("Companion.Launcher.Input", "Companion.Launcher.RetroAchievements"):
-            self.assertIn(f'Include="{package}" Version="[0.4.0]"', project)
+            self.assertIn(f'Include="{package}" Version="[0.4.1]"', project)
         readme = (output / "README.md").read_text()
         self.assertNotIn("CompanionAchievements", readme + adapter)
         self.assertNotIn("HasAchievements", adapter)
@@ -61,7 +61,7 @@ class GeneratorTests(unittest.TestCase):
     def test_requires_controller_and_retroachievements_packages(self):
         for package in ("Companion.Launcher.Input", "Companion.Launcher.RetroAchievements"):
             with self.subTest(package=package):
-                marker = self.feed / f"{package}.0.4.0.nupkg"
+                marker = self.feed / f"{package}.0.4.1.nupkg"
                 marker.unlink()
                 with self.assertRaises(ValueError):
                     generator.create("valid", "Title", self.root / "not-created", self.feed)
@@ -85,13 +85,13 @@ class GeneratorTests(unittest.TestCase):
             self.assertFalse((self.root / "not-created").exists())
 
     def test_requires_updater_package_on_feed(self):
-        (self.feed / "Companion.Launcher.Updates.0.4.0.nupkg").unlink()
+        (self.feed / "Companion.Launcher.Updates.0.4.1.nupkg").unlink()
         with self.assertRaises(ValueError):
             generator.create("valid", "Title", self.root / "not-created", self.feed)
         self.assertFalse((self.root / "not-created").exists())
 
     def test_requires_both_pinned_packages(self):
-        (self.feed / "Companion.Launcher.Core.0.4.0.nupkg").unlink()
+        (self.feed / "Companion.Launcher.Core.0.4.1.nupkg").unlink()
         with self.assertRaises(ValueError):
             generator.create("valid", "Title", self.root / "not-created", self.feed)
         self.assertFalse((self.root / "not-created").exists())

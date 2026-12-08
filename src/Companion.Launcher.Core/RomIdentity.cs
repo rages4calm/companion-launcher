@@ -27,7 +27,8 @@ public static class RomIdentity
 
     public static RomIdentityResult Compute(string path, CopierHeaderRule rule = CopierHeaderRule.None, long maximumBytes = DefaultMaximumBytes)
     {
-        path = System.IO.Path.GetFullPath(path);
+        path = LauncherPaths.ResolveUserPath(path);
+        if (Directory.Exists(path)) throw new InvalidDataException("This is a folder. Open it and choose the ROM file inside.");
         var info = new FileInfo(path);
         if (!info.Exists) throw new FileNotFoundException("The ROM file was not found.", path);
         if (info.Length == 0) throw new InvalidDataException("The ROM file is empty.");

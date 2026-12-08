@@ -3,7 +3,7 @@
     <TargetFramework>net8.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>0.4.0</Version>
+    <Version>0.4.1</Version>
     <PackageId>Companion.Launcher.Updates</PackageId>
     <Authors>Carl Prewitt Jr.</Authors>
     <Description>Game-independent, verified, side-by-side self-update for Companion launchers (GitHub releases).</Description>

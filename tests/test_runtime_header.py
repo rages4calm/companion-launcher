@@ -42,6 +42,20 @@ class RuntimeHeaderTests(unittest.TestCase):
         self.assertTrue(result["passed"])
         self.assertGreaterEqual(result["checks"], 25)
 
+    def test_header_tolerates_crt_deprecations(self):
+        # The MSVC CRT marks these deprecated, and games often build with -Werror. Simulate that on any compiler.
+        source = Path(self.temporary.name) / "deprecated.c"
+        source.write_text(
+            '#include <stdio.h>\n#include <string.h>\n'
+            '__attribute__((deprecated("use the _s form"))) int sscanf(const char *, const char *, ...);\n'
+            '__attribute__((deprecated("use the _s form"))) char *strcpy(char *, const char *);\n'
+            '__attribute__((deprecated("use the _s form"))) FILE *fopen(const char *, const char *);\n'
+            '#define COMPANION_INPUT_IMPLEMENTATION\n#include "companion_input.h"\n'
+            'int main(void) { static ci_config c; return ci_parse(&c, ""); }\n')
+        build = subprocess.run([self.cc, "-std=c99", "-fsyntax-only", "-Wall", "-Wextra", "-Werror", "-I", str(ROOT / "runtime"), str(source)],
+                               capture_output=True, text=True, timeout=120)
+        self.assertEqual(build.returncode, 0, build.stderr)
+
     def test_header_compiles_as_cpp(self):
         source = Path(self.temporary.name) / "cpp.cpp"
         source.write_text('#define COMPANION_INPUT_IMPLEMENTATION\n#include "companion_input.h"\nint main() { static ci_config c; return ci_parse(&c, "") ; }\n')

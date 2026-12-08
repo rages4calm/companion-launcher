@@ -256,14 +256,16 @@ public sealed partial class CompanionView : UserControl
     {
         if (busy) return;
         setup = new CancellationTokenSource(); busy = true; Navigate("setup");
+        // A status line queued just before setup ends must not replace its outcome.
+        var gate = new ProgressGate<OperationProgress>(value => Notify(value.Detail));
         try
         {
-            await controller.SetupAsync(new Progress<OperationProgress>(value => Dispatcher.UIThread.Post(() => Notify(value.Detail))), setup.Token);
-            controller.Reload(); Notify("Setup complete.");
+            await controller.SetupAsync(new Progress<OperationProgress>(value => Dispatcher.UIThread.Post(() => gate.Report(value))), setup.Token);
+            gate.Close(); controller.Reload(); Notify("Setup complete.");
         }
-        catch (OperationCanceledException) { Notify("Setup cancelled."); }
-        catch (Exception error) { Notify(error.Message); }
-        finally { setup.Dispose(); setup = null; busy = false; Navigate(current); }
+        catch (OperationCanceledException) { gate.Close(); Notify("Setup cancelled."); }
+        catch (Exception error) { gate.Close(); Notify(error.Message); }
+        finally { gate.Close(); setup.Dispose(); setup = null; busy = false; Navigate(current); }
     }
 
     async Task LaunchAsync(bool isResume)

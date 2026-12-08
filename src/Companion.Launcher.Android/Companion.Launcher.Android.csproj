@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0-android</TargetFramework><SupportedOSPlatformVersion>26.0</SupportedOSPlatformVersion>
-    <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><Version>0.4.0</Version>
+    <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><Version>0.4.1</Version>
     <PackageId>Companion.Launcher.Android</PackageId><Authors>Carl Prewitt Jr.</Authors>
     <Description>Android activity launch bridge for Companion Launcher game adapters.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression><PackageReadmeFile>README.md</PackageReadmeFile>

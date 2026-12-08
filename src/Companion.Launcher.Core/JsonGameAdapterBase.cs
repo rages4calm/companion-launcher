@@ -13,7 +13,9 @@ public abstract class JsonGameAdapterBase : IGameAdapter
         OptionValidation.ValidateDefinition(definition, profiles);
         Definition = definition;
         Profiles = profiles;
-        DataRoot = Path.GetFullPath(dataRoot);
+        // A relative root (from a setting, an environment variable or --data-root) resolves against the launcher's
+        // folder, never the current directory, which is wherever the player happened to start it from.
+        DataRoot = LauncherPaths.ResolveUserPath(dataRoot);
     }
 
     public string ProfileDirectory(ProfileDescriptor profile)

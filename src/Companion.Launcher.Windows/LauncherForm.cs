@@ -58,6 +58,7 @@ public sealed partial class LauncherForm : Form
     public LauncherForm(LauncherController controller, UpdateService? updateService, IControllerBackend? controllerBackend)
     {
         this.controller = controller ?? throw new ArgumentNullException(nameof(controller));
+        uiContext = new FormSynchronizationContext(this);
         InitializeExtensions(controllerBackend);
         if (updateService is not null) updates = updateService;
         else if (controller.Adapter is IUpdatableGame updatable)
@@ -166,7 +167,7 @@ public sealed partial class LauncherForm : Form
         gameTimer.Start();
         FormClosing += HandleClosing;
         Activated += (_, _) => ReloadAfterExternalChange();
-        if (updates is { PlatformPublished: true }) Shown += async (_, _) => await StartUpdatesAsync();
+        if (updates is { PlatformPublished: true }) Shown += (_, _) => StartOnUi(StartUpdatesAsync);
     }
 
     private void AddNavigation(string key, string title)
@@ -405,7 +406,7 @@ public sealed partial class LauncherForm : Form
         Heading("Game setup", "Prepare the game data for your selected profile.");
         var readiness = controller.GetReadiness();
         page.Controls.Add(palette.Label(readiness.Summary, 12, readiness.Ready ? palette.Success : palette.Muted));
-        var setupButton = palette.Button("Run setup", () => _ = RunSetupAsync(), primary: true);
+        var setupButton = palette.Button("Run setup", () => StartOnUi(RunSetupAsync), primary: true);
         setupButton.Enabled = setupCancellation is null && runningGames.Count == 0 && !controller.HasChanges;
         Actions().Controls.Add(setupButton);
         if (setupCancellation is not null) page.Controls.Add(palette.Label("Setup is running. You can cancel below.", 11, palette.Muted));
@@ -424,7 +425,8 @@ public sealed partial class LauncherForm : Form
         page.Controls.Add(progressBar);
         Actions().Controls.Add(palette.Button("Cancel setup", () => cancellation.Cancel()));
         ResizePage();
-        var progress = new Progress<OperationProgress>(value =>
+        // Progress<T> posts each report; the gate drops the ones still queued when setup ends.
+        var gate = new ProgressGate<OperationProgress>(value =>
         {
             Notify(value.Detail);
             if (detail.IsDisposed) return;
@@ -432,16 +434,19 @@ public sealed partial class LauncherForm : Form
             progressBar.Style = value.Fraction is null ? ProgressBarStyle.Marquee : ProgressBarStyle.Continuous;
             if (value.Fraction is not null) progressBar.Value = (int)(Math.Clamp(value.Fraction.Value, 0, 1) * 100);
         });
+        var progress = new Progress<OperationProgress>(gate.Report);
         try
         {
             await controller.SetupAsync(progress, cancellation.Token);
+            gate.Close();
             controller.Reload();
             Notify("Setup complete.");
         }
-        catch (OperationCanceledException) { Notify("Setup cancelled."); }
-        catch (Exception error) { Notify(error.Message, true); }
+        catch (OperationCanceledException) { gate.Close(); Notify("Setup cancelled."); }
+        catch (Exception error) { gate.Close(); Notify(error.Message, true); }
         finally
         {
+            gate.Close();
             setupCancellation = null;
             cancellation.Dispose();
             if (!IsDisposed) ShowPage(currentPage);
@@ -527,10 +532,10 @@ public sealed partial class LauncherForm : Form
             var newer = updateCheck?.IsNewer == true;
             if (newer)
             {
-                updateInstallButton = palette.Button("Download and install", () => _ = InstallUpdateAsync(), primary: true, width: 220);
+                updateInstallButton = palette.Button("Download and install", () => StartOnUi(InstallUpdateAsync), primary: true, width: 220);
                 actions.Controls.Add(updateInstallButton);
             }
-            actions.Controls.Add(palette.Button(updateCheck is null ? "Check for updates" : "Check again", () => _ = CheckUpdatesAsync(), primary: !newer, width: 190));
+            actions.Controls.Add(palette.Button(updateCheck is null ? "Check for updates" : "Check again", () => StartOnUi(CheckUpdatesAsync), primary: !newer, width: 190));
             if (newer && !skipped) actions.Controls.Add(palette.Button("Skip this version", SkipUpdate, width: 180));
             if (newer && !CanInstallUpdate(out var reason) && reason is not null) page.Controls.Add(palette.Label(reason, 10, palette.Muted));
         }

@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.4.1
+
+Fixes for launchers started from somewhere other than their own folder, carried over from problems
+the Lagoon and EarthBound launchers hit (both were read, not edited), plus the two CI failures from 0.4.0.
+
+- **Paths never depend on the current directory** (`LauncherPaths`, Core):
+  - `ResolveUserPath` trims whitespace and the quotes Explorer's "Copy as path" adds, expands
+    environment variables and `~`, and resolves a relative path against the launcher's folder.
+  - `JsonGameAdapterBase.DataRoot` and `RomIdentity.Compute` use it. A relative
+    `COMPANION_DATA_ROOT` or ROM path no longer depends on how the launcher was started, and a
+    blank `COMPANION_DATA_ROOT` falls back to the default root.
+  - `RomIdentity.Compute` refuses a folder with "choose the ROM file inside".
+- **Setup tools are found by absolute path**: `LauncherPaths.FindExecutable`/`RequireExecutable`
+  search PATH like a shell, but skip relative and empty entries (the current directory), unquote
+  entries, honour PATHEXT on Windows and require the execute bit elsewhere.
+  `SetupProcessRunner` needs an absolute executable, and this is how an adapter gets one.
+- **Helper scripts behave the same however the launcher was started** (`ScriptLaunch`):
+  - `PowerShell` runs Windows PowerShell 5.1 by absolute path with `-NoProfile -NonInteractive
+    -ExecutionPolicy Bypass -File` and resets `PSModulePath`. A launcher started from
+    PowerShell 7 can then no longer load 7's modules into 5.1.
+  - `Python` runs with `-X utf8`, `PYTHONUTF8=1` and `PYTHONIOENCODING=utf-8`, and gives an
+    install hint when no interpreter is on PATH.
+- **A late progress line can no longer replace an error** (`ProgressGate<T>`): both shells close
+  the gate before reporting how setup or a tool ended.
+- **Generated Windows projects** list `win-x64` in `RuntimeIdentifiers`, so `dotnet publish -r
+  win-x64` restores in locked mode against the generated lock file.
+- **CI fixes:**
+  - `companion_input.h` compiles warning-free under `-Werror` against the MSVC CRT. Its
+    `sscanf`/`strcpy`/`fopen` uses no longer trip the deprecation warnings; a test now simulates
+    them on any compiler.
+  - The WinForms shell keeps setup, update, tool and RetroAchievements continuations on the UI
+    thread (`FormSynchronizationContext`), even after WinForms removes its own context once a
+    non-`Application.Run` message loop ends. Before this, CI's headless run could create
+    controls off-thread and fail with "Dispose() cannot be called while doing CreateHandle()".
+
 ## 0.4.0
 
 - **RetroAchievements** (`Companion.Launcher.RetroAchievements`):

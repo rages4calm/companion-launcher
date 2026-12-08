@@ -188,6 +188,11 @@ internal static class Program
         form.Show();
         Application.DoEvents();
         var session = form.ControllerSession!;
+        // Regression: on CI the thread had only the base context, so awaits resumed on the thread pool and built
+        // controls there; disposing the form then hit "Dispose() cannot be called while doing CreateHandle()".
+        // Reproduce that ambient state deliberately: the form must not depend on it.
+        SynchronizationContext.SetSynchronizationContext(new SynchronizationContext());
+        var uiThread = Environment.CurrentManagedThreadId;
         Require(Descendants(form).OfType<Button>().Count(button => button.AccessibleName is "Controller" or "RetroAchievements" or "Saves" or "Tools") == 4, "The new pages are not in the navigation rail.");
         Require(!Descendants(form).OfType<Button>().Any(button => button.AccessibleName == "Achievements"), "The retired Achievements page is still offered.");
 
@@ -300,6 +305,8 @@ internal static class Program
         Navigation(form, "Tools").PerformClick();
         Descendants(form).OfType<Button>().Single(button => button.Name == "tool-run:report").PerformClick();
         PumpUntil(() => File.Exists(adapter.ReportPath(controller.Profile)) && VisibleStatus(form, "finished"), "The tool did not run.");
+        Require(adapter.ToolContinuationThread == uiThread, "The tool's completion did not come back to the UI thread.");
+        Require(adapter.ToolContinuationThread == uiThread && adapter.ToolStartedOnUi, "Tool work was not started from the UI thread.");
         Navigation(form, "Play").PerformClick();
         Descendants(form).OfType<Button>().Single(button => button.Name == "preset:soft").PerformClick();
         Require(controller.HasOptionChanges && controller.Snapshot.Values["display.integer"].ValueKind == JsonValueKind.False, "The preset did not load into the draft.");
@@ -481,8 +488,16 @@ internal sealed class KitProbeAdapter : ProbeAdapter, IRetroAchievementsGame, IC
     public IReadOnlyList<string> SaveSources(ProfileDescriptor profile) => new[] { SaveFolder(profile) };
     public string BackupDirectory(ProfileDescriptor profile) => Path.Combine(ProfileDirectory(profile), "save-backups");
     public bool BackupBeforePlay => false;
-    public IReadOnlyList<LauncherTool> Tools => new[] { new LauncherTool("report", "Write a report", "Synthetic tool.", context =>
-        File.WriteAllTextAsync(ReportPath(context.Profile), "synthetic", context.CancellationToken)) };
+    public int ToolContinuationThread { get; private set; }
+    public bool ToolStartedOnUi { get; private set; }
+    private readonly int constructedOn = Environment.CurrentManagedThreadId;
+    public IReadOnlyList<LauncherTool> Tools => new[] { new LauncherTool("report", "Write a report", "Synthetic tool.", async context =>
+    {
+        ToolStartedOnUi = Environment.CurrentManagedThreadId == constructedOn;
+        // Force a real thread-pool hop so a missing UI context shows up deterministically, not by timing.
+        await Task.Run(() => File.WriteAllText(ReportPath(context.Profile), "synthetic"), context.CancellationToken);
+        ToolContinuationThread = Environment.CurrentManagedThreadId;
+    }) };
     public IReadOnlyList<OptionPreset> Presets { get; } = new[] { new OptionPreset("sharp", "Sharp", "Integer scaling on.", new Dictionary<string, JsonElement> { ["display.integer"] = OptionValue.From(true) }),
         new OptionPreset("soft", "Soft", "Integer scaling off.", new Dictionary<string, JsonElement> { ["display.integer"] = OptionValue.From(false) }) };
 }

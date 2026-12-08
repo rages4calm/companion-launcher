@@ -3,7 +3,7 @@
     <TargetFramework>net8.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>0.4.0</Version>
+    <Version>0.4.1</Version>
     <PackageId>Companion.Launcher.RetroAchievements</PackageId>
     <Authors>Carl Prewitt Jr.</Authors>
     <Description>RetroAchievements sign-in, token handoff and read-only progress for Companion launchers. Awarding stays in the game's rcheevos runtime.</Description>

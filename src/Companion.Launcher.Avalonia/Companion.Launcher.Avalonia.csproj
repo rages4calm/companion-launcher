@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
-    <Version>0.4.0</Version><PackageId>Companion.Launcher.Avalonia</PackageId>
+    <Version>0.4.1</Version><PackageId>Companion.Launcher.Avalonia</PackageId>
     <Authors>Carl Prewitt Jr.</Authors><PackageLicenseExpression>MIT</PackageLicenseExpression>
     <Description>Reusable Companion UI for Linux, macOS and Android with per-game adapters.</Description>
     <PackageReadmeFile>README.md</PackageReadmeFile>

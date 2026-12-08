@@ -567,15 +567,17 @@ public sealed partial class CompanionView
     {
         if (toolOperation is not null || (tool.RequiresCleanDraft && controller.HasChanges)) return;
         toolOperation = new CancellationTokenSource();
+        var gate = new ProgressGate<OperationProgress>(value => Notify(value.Detail));
         try
         {
-            await tool.RunAsync(new LauncherToolContext(controller.Profile, controller.Snapshot.Values, TopLevel.GetTopLevel(this), new Progress<OperationProgress>(value => Dispatcher.UIThread.Post(() => Notify(value.Detail))), toolOperation.Token));
+            await tool.RunAsync(new LauncherToolContext(controller.Profile, controller.Snapshot.Values, TopLevel.GetTopLevel(this), new Progress<OperationProgress>(value => Dispatcher.UIThread.Post(() => gate.Report(value))), toolOperation.Token));
+            gate.Close();
             if (!controller.HasChanges) controller.Reload();
             Notify(tool.Title + " finished.");
         }
-        catch (OperationCanceledException) { Notify(tool.Title + " was cancelled."); }
-        catch (Exception error) { Notify(error.Message); }
-        finally { toolOperation.Dispose(); toolOperation = null; Navigate(current); }
+        catch (OperationCanceledException) { gate.Close(); Notify(tool.Title + " was cancelled."); }
+        catch (Exception error) { gate.Close(); Notify(error.Message); }
+        finally { gate.Close(); toolOperation.Dispose(); toolOperation = null; Navigate(current); }
     }
 
     /// <summary>Releases the controller backend and cancels network work. Hosts call this when the window closes.</summary>

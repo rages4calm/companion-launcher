@@ -56,6 +56,16 @@ validate all generated data, then commit. On cancellation/failure leave existing
 unchanged. Progress uses `OperationProgress(detail, fraction)` with fraction 0-1 or null.
 This toolkit contains no generic ROM extractor, patch compiler or downloaded game content.
 
+Never rely on the current directory: a launcher started from a shortcut, a file manager, another
+launcher or a terminal elsewhere gets an arbitrary one. Use these helpers:
+
+- `LauncherPaths.ResolveUserPath(text)` for any path the player types or pastes, or a setting stores.
+  It strips quotes and resolves relative paths against the launcher folder.
+- `LauncherPaths.RequireExecutable("tool", "install hint")` to give `SetupProcessRunner` an absolute
+  tool path. It never searches the current directory.
+- `ScriptLaunch.PowerShell(script)` and `ScriptLaunch.Python(script)` for helper scripts. They give
+  Windows PowerShell 5.1 with no profile and its own module path, and Python in UTF-8 mode.
+
 ## 4. RetroAchievements (optional)
 
 The game's runtime embeds rcheevos and awards achievements. The launcher signs in, stores
@@ -198,7 +208,7 @@ What they add on top of 0.2.0, and where it lands now:
 - **Settings.** Lagoon's native INI editor maps onto `IniDocument` plus `NativeFileStore`.
   Its edition chooser, X68000 setup and save-copy tools stay game code, exposed as tools.
 
-A migration should bump the pins to 0.4.0 in a branch of that game, build against copied
+A migration should bump the pins to 0.4.1 in a branch of that game, build against copied
 fixtures, prove that settings, save and token paths are unchanged, and replace the released
 launcher only when the owner asks.
 
