@@ -39,6 +39,10 @@ public sealed partial class LauncherForm : Form
     private Label? updateDetail;
     private ProgressBar? updateProgress;
     private Button? updateInstallButton;
+    private IReadOnlyList<LibraryDocument> library = Array.Empty<LibraryDocument>();
+    private PictureBox? reader;
+    private Image? readerImage;
+    private Label? readerPosition;
 
     public LauncherForm(LauncherController controller) : this(controller, null) { }
 
@@ -108,6 +112,9 @@ public sealed partial class LauncherForm : Form
         if (controller.Adapter is IGameSaves) AddNavigation("saves", "Saves");
         if (controller.Adapter is IGameTools { Tools.Count: > 0 }) AddNavigation("tools", "Tools");
         if (controller.Definition.HasSetup) AddNavigation("setup", "Game setup");
+        try { library = controller.ReadLibrary(); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException) { library = Array.Empty<LibraryDocument>(); }
+        if (library.Count > 0) AddNavigation("library", "Manual & extras");
         if (updates is { PlatformPublished: true }) AddNavigation("updates", "Updates");
 
         var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Padding = new Padding(32, 20, 28, 8), BackColor = palette.Background };
@@ -167,6 +174,8 @@ public sealed partial class LauncherForm : Form
         gameTimer.Start();
         FormClosing += HandleClosing;
         Activated += (_, _) => ReloadAfterExternalChange();
+        KeyPreview = true;
+        KeyDown += ReaderKeys;
         if (updates is { PlatformPublished: true }) Shown += (_, _) => StartOnUi(StartUpdatesAsync);
     }
 
@@ -193,11 +202,16 @@ public sealed partial class LauncherForm : Form
         updateDetail = null;
         updateProgress = null;
         updateInstallButton = null;
+        reader = null;
+        readerPosition = null;
+        readerImage?.Dispose();
+        readerImage = null;
+        var selected = key.StartsWith("document:", StringComparison.Ordinal) ? "library" : key;
         foreach (var entry in navigationButtons)
         {
-            entry.Value.BackColor = entry.Key == key ? palette.Surface : palette.Rail;
-            entry.Value.ForeColor = entry.Key == key ? palette.Accent : palette.Muted;
-            entry.Value.FlatAppearance.BorderColor = entry.Key == key ? palette.Line : palette.Rail;
+            entry.Value.BackColor = entry.Key == selected ? palette.Surface : palette.Rail;
+            entry.Value.ForeColor = entry.Key == selected ? palette.Accent : palette.Muted;
+            entry.Value.FlatAppearance.BorderColor = entry.Key == selected ? palette.Line : palette.Rail;
         }
         try
         {
@@ -209,11 +223,14 @@ public sealed partial class LauncherForm : Form
             else if (key == "retroachievements") BuildRetroAchievementsPage();
             else if (key == "saves") BuildSavesPage();
             else if (key == "tools") BuildToolsPage();
+            else if (key == "library") BuildLibraryPage();
+            else if (key.StartsWith("document:", StringComparison.Ordinal)) BuildDocumentPage(key[9..]);
             else BuildOptionsPage(key[8..]);
         }
         catch (Exception error) { ShowPageError(error); }
         ResizePage();
         page.ResumeLayout(true);
+        if (reader is null) page.AutoScroll = true;
         page.AutoScrollPosition = Point.Empty;
         RefreshActions();
     }
@@ -794,6 +811,86 @@ public sealed partial class LauncherForm : Form
             if (control is Label label) label.MaximumSize = new Size(width, 0);
             else control.Width = width;
         }
+        if (reader is not null) reader.Height = Math.Max(240, page.ClientSize.Height - reader.Top - page.Padding.Bottom - 4);
+    }
+
+    private void BuildLibraryPage()
+    {
+        Heading("Manual & extras", "The documents that came with the game. Use the arrow keys to turn pages.");
+        foreach (var document in library)
+        {
+            var pages = document.Pages.Count(File.Exists);
+            var card = new Panel { Height = 84, Margin = new Padding(0, 0, 0, 10), BackColor = palette.Surface, Padding = new Padding(18, 12, 18, 12) };
+            var open = palette.Button("Read", () => ShowPage("document:" + document.Id + ":0"), width: 90);
+            open.Dock = DockStyle.Right;
+            open.AccessibleName = "Read " + document.Title;
+            var name = palette.Label(document.Title, 12);
+            name.Font = LauncherPalette.Font(12, FontStyle.Bold);
+            name.Dock = DockStyle.Top;
+            var summary = palette.Label((string.IsNullOrWhiteSpace(document.Description) ? "" : document.Description + "  ·  ") + (pages == 1 ? "1 page" : pages + " pages"), 10, palette.Muted);
+            summary.AutoSize = false;
+            summary.AutoEllipsis = true;
+            summary.Dock = DockStyle.Fill;
+            var words = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 0, 14, 0) };
+            words.Controls.Add(summary);
+            words.Controls.Add(name);
+            card.Controls.Add(words);
+            card.Controls.Add(open);
+            page.Controls.Add(card);
+        }
+    }
+
+    private void BuildDocumentPage(string reference)
+    {
+        var split = reference.LastIndexOf(':');
+        var id = split > 0 ? reference[..split] : reference;
+        var document = library.FirstOrDefault(item => item.Id == id) ?? throw new InvalidOperationException("That document is no longer available.");
+        var pages = document.Pages.Where(File.Exists).ToList();
+        var index = split > 0 && int.TryParse(reference[(split + 1)..], out var parsed) ? Math.Clamp(parsed, 0, pages.Count - 1) : 0;
+        currentPage = "document:" + id + ":" + index;
+        var title = palette.Label(document.Title, 18);
+        title.Font = LauncherPalette.Font(18, FontStyle.Bold);
+        page.Controls.Add(title);
+        var actions = Actions();
+        actions.Controls.Add(palette.Button("All documents", () => ShowPage("library"), width: 150));
+        var previous = palette.Button("Previous", () => ShowPage("document:" + id + ":" + (index - 1)), width: 110);
+        previous.Enabled = index > 0;
+        var next = palette.Button("Next", () => ShowPage("document:" + id + ":" + (index + 1)), primary: true, width: 110);
+        next.Enabled = index < pages.Count - 1;
+        actions.Controls.Add(previous);
+        actions.Controls.Add(next);
+        var path = pages[index];
+        actions.Controls.Add(palette.Button("Open full size", () => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true }), width: 150));
+        readerPosition = palette.Label($"Page {index + 1} of {pages.Count}", 11, palette.Muted);
+        readerPosition.Margin = new Padding(12, 14, 0, 0);
+        actions.Controls.Add(readerPosition);
+        using (var stream = File.OpenRead(path))
+        using (var decoded = Image.FromStream(stream))
+            readerImage = new Bitmap(decoded); // a copy, so the file is not held open
+        reader = new PictureBox { Image = readerImage, SizeMode = PictureBoxSizeMode.Zoom, BackColor = palette.Background, Height = 480, Margin = Padding.Empty,
+            AccessibleName = $"{document.Title}, page {index + 1} of {pages.Count}", AccessibleRole = AccessibleRole.Graphic };
+        page.Controls.Add(reader);
+        page.AutoScroll = false;
+    }
+
+    private void ReaderKeys(object? sender, KeyEventArgs args)
+    {
+        if (!currentPage.StartsWith("document:", StringComparison.Ordinal) || ActiveControl is ComboBox { DroppedDown: true } or TextBoxBase) return;
+        var split = currentPage.LastIndexOf(':');
+        if (split <= 9 || !int.TryParse(currentPage[(split + 1)..], out var index)) return;
+        var target = args.KeyCode switch
+        {
+            Keys.Right or Keys.PageDown or Keys.Space => index + 1,
+            Keys.Left or Keys.PageUp or Keys.Back => index - 1,
+            Keys.Home => 0,
+            Keys.End => int.MaxValue,
+            _ => -2
+        };
+        if (args.KeyCode == Keys.Escape) { ShowPage("library"); args.Handled = true; return; }
+        if (target == -2 || target < 0) return;
+        ShowPage(currentPage[..(split + 1)] + target);
+        args.Handled = true;
+        args.SuppressKeyPress = true;
     }
 
     private void HandleClosing(object? sender, FormClosingEventArgs args)
@@ -828,7 +925,8 @@ public sealed partial class LauncherForm : Form
         {
             var draftChecks = VerifyDraftControls();
             var index = 0;
-            foreach (var key in navigationButtons.Keys)
+            var keys = navigationButtons.Keys.Concat(library.Select(document => "document:" + document.Id + ":0")).ToList();
+            foreach (var key in keys)
             {
                 ShowPage(key);
                 if (pageError is not null) throw new InvalidOperationException("Could not render " + key + ".", pageError);
@@ -896,6 +994,7 @@ public sealed partial class LauncherForm : Form
             gameTimer.Stop();
             gameTimer.Dispose();
             help.Dispose();
+            readerImage?.Dispose();
             setupCancellation?.Cancel();
             updateOperation?.Cancel();
             if (ownsUpdates) updates?.Dispose();

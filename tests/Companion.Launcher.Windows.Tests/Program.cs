@@ -99,6 +99,22 @@ internal static class Program
             Require(!controller.HasChanges && adapter.ApplyCalls == 1, "Setup performed an extra UI Apply or retained a stale draft.");
             results.Add(new { name = "setup-success-updates-readiness", passed = true, setupCalls = adapter.SetupStarted });
 
+            Navigation(form, "Manual & extras").PerformClick();
+            Require(VisibleStatus(form, "Synthetic manual") && VisibleStatus(form, "3 pages"), "The library page did not list the synthetic manual with its pages counted.");
+            Require(!VisibleStatus(form, "Missing card"), "A document whose pages are all missing was listed.");
+            Descendants(form).OfType<Button>().Single(button => button.AccessibleName == "Read Synthetic manual").PerformClick();
+            Require(VisibleStatus(form, "Page 1 of 3") && !Action(form, "Previous").Enabled, "Reading did not start on page 1.");
+            Action(form, "Next").PerformClick();
+            Require(VisibleStatus(form, "Page 2 of 3"), "Next did not turn the page.");
+            Capture(form, Path.Combine(output, "library-reader.png"));
+            SendKey(form, Keys.End);
+            Require(VisibleStatus(form, "Page 3 of 3") && !Action(form, "Next").Enabled, "End did not jump to the last page.");
+            SendKey(form, Keys.Left);
+            Require(VisibleStatus(form, "Page 2 of 3"), "The Left arrow did not turn back.");
+            SendKey(form, Keys.Escape);
+            Require(VisibleStatus(form, "Synthetic manual") && !VisibleStatus(form, "Page 2 of 3"), "Escape did not return to the document list.");
+            results.Add(new { name = "library-page-lists-and-reads-documents", passed = true, pages = 3 });
+
             form.Hide();
             results.Add(UpdatesPage(Path.Combine(data, "updates"), output));
             results.AddRange(KitPages(Path.Combine(data, "kit"), output));
@@ -345,6 +361,13 @@ internal static class Program
         }
     }
 
+    private static void SendKey(Form form, Keys key)
+    {
+        var method = typeof(Control).GetMethod("OnKeyDown", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        method.Invoke(form, [new KeyEventArgs(key)]);
+        Application.DoEvents();
+    }
+
     private static Button Navigation(Form form, string text) => Descendants(form).OfType<Button>().Single(button => button.AccessibleName == text);
     private static Button Action(Form form, string text) => Descendants(form).OfType<Button>().Single(button => button.Text == text && button.AccessibleName is null);
     private static bool HasAction(Form form, string text) => Descendants(form).OfType<Button>().Any(button => button.Text == text && button.AccessibleName is null);
@@ -394,9 +417,23 @@ internal class ProbeAdapter : JsonGameAdapterBase
         new[] { new ProfileDescriptor("original", "Synthetic original", "original") }, root)
     {
         this.engine = engine;
+        var pages = Path.Combine(root, "library");
+        Directory.CreateDirectory(pages);
+        for (var page = 1; page <= 3; page++)
+        {
+            using var bitmap = new Bitmap(320, 220);
+            using (var graphics = Graphics.FromImage(bitmap)) { graphics.Clear(Color.FromArgb(240, 236, 224)); graphics.DrawString("Synthetic page " + page, SystemFonts.DefaultFont, Brushes.Black, 20, 20); }
+            bitmap.Save(Path.Combine(pages, $"page-{page}.png"), System.Drawing.Imaging.ImageFormat.Png);
+        }
         if (!File.Exists(engine)) throw new FileNotFoundException("Build the synthetic SampleEngine fixture first.", engine);
         File.WriteAllText(AuthoritativeMarker, "authoritative original data");
     }
+
+    public override IReadOnlyList<LibraryDocument> ReadLibrary(ProfileDescriptor profile) =>
+    [
+        new("manual", "Synthetic manual", "Three generated pages", new[] { 1, 2, 3 }.Select(page => Path.Combine(DataRoot, "library", $"page-{page}.png")).ToList()),
+        new("missing", "Missing card", "Never shipped", [Path.Combine(DataRoot, "library", "absent.png")])
+    ];
 
     public string SettingsPath(ProfileDescriptor profile) => Path.Combine(ProfileDirectory(profile), "settings.json");
 

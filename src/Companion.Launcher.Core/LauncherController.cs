@@ -135,6 +135,9 @@ public sealed class LauncherController
         return Adapter.SetupAsync(Profile, progress, cancellationToken);
     }
 
+    /// <summary>The game's documents for the current profile; only those with at least one page that exists.</summary>
+    public IReadOnlyList<LibraryDocument> ReadLibrary() =>
+        Adapter.ReadLibrary(Profile).Where(document => document.Pages.Any(File.Exists)).ToList();
     public AchievementSnapshot ReadAchievements() => Definition.HasAchievements ? Adapter.ReadAchievements(Profile) : new("Achievements", Array.Empty<AchievementEntry>());
 
     private static SettingsSnapshot Copy(SettingsSnapshot value) => new(value.Values.ToDictionary(pair => pair.Key, pair => pair.Value.Clone(), StringComparer.Ordinal), value.Revision);

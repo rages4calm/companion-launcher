@@ -100,7 +100,24 @@ public sealed class GameAdapter : JsonGameAdapterBase, IRetroAchievementsGame
 Adapters written for 0.1–0.3 that declare `HasAchievements` and read Companion Achievements
 JSON still compile, but the shells no longer show that page for new games.
 
-## 5. Updates (optional)
+## 5. Manual & extras (optional)
+
+Override `ReadLibrary` to give players the documents that shipped with the game: the manual,
+a reference card, box art. Each `LibraryDocument` is an id, title, description and an ordered
+list of page image paths (PNG or JPEG). Return none and the page does not appear.
+
+```csharp
+public override IReadOnlyList<LibraryDocument> ReadLibrary(ProfileDescriptor profile) =>
+[
+    new("manual", "Game manual", "Scanned from the boxed release", manualPages),
+    new("reference", "Reference card", "Keyboard controls", cardPages)
+];
+```
+
+Pages that do not exist are skipped, and a document with no page on disk is not listed. Ship
+only documents you have the right to redistribute; the toolkit never fetches them.
+
+## 6. Updates (optional)
 
 Implement `IUpdatableGame` on the same adapter class to get the Updates page in both shells.
 Games that do not implement it are unchanged. Stamp the launcher with its release version
@@ -149,7 +166,7 @@ Shells construct `UpdateService` automatically. Tests or integrations can pass t
 (`new LauncherForm(controller, service)` / `new CompanionView(controller, launches, service)`),
 for example with a fake `HttpMessageHandler` or `InstallOptions` for shortcut folders.
 
-## 6. Controllers (optional)
+## 7. Controllers (optional)
 
 Implement `IControllerAwareGame` (package `Companion.Launcher.Input`). See
 [CONTROLLERS.md](CONTROLLERS.md) for the page itself.
@@ -175,7 +192,7 @@ public ControllerRuntimeFeatures RuntimeFeatures => new(Vibration: false, StickS
   `companion-input.ini` with `runtime/companion_input.h`: copy the header into the game
   source and call `ci_load` at start-up, then `ci_profile_for_gamepad` per SDL3 gamepad.
 
-## 7. Saves, tools, presets and diagnostics (optional)
+## 8. Saves, tools, presets and diagnostics (optional)
 
 - `IGameSaves`: list save files or folders. The launcher zips them to `BackupDirectory`
   before each Play (keeping `KeepBackups` automatic snapshots), and the Saves page backs
@@ -208,7 +225,7 @@ What they add on top of 0.2.0, and where it lands now:
 - **Settings.** Lagoon's native INI editor maps onto `IniDocument` plus `NativeFileStore`.
   Its edition chooser, X68000 setup and save-copy tools stay game code, exposed as tools.
 
-A migration should bump the pins to 0.4.1 in a branch of that game, build against copied
+A migration should bump the pins to 0.5.0 in a branch of that game, build against copied
 fixtures, prove that settings, save and token paths are unchanged, and replace the released
 launcher only when the owner asks.
 

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.0
+
+- Added an optional "Manual & extras" page. An adapter returns `LibraryDocument`s from the new
+  `IGameAdapter.ReadLibrary` (a default interface method, so existing adapters compile unchanged and
+  get no page); each document is a title, a description and an ordered list of page images.
+- `LauncherController.ReadLibrary` lists only documents with at least one page on disk; missing pages
+  are skipped, so a partial install still reads.
+- Windows Forms and Avalonia shells: a document list, then a page reader with Previous/Next,
+  Left/Right/Page Up/Page Down/Home/End to turn pages and Escape to go back. The Windows shell also
+  opens the current page full size in the system image viewer.
+- The Windows interaction probe covers listing, page turning by button and keyboard, and return; the
+  smoke test renders each document's first page.
+
 ## 0.4.1
 
 Fixes for launchers started from somewhere other than their own folder, carried over from problems

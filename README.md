@@ -41,7 +41,7 @@ Controller family diagrams, drawn for this kit:
 | macOS | Avalonia desktop shell | .NET 8; Intel or Apple Silicon |
 | Android | Avalonia single-view host + activity bridge | Android 8/API 26+; ARM64 or x64; .NET 10 Android workload to build |
 
-Version **0.4.1** makes paths, setup tools and helper scripts independent of the folder the launcher was started from ([changelog](CHANGELOG.md)). Version 0.4.0 added three things:
+Version **0.5.0** adds an optional "Manual & extras" page (`IGameAdapter.ReadLibrary`) for the documents a game shipped with. Version 0.4.1 made paths, setup tools and helper scripts independent of the folder the launcher was started from ([changelog](CHANGELOG.md)). Version 0.4.0 added three things:
 
 - RetroAchievements sign-in and progress, replacing the Companion Achievements browser.
 - A universal controller manager ([controllers](CONTROLLERS.md)).

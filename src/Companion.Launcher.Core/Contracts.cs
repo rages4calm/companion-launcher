@@ -34,6 +34,13 @@ public sealed record LaunchPlan(
 public sealed record AchievementEntry(string Id, string Title, string Description, uint Target, uint Progress, ulong UnlockedAt);
 public sealed record AchievementSnapshot(string Title, IReadOnlyList<AchievementEntry> Entries);
 
+/// <summary>
+/// A document a game ships for its players: a manual, a reference card, box art. Its pages are image
+/// files (anything the shell can decode; PNG and JPEG everywhere), shown in order. Optional: a game
+/// that returns none gets no library page.
+/// </summary>
+public sealed record LibraryDocument(string Id, string Title, string Description, IReadOnlyList<string> Pages);
+
 public interface IGameAdapter
 {
     GameDefinition Definition { get; }
@@ -45,6 +52,8 @@ public interface IGameAdapter
     Task SetupAsync(ProfileDescriptor profile, IProgress<OperationProgress>? progress, CancellationToken cancellationToken);
     LaunchPlan BuildLaunchPlan(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values, bool resume);
     AchievementSnapshot ReadAchievements(ProfileDescriptor profile);
+    /// <summary>Documents to show on the "Manual & extras" page. Defaults to none.</summary>
+    IReadOnlyList<LibraryDocument> ReadLibrary(ProfileDescriptor profile) => Array.Empty<LibraryDocument>();
 }
 
 public sealed class SettingsValidationException : InvalidOperationException

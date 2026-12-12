@@ -4,6 +4,8 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Input;
 using Avalonia.Threading;
 using Companion.Launcher.Core;
 using Companion.Launcher.Input;
@@ -29,6 +31,10 @@ public sealed partial class CompanionView : UserControl
     Button? apply, revert, play, resume;
     CancellationTokenSource? setup;
     bool changingProfile, busy;
+    IReadOnlyList<LibraryDocument> library = Array.Empty<LibraryDocument>();
+    string? reading;
+    int readingPage;
+    Bitmap? readerBitmap;
     string current = "play";
     readonly Dictionary<string, string> editErrors = new();
     readonly UpdateService? updates;
@@ -82,6 +88,10 @@ public sealed partial class CompanionView : UserControl
         if (controller.Definition.HasSetup) pages.Add("setup", "Game setup");
         if (controller.Definition.HasAchievements) pages.Add("achievements", "Achievements");
         if (updates is { PlatformPublished: true }) pages.Add("updates", "Updates");
+        try { library = controller.ReadLibrary(); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException) { library = Array.Empty<LibraryDocument>(); }
+        if (library.Count > 0) pages.Add("library", "Manual & extras");
+        KeyDown += ReaderKeys;
 
         rail.Children.Add(Text(controller.Definition.Title, 22, accent));
         rail.Children.Add(Text("COMPANION", 12, muted));
@@ -147,12 +157,15 @@ public sealed partial class CompanionView : UserControl
             button.Foreground = button.Name == "nav:" + id ? background : foreground;
         }
         page.Children.Clear(); editControls.Clear(); play = resume = null; updateDetail = null; updateProgress = null;
+        readerBitmap?.Dispose(); readerBitmap = null;
+        if (id != "library") reading = null;
         try
         {
             if (id == "play") BuildPlay();
             else if (id == "achievements") BuildAchievements();
             else if (id == "setup") BuildSetup();
             else if (id == "updates") BuildUpdates();
+            else if (id == "library") { if (reading is null) BuildLibrary(); else BuildReader(); }
             else if (!BuildExtensionPage(id)) BuildOptions(id[8..]);
         }
         catch (Exception error) { page.Children.Add(Text("Could not open this page", 22)); page.Children.Add(Text(error.Message)); Notify(error.Message); }
@@ -227,6 +240,53 @@ public sealed partial class CompanionView : UserControl
         try { controller.SetOption(id, value); editErrors.Remove(id); Notify("Unapplied changes."); }
         catch (Exception error) { editErrors[id] = error.Message; Notify(error.Message); }
         Refresh();
+    }
+
+    void BuildLibrary()
+    {
+        page.Children.Add(Text("Manual & extras", 26));
+        page.Children.Add(Text("The documents that came with the game. Use the arrow keys to turn pages.", 14, muted));
+        foreach (var document in library)
+        {
+            var words = new StackPanel { Spacing = 8 };
+            words.Children.Add(Text(document.Title, 18));
+            var count = document.Pages.Count(File.Exists);
+            words.Children.Add(Text((string.IsNullOrWhiteSpace(document.Description) ? "" : document.Description + "  ·  ") + (count == 1 ? "1 page" : count + " pages"), 14, muted));
+            var id = document.Id;
+            words.Children.Add(Button("Read", "read:" + id, () => { reading = id; readingPage = 0; Navigate("library"); }));
+            page.Children.Add(new Border { Background = surface, Padding = new Thickness(16), Child = words, CornerRadius = new CornerRadius(4) });
+        }
+    }
+
+    void BuildReader()
+    {
+        var document = library.FirstOrDefault(item => item.Id == reading) ?? throw new InvalidOperationException("That document is no longer available.");
+        var files = document.Pages.Where(File.Exists).ToList();
+        readingPage = Math.Clamp(readingPage, 0, files.Count - 1);
+        page.Children.Add(Text(document.Title, 24));
+        var actions = new WrapPanel();
+        actions.Children.Add(Button("All documents", "library-all", () => { reading = null; Navigate("library"); }));
+        var previous = Button("Previous", "page-previous", () => Turn(-1)); previous.IsEnabled = readingPage > 0;
+        var next = Button("Next", "page-next", () => Turn(1)); next.IsEnabled = readingPage < files.Count - 1; next.Background = accent; next.Foreground = background;
+        actions.Children.Add(previous); actions.Children.Add(next);
+        actions.Children.Add(Text($"Page {readingPage + 1} of {files.Count}", 14, muted));
+        page.Children.Add(actions);
+        using (var stream = File.OpenRead(files[readingPage])) readerBitmap = new Bitmap(stream);
+        page.Children.Add(new Image { Name = "reader", Source = readerBitmap, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Stretch });
+    }
+
+    void Turn(int delta) { readingPage += delta; Navigate("library"); }
+
+    void ReaderKeys(object? sender, KeyEventArgs args)
+    {
+        if (current != "library" || reading is null) return;
+        if (args.Key is Key.Right or Key.PageDown) Turn(1);
+        else if (args.Key is Key.Left or Key.PageUp) Turn(-1);
+        else if (args.Key == Key.Home) { readingPage = 0; Navigate("library"); }
+        else if (args.Key == Key.End) { readingPage = int.MaxValue; Navigate("library"); }
+        else if (args.Key == Key.Escape) { reading = null; Navigate("library"); }
+        else return;
+        args.Handled = true;
     }
 
     void BuildAchievements()
