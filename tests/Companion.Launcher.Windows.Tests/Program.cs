@@ -116,6 +116,7 @@ internal static class Program
             results.Add(new { name = "library-page-lists-and-reads-documents", passed = true, pages = 3 });
 
             form.Hide();
+            results.Add(BackdropPage(Path.Combine(data, "backdrop"), output));
             results.Add(UpdatesPage(Path.Combine(data, "updates"), output));
             results.AddRange(KitPages(Path.Combine(data, "kit"), output));
             var report = new { passed = true, cases = results.Count, results, dataRoot = data, noExistingGameData = true };
@@ -129,6 +130,32 @@ internal static class Program
             Console.Error.WriteLine(error);
             return 1;
         }
+    }
+
+    /// <summary>A theme background picture shows faintly behind the page area and nowhere else; a missing file is ignored.</summary>
+    private static object BackdropPage(string root, string output)
+    {
+        Directory.CreateDirectory(root);
+        var picture = Path.Combine(root, "backdrop.png");
+        using (var bitmap = new Bitmap(400, 300)) { using (var g = Graphics.FromImage(bitmap)) g.Clear(Color.White); bitmap.Save(picture, System.Drawing.Imaging.ImageFormat.Png); }
+        var theme = LauncherTheme.Default with { BackgroundImage = picture, BackgroundOpacity = 0.2 };
+        var adapter = new ProbeAdapter(root, Path.Combine(AppContext.BaseDirectory, "Engine", "SampleEngine.exe"), theme);
+        using var form = new LauncherForm(new LauncherController(adapter)) { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-32000, -32000) };
+        form.Show();
+        var page = Descendants(form).OfType<FlowLayoutPanel>().Where(panel => panel.AutoScroll && panel.FlowDirection == FlowDirection.TopDown).OrderByDescending(panel => panel.Width * panel.Height).First();
+        var path = Path.Combine(output, "backdrop.png");
+        CaptureControl(page, path);
+        Color corner;
+        using (var shot = new Bitmap(path)) corner = shot.GetPixel(shot.Width - 4, shot.Height - 4);
+        var background = ColorTranslator.FromHtml(LauncherTheme.Default.Background);
+        // White at 20% over the background colour: brighter than the plain colour, far from white.
+        Require(corner.R > background.R + 25 && corner.R < 120, $"The page backdrop did not show faintly (corner {corner}).");
+        form.Hide();
+        var missing = new ProbeAdapter(Path.Combine(root, "missing"), Path.Combine(AppContext.BaseDirectory, "Engine", "SampleEngine.exe"),
+            LauncherTheme.Default with { BackgroundImage = Path.Combine(root, "absent.png") });
+        using var plain = new LauncherForm(new LauncherController(missing)) { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-32000, -32000) };
+        plain.Show(); Application.DoEvents(); plain.Hide();
+        return new { name = "theme-background-image", passed = true, corner = corner.Name };
     }
 
     /// <summary>Drives the real Updates page against a local file feed: check, notes, opt-out, install and the restart offer.</summary>
@@ -410,10 +437,12 @@ internal class ProbeAdapter : JsonGameAdapterBase
     public string NormalReceipt => Path.Combine(DataRoot, "normal-receipt.json");
     public string ResumeReceipt => Path.Combine(DataRoot, "resume-receipt.json");
 
-    public ProbeAdapter(string root, string engine, params OptionDefinition[] extraOptions) : base(
+    public ProbeAdapter(string root, string engine, params OptionDefinition[] extraOptions) : this(root, engine, null, extraOptions) { }
+
+    public ProbeAdapter(string root, string engine, LauncherTheme? branding, params OptionDefinition[] extraOptions) : base(
         new GameDefinition("ui-probe", "Synthetic UI Probe", "A private integration probe.", new[] {
             new OptionDefinition("display.integer", "Display", "Integer scaling", OptionKind.Boolean, OptionValue.From(true), "Synthetic boolean setting.") }.Concat(extraOptions).ToArray(),
-            HasSetup: true, CanResume: true),
+            HasSetup: true, CanResume: true, Branding: branding),
         new[] { new ProfileDescriptor("original", "Synthetic original", "original") }, root)
     {
         this.engine = engine;

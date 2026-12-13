@@ -13,6 +13,7 @@ public sealed partial class LauncherForm : Form
     private readonly LauncherPalette palette;
     private readonly FlowLayoutPanel navigation = new();
     private readonly FlowLayoutPanel page = new();
+    private Bitmap? backdrop, backdropScaled;
     private readonly Label status = new();
     private readonly ComboBox profiles = new();
     private readonly Button apply;
@@ -151,6 +152,16 @@ public sealed partial class LauncherForm : Form
         page.Padding = new Padding(32, 14, 28, 20);
         page.SizeChanged += (_, _) => ResizePage();
         layout.Controls.Add(page, 1, 1);
+        backdrop = LoadBackdrop(controller.Definition.Theme, palette.Background);
+        if (backdrop is not null)
+        {
+            // The picture stays put behind scrolling content; cards keep their solid surface on top.
+            typeof(Control).GetProperty("DoubleBuffered", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.SetValue(page, true);
+            page.Paint += PaintBackdrop;
+            page.BackColor = Color.Transparent;   // labels inherit it, so they show the picture instead of a box
+            page.Scroll += (_, _) => page.Invalidate();
+            page.Resize += (_, _) => { backdropScaled?.Dispose(); backdropScaled = null; page.Invalidate(); };
+        }
 
         var footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, Padding = new Padding(32, 12, 28, 12), BackColor = palette.Rail };
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -177,6 +188,54 @@ public sealed partial class LauncherForm : Form
         KeyPreview = true;
         KeyDown += ReaderKeys;
         if (updates is { PlatformPublished: true }) Shown += (_, _) => StartOnUi(StartUpdatesAsync);
+    }
+
+    /// <summary>The theme's background picture, already faded into the background colour at its opacity
+    /// (so painting it is a plain copy), or null when the theme has none or it cannot be read.</summary>
+    private static Bitmap? LoadBackdrop(LauncherTheme theme, Color background)
+    {
+        if (string.IsNullOrWhiteSpace(theme.BackgroundImage) || !File.Exists(theme.BackgroundImage)) return null;
+        try
+        {
+            using var source = Image.FromFile(theme.BackgroundImage);
+            var faded = new Bitmap(source.Width, source.Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+            using var g = Graphics.FromImage(faded);
+            g.Clear(background);
+            var matrix = new System.Drawing.Imaging.ColorMatrix { Matrix33 = (float)Math.Clamp(theme.BackgroundOpacity, 0, 1) };
+            using var attributes = new System.Drawing.Imaging.ImageAttributes();
+            attributes.SetColorMatrix(matrix);
+            g.DrawImage(source, new Rectangle(0, 0, source.Width, source.Height), 0, 0, source.Width, source.Height, GraphicsUnit.Pixel, attributes);
+            return faded;
+        }
+        catch (Exception error) when (error is OutOfMemoryException or IOException or ArgumentException or UnauthorizedAccessException) { return null; }
+    }
+
+    /// <summary>Controls given the plain background colour would cover the picture with a box; let it show through.
+    /// Cards (surface colour), buttons and inputs keep their own fill.</summary>
+    private void ClearBackdropBoxes(Control parent)
+    {
+        foreach (Control child in parent.Controls)
+        {
+            if (child.BackColor.ToArgb() == palette.Background.ToArgb() && child is Label or Panel or PictureBox) child.BackColor = Color.Transparent;
+            ClearBackdropBoxes(child);
+        }
+    }
+
+    private void PaintBackdrop(object? sender, PaintEventArgs e)
+    {
+        if (backdrop is null || page.ClientSize.Width <= 0 || page.ClientSize.Height <= 0) return;
+        if (backdropScaled is null || backdropScaled.Size != page.ClientSize)
+        {
+            backdropScaled?.Dispose();
+            backdropScaled = new Bitmap(page.ClientSize.Width, page.ClientSize.Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+            using var g = Graphics.FromImage(backdropScaled);
+            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            // Cover: fill the page, cropping the picture's longer side around its centre.
+            var scale = Math.Max(page.ClientSize.Width / (float)backdrop.Width, page.ClientSize.Height / (float)backdrop.Height);
+            var w = backdrop.Width * scale; var h = backdrop.Height * scale;
+            g.DrawImage(backdrop, (page.ClientSize.Width - w) / 2, (page.ClientSize.Height - h) / 2, w, h);
+        }
+        e.Graphics.DrawImageUnscaled(backdropScaled, 0, 0);
     }
 
     private void AddNavigation(string key, string title)
@@ -228,6 +287,7 @@ public sealed partial class LauncherForm : Form
             else BuildOptionsPage(key[8..]);
         }
         catch (Exception error) { ShowPageError(error); }
+        if (backdrop is not null) ClearBackdropBoxes(page);
         ResizePage();
         page.ResumeLayout(true);
         if (reader is null) page.AutoScroll = true;
@@ -995,6 +1055,8 @@ public sealed partial class LauncherForm : Form
             gameTimer.Dispose();
             help.Dispose();
             readerImage?.Dispose();
+            backdrop?.Dispose();
+            backdropScaled?.Dispose();
             setupCancellation?.Cancel();
             updateOperation?.Cancel();
             if (ownsUpdates) updates?.Dispose();

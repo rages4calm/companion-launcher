@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0
+
+- `LauncherTheme` gains an optional `BackgroundImage` (full path to a PNG/JPEG/BMP) and
+  `BackgroundOpacity` (0-1, default 0.12). The Windows Forms shell draws the picture faintly behind the
+  page area, cover-scaled and fixed while the page scrolls; cards keep their solid surface on top.
+  The picture is faded into the background colour once at load, so painting is a plain copy. A missing
+  or unreadable file is ignored. Ship game art only in the packaged build, not in source control.
+- The Windows interaction probe checks the picture shows faintly and that a missing one is ignored.
+
 ## 0.5.0
 
 - Added an optional "Manual & extras" page. An adapter returns `LibraryDocument`s from the new

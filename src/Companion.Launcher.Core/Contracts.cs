@@ -6,7 +6,11 @@ public enum OptionKind { Boolean, Integer, Choice, Text }
 
 public sealed record ChoiceItem(string Value, string Label);
 
-public sealed record LauncherTheme(string Background, string Surface, string Accent, string Text, string Muted)
+/// <param name="BackgroundImage">Optional full path to a picture drawn faintly behind the page area (PNG/JPEG/BMP).
+/// A missing or unreadable file is ignored. Ship game art only in the packaged build, not in source control.</param>
+/// <param name="BackgroundOpacity">How strongly the picture shows through the background colour, 0-1 (default 0.12).</param>
+public sealed record LauncherTheme(string Background, string Surface, string Accent, string Text, string Muted,
+    string? BackgroundImage = null, double BackgroundOpacity = 0.12)
 {
     public static LauncherTheme Default { get; } = new("#10121A", "#1B1E2B", "#AD8DFF", "#F1F2F7", "#A3A8BB");
 }
