@@ -41,6 +41,7 @@ static class KitTests
     static void Core(string root)
     {
         Paths(root);
+        RecompLauncherSetup(root);
         // Line-preserving INI: comments, ordering, unknown keys and CRLF survive an edit.
         var ini = IniDocument.Parse("; keep me\r\n[General]\r\nRetroAchievements = 0\r\nUnknown=7\r\n\r\n[GamepadMap]\r\nControls=a\r\n");
         ini.Set("General", "RetroAchievements", "1");
@@ -141,6 +142,85 @@ static class KitTests
 
     // Regressions from game launchers started outside their own folder: a shortcut, a file manager, another
     // launcher or a terminal somewhere else gives an arbitrary current directory, and a pasted path arrives quoted.
+    // RecompLauncher's windowless setup protocol, driven through a synthetic game (no ROM data, no real launcher).
+    static void RecompLauncherSetup(string root)
+    {
+        var folder = Path.Combine(root, "recomplauncher");
+        Directory.CreateDirectory(folder);
+        var rom = Path.Combine(folder, "synthetic rom.sfc");
+        File.WriteAllBytes(rom, new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 });
+        (int Code, string[] Lines) Run(PrepareProbe game, params string[] args)
+        {
+            var output = new StringWriter { NewLine = "\n" };
+            var code = RecompLauncherPrepare.Run(game, args, output: output);
+            return (code, output.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries));
+        }
+
+        Check(RecompLauncherPrepare.IsRequested(new[] { "--x", RecompLauncherPrepare.Flag }) && !RecompLauncherPrepare.IsRequested(new[] { "--smoke-test" }), "flag detection");
+        var parsed = RecompLauncherPrepare.ParseInputs(new[] { "--recomplauncher-prepare", "--rom=a.sfc", "--input", "disk=b.zip", "--input=bios=c d.bin" });
+        Check(parsed["game"] == "a.sfc" && parsed["disk"] == "b.zip" && parsed["bios"] == "c d.bin", "--rom= and --input ID=PATH forms");
+        Check(RecompLauncherPrepare.ParseInputs(new[] { "--rom", rom })["game"] == rom, "--rom PATH form");
+
+        var built = new PrepareProbe { Prepared = true };
+        var already = Run(built, RecompLauncherPrepare.Flag);
+        Check(already.Code == 0 && already.Lines.SequenceEqual(new[] { "progress 1 Already built" }) && built.Prepares == 0, "a current build needs no input and does nothing");
+
+        var missing = Run(new PrepareProbe(), RecompLauncherPrepare.Flag);
+        Check(missing.Code == RecompLauncherPrepare.WrongInput && missing.Lines[^1].StartsWith("wrong-input game ", StringComparison.Ordinal), "a first build without the ROM asks for it");
+        var absent = Run(new PrepareProbe(), RecompLauncherPrepare.Flag, "--rom=" + Path.Combine(folder, "absent.sfc"));
+        Check(absent.Code == RecompLauncherPrepare.WrongInput && absent.Lines[^1].StartsWith("wrong-input game ", StringComparison.Ordinal), "a missing file is a wrong input");
+        var wrong = Run(new PrepareProbe { Reject = "This is a patched copy.\nChoose the original." }, RecompLauncherPrepare.Flag, "--rom=" + rom);
+        Check(wrong.Code == 2 && wrong.Lines[^1] == "wrong-input game This is a patched copy. Choose the original.", "a rejected ROM is reported on one line");
+        var malformed = Run(new PrepareProbe(), RecompLauncherPrepare.Flag, "--input=nothing");
+        Check(malformed.Code == RecompLauncherPrepare.Failed, "a malformed --input fails without building");
+
+        var previous = System.Globalization.CultureInfo.CurrentCulture;
+        System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("de-DE");
+        var game = new PrepareProbe();
+        var writer = new StringWriter { NewLine = "\n" };
+        int code;
+        try { code = RecompLauncherPrepare.Run(game, new[] { RecompLauncherPrepare.Flag, "--rom=\"" + rom + "\"" }, output: writer); }
+        finally { System.Globalization.CultureInfo.CurrentCulture = previous; }
+        game.ReportLate();
+        var good = (Code: code, Lines: writer.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries));
+        Check(good.Code == 0 && game.Prepares == 1 && game.Inputs!["game"] == rom, "the quoted ROM path reaches the game resolved");
+        Check(good.Lines[^1] == "progress 1 Game data ready", "success is the last line");
+        var fractions = good.Lines.Select(line => line.Split(' ')).ToList();
+        Check(fractions.All(parts => parts[0] == "progress" && double.TryParse(parts[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out _)), "every line is 'progress <number> <text>' with a dot decimal, whatever the culture");
+        var values = fractions.Select(parts => double.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture)).ToList();
+        Check(values.Zip(values.Skip(1)).All(pair => pair.First <= pair.Second) && values.All(value => value is >= 0 and <= 1), "progress only moves forward within 0-1");
+        Check(good.Lines.Contains("progress 0.52 Halfway") && good.Lines.Contains("progress 0.52 Still working"), "game fractions map into the step's range; text-only reports keep the last fraction");
+        Check(!good.Lines.Any(line => line.Contains("late", StringComparison.Ordinal)), "a report after the build ended is dropped");
+
+        var broken = Run(new PrepareProbe { Failure = new IOException("Disk full") }, RecompLauncherPrepare.Flag, "--rom=" + rom);
+        Check(broken.Code == RecompLauncherPrepare.Failed && broken.Lines[^1] == "Setup could not build the game data: Disk full", "a failure prints its reason last");
+    }
+
+    sealed class PrepareProbe : IRecompLauncherGame
+    {
+        public bool Prepared;
+        public string? Reject;
+        public Exception? Failure;
+        public int Prepares;
+        public IReadOnlyDictionary<string, string>? Inputs;
+        IProgress<OperationProgress>? last;
+        public bool IsPrepared() => Prepared;
+        public void ValidateInput(string inputId, string path) { if (Reject is not null) throw new InvalidDataException(Reject); }
+        public Task PrepareAsync(IReadOnlyDictionary<string, string> inputs, IProgress<OperationProgress> progress, CancellationToken cancellationToken)
+        {
+            Prepares++;
+            Inputs = inputs;
+            if (Failure is not null) throw Failure;
+            progress.Report(new("Halfway", 0.5));
+            progress.Report(new("Still working"));
+            progress.Report(new("Going back", 0.1));
+            last = progress;
+            Prepared = true;
+            return Task.CompletedTask;
+        }
+        public void ReportLate() => last?.Report(new("late", 0.9));
+    }
+
     static void Paths(string root)
     {
         var app = Path.Combine(root, "paths", "app");

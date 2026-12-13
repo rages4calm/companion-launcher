@@ -166,6 +166,40 @@ Shells construct `UpdateService` automatically. Tests or integrations can pass t
 (`new LauncherForm(controller, service)` / `new CompanionView(controller, launches, service)`),
 for example with a fake `HttpMessageHandler` or `InstallOptions` for shortcut folders.
 
+A copy that RecompLauncher installed is updated by RecompLauncher. The updater detects it from
+`RECOMPLAUNCHER=1` or a `recompdata` folder in the install (`UpdateService.ManagedByRecompLauncher`).
+In such a copy it makes no start-up request and never installs. The Updates page shows
+"RecompLauncher keeps this copy up to date" instead of its check and install controls.
+
+## 6a. RecompLauncher (optional)
+
+RecompLauncher installs a game from the GitHub releases named in the game's `recomplauncher.json`.
+Its `prepare` step runs the launcher without a window to build the game from the player's files.
+Implement `IRecompLauncherGame` on the adapter and the Windows shell's `CompanionApplication.Run`
+handles that step. Avalonia hosts call `RecompLauncherPrepare.Run` themselves before starting the app.
+
+```csharp
+public bool IsPrepared() => File.Exists(builtMarker);              // cheap; runs after every release
+public void ValidateInput(string inputId, string path) { ... }      // throw InvalidDataException for a wrong file
+public Task PrepareAsync(IReadOnlyDictionary<string, string> inputs, IProgress<OperationProgress> progress,
+    CancellationToken cancellationToken) { ... }                    // build; leave old data on failure
+```
+
+The protocol, which games no longer write themselves:
+
+- Inputs arrive as `--rom=PATH` (input `game`) or `--input=ID=PATH`.
+- Progress is printed as UTF-8 lines `progress <0-1> <text>`.
+- A wrong file prints `wrong-input <id> <reason>` and exits 2, so RecompLauncher asks for it again.
+- A current build prints `progress 1 Already built`.
+- Any other failure prints its reason last and exits 1.
+
+`new_game.py` writes a `recomplauncher.json` and a starter `IRecompLauncherGame`, which keeps a
+verified copy of the ROM. Pass `--repo OWNER/NAME` and `--dump NAME:SIZE:CRC32` per supported ROM,
+or fill them in later. Before publishing, run `scripts/check_recomplauncher.py recomplauncher.json`.
+It reports placeholders, malformed dumps and `{input:ID}` references to undeclared inputs.
+Packaging the Linux and macOS archives under the names RecompLauncher expects stays in each game's
+release workflow.
+
 ## 7. Controllers (optional)
 
 Implement `IControllerAwareGame` (package `Companion.Launcher.Input`). See
@@ -225,7 +259,7 @@ What they add on top of 0.2.0, and where it lands now:
 - **Settings.** Lagoon's native INI editor maps onto `IniDocument` plus `NativeFileStore`.
   Its edition chooser, X68000 setup and save-copy tools stay game code, exposed as tools.
 
-A migration should bump the pins to 0.6.0 in a branch of that game, build against copied
+A migration should bump the pins to 0.7.0 in a branch of that game, build against copied
 fixtures, prove that settings, save and token paths are unchanged, and replace the released
 launcher only when the owner asks.
 

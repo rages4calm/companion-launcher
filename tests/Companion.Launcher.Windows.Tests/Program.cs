@@ -210,7 +210,23 @@ internal static class Program
         Capture(form, Path.Combine(output, "updates-installed.png"));
         form.Hide();
         service.Dispose();
-        return new { name = "updates-page-check-install-restart-offer", passed = true, newDirectory = target };
+
+        // The same copy started by RecompLauncher: no start-up check or badge, and a note instead of check/install.
+        using var managed = new UpdateService(adapter, null, platform) { EnvironmentVariable = name => name == "RECOMPLAUNCHER" ? "1" : null };
+        managed.SetCheckOnStart(true);
+        using var managedForm = new LauncherForm(new LauncherController(adapter), managed)
+        { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-32000, -32000) };
+        managedForm.Show();
+        var until = DateTime.UtcNow.AddSeconds(1.5);
+        while (DateTime.UtcNow < until) { Application.DoEvents(); Thread.Sleep(15); }
+        Require(!Navigation(managedForm, "Updates").Text.Contains("1.1.0"), "A RecompLauncher-managed copy announced an update at start-up.");
+        Navigation(managedForm, "Updates").PerformClick();
+        Require(Descendants(managedForm).OfType<Label>().Any(label => label.Name == "update.managed" && label.Text.Contains("RecompLauncher keeps this copy up to date")),
+            "The RecompLauncher note was not shown.");
+        Require(!HasAction(managedForm, "Check for updates") && !HasAction(managedForm, "Download and install"), "A managed copy still offered to check or install.");
+        Capture(managedForm, Path.Combine(output, "updates-recomplauncher.png"));
+        managedForm.Hide();
+        return new { name = "updates-page-check-install-restart-offer-and-recomplauncher-note", passed = true, newDirectory = target };
     }
 
     /// <summary>

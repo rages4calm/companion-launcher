@@ -569,6 +569,13 @@ public sealed partial class LauncherForm : Form
         var service = updates!;
         Heading("Updates", "Nothing is downloaded or installed until you choose to.");
         page.Controls.Add(palette.Label("This version: " + (service.CurrentVersion?.ToString() ?? "unknown"), 12));
+        if (service.ManagedByRecompLauncher)
+        {
+            var managed = palette.Label(UpdateService.RecompLauncherNote, 12, palette.Text);
+            managed.Name = "update.managed";
+            page.Controls.Add(managed);
+            return;
+        }
         var latest = updateCheck?.Latest;
         var skipped = latest is not null && service.IsSkipped(latest);
         string summary;

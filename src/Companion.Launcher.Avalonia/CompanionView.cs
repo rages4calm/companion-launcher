@@ -398,6 +398,13 @@ public sealed partial class CompanionView : UserControl
         page.Children.Add(Text("Updates", 26));
         page.Children.Add(Text("Nothing is downloaded or installed until you choose to.", 14, muted));
         page.Children.Add(Text("This version: " + (service.CurrentVersion?.ToString() ?? "unknown")));
+        if (service.ManagedByRecompLauncher)
+        {
+            var managed = Text(UpdateService.RecompLauncherNote, 14);
+            managed.Name = "update-managed";
+            page.Children.Add(managed);
+            return;
+        }
         var latest = updateCheck?.Latest;
         var skipped = latest is not null && service.IsSkipped(latest);
         var summary = updateInstalled is { } installed ? $"Version {installed.Version} is installed. Restart to start using it."

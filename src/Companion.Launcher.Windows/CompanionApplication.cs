@@ -6,11 +6,20 @@ namespace Companion.Launcher.Windows;
 /// <summary>Standard Windows entry point for a game adapter.</summary>
 public static class CompanionApplication
 {
-    /// <summary>Runs the launcher, or renders every declared page with --smoke-test [fresh directory].</summary>
+    /// <summary>
+    /// Runs the launcher, renders every declared page with --smoke-test [fresh directory], or runs RecompLauncher's
+    /// windowless setup step (<see cref="RecompLauncherPrepare.Flag"/>) for adapters that implement <see cref="IRecompLauncherGame"/>.
+    /// </summary>
     [STAThread]
     public static int Run(IGameAdapter adapter, string[]? args = null)
     {
         args ??= Environment.GetCommandLineArgs().Skip(1).ToArray();
+        if (RecompLauncherPrepare.IsRequested(args))
+        {
+            if (adapter is IRecompLauncherGame game) return RecompLauncherPrepare.Run(game, args);
+            Console.Error.WriteLine("This launcher does not support RecompLauncher setup.");
+            return RecompLauncherPrepare.Failed;
+        }
         try
         {
             Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);

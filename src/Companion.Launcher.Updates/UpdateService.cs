@@ -67,11 +67,25 @@ public sealed class UpdateService : IDisposable
     /// <summary>Install options for integrations and tests (shortcut folders, failure injection).</summary>
     public UpdateInstallOptions InstallOptions { get; init; } = new();
 
+    /// <summary>Environment lookup used for RecompLauncher detection (tests replace it).</summary>
+    public Func<string, string?> EnvironmentVariable { get; init; } = Environment.GetEnvironmentVariable;
+
+    /// <summary>
+    /// True when RecompLauncher installed this copy and keeps it up to date. The start-up check then makes no
+    /// request, and the shells show <see cref="RecompLauncherNote"/> instead of check and install controls.
+    /// </summary>
+    public bool ManagedByRecompLauncher => UpdateEnvironment.IsManagedByRecompLauncher(Game.InstallDirectory, EnvironmentVariable);
+
+    public const string RecompLauncherNote =
+        "RecompLauncher keeps this copy up to date. New releases arrive through RecompLauncher, which keeps your saves and settings.";
+
     /// <summary>Whether this platform has published builds at all (shells hide the page otherwise).</summary>
     public bool PlatformPublished => Platform is not null && Source.AssetPatterns.ContainsKey(Platform);
 
     /// <summary>Null when this install can update itself; otherwise the reason to show.</summary>
-    public string? CannotInstallReason => UpdateInstaller.CannotSelfUpdateReason(Game, Platform);
+    public string? CannotInstallReason => ManagedByRecompLauncher
+        ? "RecompLauncher manages this install. Update the game from RecompLauncher instead."
+        : UpdateInstaller.CannotSelfUpdateReason(Game, Platform);
 
     public async Task<UpdateCheck> CheckAsync(CancellationToken cancel = default)
     {
@@ -85,7 +99,7 @@ public sealed class UpdateService : IDisposable
     /// </summary>
     public async Task<UpdateCheck?> QuietCheckAsync(CancellationToken cancel = default)
     {
-        if (!Preferences.CheckOnStart || !PlatformPublished) return null;
+        if (!Preferences.CheckOnStart || !PlatformPublished || ManagedByRecompLauncher) return null;
         try
         {
             var check = await CheckAsync(cancel).ConfigureAwait(false);

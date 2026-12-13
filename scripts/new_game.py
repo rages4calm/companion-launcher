@@ -8,7 +8,7 @@ import json
 import re
 from pathlib import Path
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -21,8 +21,52 @@ def validate_id(value: str) -> str:
     return value
 
 
-def create(game_id: str, title: str, output: Path, feed: Path, platform: str = "windows") -> Path:
+def parse_dump(value: str) -> tuple[str, int, str]:
+    """NAME:SIZE:CRC32, for example "USA:2097152:1c3848c0" (size of the unheadered data, CRC32 in hex)."""
+    name, _, rest = value.rpartition(":")
+    name, _, size = name.rpartition(":")
+    if not name.strip() or not size.isdigit() or int(size) <= 0 or not re.fullmatch(r"[0-9a-fA-F]{8}", rest):
+        raise ValueError(f"--dump must be NAME:SIZE:CRC32, for example USA:2097152:1c3848c0 (got {value!r})")
+    return name.strip(), int(size), rest.lower()
+
+
+def recomplauncher_manifest(game_id: str, title: str, platform: str, repo: str | None,
+                            extensions: tuple[str, ...], dumps: tuple[tuple[str, int, str], ...]) -> dict:
+    """The recomplauncher.json RecompLauncher installs from. Fill in "repo" and the dumps before publishing;
+    scripts/check_recomplauncher.py lists anything still missing."""
+    programs = [f"{game_id}.Companion.exe"] + ([f"{game_id}.Companion"] if platform == "desktop" else [])
+    shown = " or ".join("." + extension for extension in extensions)
+    game_input = {"id": "game", "label": f"Your {title} ROM ({shown}).",
+                  "formats": [{"type": "file", "extensions": list(extensions)}]}
+    if dumps:
+        game_input["dumps"] = [{"name": name, "size": size, "crc32": crc} for name, size, crc in dumps]
+    manifest = {
+        "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+        "format": 1,
+        "name": title,
+        "repo": repo or "OWNER/REPOSITORY",
+        "retroachievements": True,
+        "inputs": [game_input],
+        "prepare": {"program": programs, "args": ["--recomplauncher-prepare", "--rom={input:game}"],
+                    "label": "Setting up the game from your ROM"},
+        "start": {"program": programs},
+        # The default data root (CompanionDataPaths.DesktopRoot) keeps settings, saves and the token here.
+        "saves": [f"{{local}}/CompanionGames/{game_id}"],
+    }
+    if platform == "windows":
+        manifest["system"] = {"windows": {"version": "10"}}
+    return manifest
+
+
+def create(game_id: str, title: str, output: Path, feed: Path, platform: str = "windows", *,
+           repo: str | None = None, rom_extensions: tuple[str, ...] = ("sfc", "smc"),
+           dumps: tuple[tuple[str, int, str], ...] = ()) -> Path:
     validate_id(game_id)
+    if repo is not None and not re.fullmatch(r"[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}", repo):
+        raise ValueError("repo must be OWNER/NAME, the GitHub repository whose releases RecompLauncher installs")
+    rom_extensions = tuple(extension.strip().lstrip(".").lower() for extension in rom_extensions)
+    if not rom_extensions or any(not re.fullmatch(r"[a-z0-9]{1,10}", extension) for extension in rom_extensions):
+        raise ValueError("ROM extensions must be short letters/digits, for example sfc smc")
     if not title.strip() or len(title) > 160 or any(ord(c) < 32 or 0xD800 <= ord(c) <= 0xDFFF for c in title):
         raise ValueError("title must contain 1-160 printable characters")
     output, feed = output.resolve(), feed.resolve()
@@ -39,6 +83,10 @@ def create(game_id: str, title: str, output: Path, feed: Path, platform: str = "
         if not (feed / f"{package}.{VERSION}.nupkg").is_file():
             raise ValueError(f"missing pinned package {package} {VERSION}; run scripts/build.ps1 first")
     qid, qtitle = json.dumps(game_id), json.dumps(title, ensure_ascii=True)
+    snes = set(rom_extensions) <= {"sfc", "smc", "swc", "fig"}
+    header_rule = "Snes512" if snes else "Ines16" if rom_extensions == ("nes",) else "None"
+    rom_suffix = "." + rom_extensions[0]
+    known_dumps = ", ".join(f'({size}, "{crc}")' for _, size, crc in dumps)
     files = {
         "Game.Companion.csproj": f'''<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
@@ -88,7 +136,7 @@ using Companion.Launcher.Input;
 using Companion.Launcher.RetroAchievements;
 
 // This is the only game-specific layer. Declare settings only when the engine implements them.
-public sealed class GameAdapter : JsonGameAdapterBase, IRetroAchievementsGame, IControllerAwareGame, IGameSaves
+public sealed class GameAdapter : JsonGameAdapterBase, IRetroAchievementsGame, IControllerAwareGame, IGameSaves, IRecompLauncherGame
 {{
     private static readonly GameDefinition Game = new(
         {qid}, {qtitle}, "Choose your native game executable to begin.",
@@ -144,6 +192,30 @@ public sealed class GameAdapter : JsonGameAdapterBase, IRetroAchievementsGame, I
     public IReadOnlyList<string> SaveSources(ProfileDescriptor profile) => new[] {{ Path.Combine(ProfileDirectory(profile), "saves") }};
     public string BackupDirectory(ProfileDescriptor profile) => Path.Combine(ProfileDirectory(profile), "save-backups");
 
+    // ---- RecompLauncher: its "prepare" step (recomplauncher.json) runs this launcher with --recomplauncher-prepare
+    // and no window. The starter keeps a verified copy of the player's ROM; replace PrepareAsync with this game's
+    // real build (and make IsPrepared say whether that build is current). Leave old data untouched on failure.
+    private static readonly (long Size, string Crc32)[] KnownDumps = {{ {known_dumps} }};
+    private string ImportedRom => Path.Combine(DataRoot, "rom", "game{rom_suffix}");
+    public bool IsPrepared() => File.Exists(ImportedRom);
+    public void ValidateInput(string inputId, string path)
+    {{
+        if (inputId != "game") throw new InvalidDataException("This game takes one file: its ROM.");
+        var identity = RomIdentity.Compute(path, CopierHeaderRule.{header_rule});
+        if (KnownDumps.Length > 0 && !KnownDumps.Any(dump => dump.Size == identity.DataSize && dump.Crc32 == identity.Crc32))
+            throw new InvalidDataException({json.dumps("This is not a supported " + title + " ROM. Patched copies and other regions are a different program.")});
+    }}
+    public async Task PrepareAsync(IReadOnlyDictionary<string, string> inputs, IProgress<OperationProgress> progress, CancellationToken cancellationToken)
+    {{
+        progress.Report(new("Copying your ROM", 0.5));
+        Directory.CreateDirectory(Path.GetDirectoryName(ImportedRom)!);
+        var staging = ImportedRom + ".partial";
+        await using (var source = File.OpenRead(inputs["game"]))
+        await using (var destination = File.Create(staging))
+            await source.CopyToAsync(destination, cancellationToken);
+        File.Move(staging, ImportedRom, overwrite: true);
+    }}
+
     // Optional: IGameTools, IGamePresets, IGameDiagnostics, HasSetup/CanResume, and
     // Companion.Launcher.Updates.IUpdatableGame for verified side-by-side self-update.
     // Existing games must preserve their released save/settings paths instead of adopting new ones blindly.
@@ -176,6 +248,12 @@ signs the player in (storing only the returned token), shows progress, and write
 
 Controllers: the Controller page edits `controllers.json`; Apply writes `companion-input.ini`
 for the runtime (see `runtime/companion_input.h` in the Companion.Launcher.Input package).
+
+RecompLauncher: `recomplauncher.json` describes the game to RecompLauncher. Its setup step runs
+`{game_id}.Companion.exe --recomplauncher-prepare --rom=<path>` without a window; `PrepareAsync`
+in `GameAdapter.cs` does the work. Before publishing, fill in `repo` and the ROM dumps, then run
+`python <Companion Launcher>/scripts/check_recomplauncher.py recomplauncher.json`. Installs that
+RecompLauncher manages update through RecompLauncher, never through the built-in updater.
 ''',
         ".gitignore": "bin/\nobj/\n.vs/\n*.user\n",
     }
@@ -195,12 +273,15 @@ for the runtime (see `runtime/companion_input.h` in the Companion.Launcher.Input
         if platform == "desktop":
             files["Program.cs"] = '''using Avalonia;
 using Companion.Launcher.Avalonia;
+using Companion.Launcher.Core;
 
 internal static class Program
 {
     [STAThread]
     private static void Main(string[] args)
     {
+        // RecompLauncher's windowless setup step (see recomplauncher.json).
+        if (RecompLauncherPrepare.IsRequested(args)) { Environment.ExitCode = RecompLauncherPrepare.Run(new GameAdapter(), args); return; }
         CompanionApp.AdapterFactory = () => new GameAdapter();
         AppBuilder.Configure<CompanionApp>().UsePlatformDetect().WithInterFont().StartWithClassicDesktopLifetime(args);
     }
@@ -287,7 +368,14 @@ Use Android's document picker for imports, not broad filesystem permissions.
 RetroAchievements and the controller manager come from the Companion.Launcher.RetroAchievements
 and Companion.Launcher.Input packages; the runtime awards achievements and reads companion-input.ini.
 Preserve released save/settings namespaces when migrating an existing game.
-"""
+""" + ("" if platform == "android" else """
+RecompLauncher: fill in `repo` and the ROM dumps in recomplauncher.json, then check it with
+scripts/check_recomplauncher.py from Companion Launcher. Its setup step runs this launcher with
+--recomplauncher-prepare and no window; PrepareAsync in GameAdapter.cs does the work.
+""")
+    if platform != "android":
+        files["recomplauncher.json"] = json.dumps(
+            recomplauncher_manifest(game_id, title, platform, repo, rom_extensions, dumps), indent=2, ensure_ascii=False) + "\n"
     output.mkdir(parents=True, exist_ok=False)
     for relative, contents in files.items():
         (output / relative).parent.mkdir(parents=True, exist_ok=True)
@@ -302,9 +390,14 @@ def main() -> int:
     parser.add_argument("--output", required=True, type=Path, help="new directory only")
     parser.add_argument("--feed", type=Path, default=ROOT / "packages")
     parser.add_argument("--platform", choices=("windows", "desktop", "android"), default="windows")
+    parser.add_argument("--repo", help="GitHub OWNER/NAME whose releases RecompLauncher installs")
+    parser.add_argument("--rom-extension", action="append", dest="rom_extensions", help="accepted ROM extension (repeatable; default sfc and smc)")
+    parser.add_argument("--dump", action="append", default=[], help="supported dump as NAME:SIZE:CRC32 of the unheadered data (repeatable)")
     args = parser.parse_args()
     try:
-        result = create(args.id, args.title, args.output, args.feed, args.platform)
+        result = create(args.id, args.title, args.output, args.feed, args.platform, repo=args.repo,
+                        rom_extensions=tuple(args.rom_extensions or ("sfc", "smc")),
+                        dumps=tuple(parse_dump(value) for value in args.dump))
     except (ValueError, OSError) as error:
         parser.exit(1, str(error) + "\n")
     print(json.dumps({"created": str(result), "launcherVersion": VERSION, "gameId": args.id}))

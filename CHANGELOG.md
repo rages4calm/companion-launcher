@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.7.0
+
+RecompLauncher support, so games stop re-implementing it (Lagoon, EarthBound and Secret of the
+Stars each carried their own copy; they were read, not edited).
+
+- **Windowless setup step** (`IRecompLauncherGame`, `RecompLauncherPrepare`, Core):
+  - The protocol, shared: `--rom=PATH` / `--input=ID=PATH`, UTF-8 `progress <0-1> <text>` lines,
+    `wrong-input <id> <reason>` with exit 2, `progress 1 Already built`, and the failure reason
+    printed last with exit 1.
+  - Progress stays inside 0-1, only moves forward, uses a dot decimal in every culture, and
+    ignores reports that arrive after the build ends.
+  - `CompanionApplication.Run` (Windows) handles `--recomplauncher-prepare` for adapters that
+    implement the interface.
+- **Updater under RecompLauncher**: in a copy RecompLauncher manages, `UpdateService` makes no
+  start-up request, so there is no badge. `CannotInstallReason` says to update through
+  RecompLauncher, and both shells show "RecompLauncher keeps this copy up to date" on the Updates
+  page instead of the check and install controls.
+- **Generator**:
+  - `new_game.py` writes `recomplauncher.json` for Windows and desktop games, with a prepare step,
+    the start program, the data root as saves, and new `--repo`, `--rom-extension` and `--dump`
+    options.
+  - The adapter starter implements `IRecompLauncherGame`: it checks the ROM against the declared
+    dumps and keeps a copy. The desktop `Program.cs` runs the setup step.
+- **`scripts/check_recomplauncher.py`** checks a manifest before publishing. It flags required
+  fields, the placeholder repo, malformed dumps and extensions, `{input:ID}` references to
+  undeclared inputs, and program paths that leave the install folder. It accepts the seven
+  existing game manifests unchanged.
+- The generated-consumer proof now runs the real setup step from another folder: it builds,
+  reports "Already built" on the second run, and refuses a ROM that matches no declared dump.
+
 ## 0.6.0
 
 - `LauncherTheme` gains an optional `BackgroundImage` (full path to a PNG/JPEG/BMP) and

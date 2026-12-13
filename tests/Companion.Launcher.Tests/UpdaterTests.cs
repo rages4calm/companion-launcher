@@ -307,6 +307,18 @@ internal static class UpdaterTests
         var inside = new FakeGame(env.Install, Path.Combine(env.Install, "UserData"), "1.0.0", run.Game.UpdateSource);
         using var insideService = new UpdateService(inside, new FakeHandler(), Platform);
         Check(insideService.CannotInstallReason?.Contains("outside", StringComparison.Ordinal) == true, "preferences inside the install are refused");
+
+        // RecompLauncher installs and updates the copies it manages: no start-up request, no badge, no install.
+        var managedHandler = new FakeHandler();
+        managedHandler.Add(run.Game.UpdateSource.FeedUri, Feed(Release("v1.3.0", Asset("game-1.3.0-windows-x64.zip", Sha(zip)))));
+        using var managed = new UpdateService(new FakeGame(env.Install, Path.Combine(env.Root, "managed-prefs"), "1.0.0", run.Game.UpdateSource), managedHandler, Platform)
+            { EnvironmentVariable = name => name == "RECOMPLAUNCHER" ? "1" : null };
+        Check(managed.ManagedByRecompLauncher && managed.Preferences.CheckOnStart, "RECOMPLAUNCHER=1 marks the copy as managed");
+        Check(await managed.QuietCheckAsync() is null && managedHandler.Requests.Count == 0, "a managed copy makes no start-up request");
+        Check(managed.CannotInstallReason?.Contains("RecompLauncher", StringComparison.Ordinal) == true, "a managed copy never installs over itself");
+        using var unmanaged = new UpdateService(new FakeGame(env.Install, Path.Combine(env.Root, "managed-prefs"), "1.0.0", run.Game.UpdateSource), managedHandler, Platform)
+            { EnvironmentVariable = _ => null };
+        Check(!unmanaged.ManagedByRecompLauncher && (await unmanaged.QuietCheckAsync())?.Latest is not null, "the same copy started on its own still checks");
     }
 
     // ---------- file feed (shell tests use this) ----------

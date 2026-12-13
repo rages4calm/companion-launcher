@@ -9,7 +9,7 @@ from pathlib import Path
 import subprocess
 import uuid
 
-from new_game import ROOT, VERSION, create
+from new_game import ROOT, VERSION, create, parse_dump
 
 PACKAGES = ("Companion.Launcher.Core", "Companion.Launcher.Windows", "Companion.Launcher.Updates", "Companion.Launcher.Input", "Companion.Launcher.RetroAchievements")
 # Play, the Game section, Controller, RetroAchievements and Saves.
@@ -23,6 +23,15 @@ def run(arguments: list[str], directory: Path, environment: dict | None = None) 
     return result.stdout
 
 
+def prepare(exe: Path, rom: Path, data: Path, cwd: Path, *extra: str) -> tuple[int, list[str]]:
+    """Runs RecompLauncher's windowless setup step the way RecompLauncher would: another folder, output captured."""
+    env = dict(os.environ, COMPANION_DATA_ROOT=str(data))
+    result = subprocess.run([str(exe), "--recomplauncher-prepare", f"--rom={rom}", *extra], cwd=cwd, env=env,
+                            capture_output=True, timeout=120)
+    lines = result.stdout.decode("utf-8").splitlines()
+    return result.returncode, lines
+
+
 def verify() -> dict:
     proof = ROOT / "build" / "consumer-proof" / uuid.uuid4().hex
     proof.mkdir(parents=True, exist_ok=False)
@@ -30,8 +39,12 @@ def verify() -> dict:
     # ensures we verify the actual feed bytes, rather than an older global NuGet cache.
     build_environment = dict(os.environ, NUGET_PACKAGES=str(proof / "nuget-cache"))
     projects = []
+    rom = proof / "synthetic rom.sfc"
+    rom.write_bytes(bytes(range(256)) * 32)  # synthetic 8 KiB, not any game
+    # fixture-b declares a dump the synthetic file cannot match, so its setup step must ask for another file.
+    dumps = {"fixture-a": (), "fixture-b": (parse_dump("Synthetic:8192:00000000"),)}
     for game_id, title in (("fixture-a", 'First "Quoted" Game'), ("fixture-b", "Second Game")):
-        output = create(game_id, title, proof / game_id, ROOT / "packages")
+        output = create(game_id, title, proof / game_id, ROOT / "packages", repo="example/" + game_id, dumps=dumps[game_id])
         log = run(["dotnet", "build", "Game.Companion.csproj", "-c", "Release"], output, build_environment)
         (output / "build.log").write_text(log, encoding="utf-8")
         lock = json.loads((output / "packages.lock.json").read_text(encoding="utf-8"))
@@ -51,9 +64,21 @@ def verify() -> dict:
             raise RuntimeError("generated-app UI smoke contract failed")
         if (proof / "data").exists():
             raise RuntimeError("read-only smoke unexpectedly wrote settings")
+        prepare_data = proof / ("prepare-" + game_id)
+        code, lines = prepare(exe, rom, prepare_data, proof)
+        if game_id == "fixture-a":
+            if code != 0 or not lines or lines[-1] != "progress 1 Game data ready" \
+                    or not (prepare_data / "rom" / "game.sfc").is_file() or any(not line.startswith("progress ") for line in lines):
+                raise RuntimeError(f"RecompLauncher setup step failed ({code}): {lines}")
+            code, lines = prepare(exe, rom, prepare_data, proof)
+            if code != 0 or lines != ["progress 1 Already built"]:
+                raise RuntimeError(f"RecompLauncher setup step did not recognise a finished build ({code}): {lines}")
+        elif code != 2 or not lines or not lines[-1].startswith("wrong-input game ") or (prepare_data / "rom").exists():
+            raise RuntimeError(f"RecompLauncher setup step accepted a ROM that matches no declared dump ({code}): {lines}")
         projects.append({"gameId": game_id, "project": str(output), "builtFromPackages": True,
                          "packageVersions": {name: dependencies[name]["resolved"] for name in PACKAGES},
-                         "renderedPages": result["pageCount"], "gameLaunched": False, "settingsApplied": False})
+                         "renderedPages": result["pageCount"], "gameLaunched": False, "settingsApplied": False,
+                         "recompLauncherPrepare": "built, then already built" if game_id == "fixture-a" else "wrong input refused"})
     packages = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (ROOT / "packages").glob(f"*.{VERSION}.nupkg")}
     receipt = {"passed": True, "launcherVersion": VERSION, "packages": packages, "consumers": projects}
     (proof / "verification.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
