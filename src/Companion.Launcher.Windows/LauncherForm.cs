@@ -75,6 +75,8 @@ public sealed partial class LauncherForm : Form
         sections = controller.Definition.Options.Select(option => option.Section).Distinct(StringComparer.Ordinal).Where(section => !IsOwnSection(section)).ToList();
         Text = controller.Definition.Title.Contains("Companion", StringComparison.OrdinalIgnoreCase)
             ? controller.Definition.Title : controller.Definition.Title + " Companion";
+        var shownVersion = DisplayVersion(controller.Adapter);
+        if (shownVersion is not null) Text += " " + shownVersion;
         BackColor = palette.Background;
         ForeColor = palette.Text;
         Font = LauncherPalette.Font();
@@ -105,6 +107,7 @@ public sealed partial class LauncherForm : Form
         brand.MaximumSize = new Size(170, 0);
         navigation.Controls.Add(brand);
         navigation.Controls.Add(palette.Label("COMPANION", 10, palette.Muted));
+        if (shownVersion is not null) navigation.Controls.Add(palette.Label(shownVersion, 9, palette.Muted));
         navigation.Controls.Add(new Panel { Width = 170, Height = 22, Margin = Padding.Empty });
         AddNavigation("play", "Play");
         foreach (var section in sections) AddNavigation("section:" + section, section);
@@ -1079,4 +1082,18 @@ public sealed partial class LauncherForm : Form
 
     private sealed record ProfileItem(ProfileDescriptor Profile) { public override string ToString() => Profile.Title; }
     private sealed record OptionItem(ChoiceItem Choice) { public override string ToString() => Choice.Label; }
+
+    /// <summary>The version to show at all times: the adapter's own (<see cref="IGameVersion"/>), else the
+    /// update service's current version, else none.</summary>
+    private static string? DisplayVersion(object adapter)
+    {
+        try
+        {
+            if (adapter is IGameVersion own && !string.IsNullOrWhiteSpace(own.DisplayVersion)) return own.DisplayVersion.Trim();
+            if (adapter is Companion.Launcher.Updates.IUpdatableGame updatable && !string.IsNullOrWhiteSpace(updatable.CurrentVersion)) return updatable.CurrentVersion!.Trim();
+        }
+        catch (Exception error) when (error is InvalidOperationException or NotSupportedException or IOException) { }
+        return null;
+    }
+
 }

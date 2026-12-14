@@ -26,6 +26,13 @@ public sealed record GameDefinition(
     public LauncherTheme Theme => Branding ?? LauncherTheme.Default;
 }
 
+/// <summary>Optional: the version the launcher shows at all times (sidebar and window title), so
+/// players can always tell which build they have, updated or not.</summary>
+public interface IGameVersion
+{
+    string DisplayVersion { get; }
+}
+
 public sealed record ProfileDescriptor(string Id, string Title, string EditionId, string? SeedId = null);
 public sealed record SettingsSnapshot(Dictionary<string, JsonElement> Values, string Revision);
 public sealed record Readiness(bool Ready, string Summary);
