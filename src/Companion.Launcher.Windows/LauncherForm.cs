@@ -82,6 +82,7 @@ public sealed partial class LauncherForm : Form
         MinimumSize = new Size(960, 720);
         AutoScaleMode = AutoScaleMode.Dpi;
         StartPosition = FormStartPosition.CenterScreen;
+        InitializePlacement();
 
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3, Margin = Padding.Empty };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 218));
@@ -987,6 +988,8 @@ public sealed partial class LauncherForm : Form
         if (Directory.Exists(outputDirectory) || File.Exists(outputDirectory)) throw new IOException("Smoke-test output must be a fresh directory.");
         Directory.CreateDirectory(outputDirectory);
         var images = new List<string>();
+        rememberPlacement = false;
+        StartPosition = FormStartPosition.CenterScreen;
         Show();
         try
         {
