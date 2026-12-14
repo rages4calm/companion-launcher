@@ -363,6 +363,7 @@ public sealed partial class LauncherForm : Form
     {
         Heading(section, "Choose your settings, then Apply when you are ready.");
         foreach (var option in controller.Definition.Options.Where(option => option.Section == section)) AddOptionControl(option);
+        AddSectionTools(section);
     }
 
     private void AddOptionControl(OptionDefinition option)

@@ -684,7 +684,23 @@ public sealed partial class LauncherForm
     private void BuildToolsPage()
     {
         Heading("Tools", "Extra tasks this game provides.");
-        foreach (var tool in ((IGameTools)controller.Adapter).Tools)
+        var sections = controller.Definition.Options.Select(option => option.Section).ToHashSet(StringComparer.Ordinal);
+        foreach (var tool in ((IGameTools)controller.Adapter).Tools.Where(tool => tool.Section is null || !sections.Contains(tool.Section))) AddToolCard(tool);
+        if (controller.HasChanges) page.Controls.Add(palette.Label("Apply or revert your changes to use tools that change game files.", 10, palette.Muted));
+    }
+
+    /// <summary>The tools an adapter placed on an option section's page (<see cref="LauncherTool.Section"/>).</summary>
+    private void AddSectionTools(string section)
+    {
+        if (controller.Adapter is not IGameTools tools) return;
+        var placed = tools.Tools.Where(tool => tool.Section == section).ToArray();
+        if (placed.Length == 0) return;
+        page.Controls.Add(new Panel { Height = 8, Margin = Padding.Empty });
+        foreach (var tool in placed) AddToolCard(tool);
+    }
+
+    private void AddToolCard(LauncherTool tool)
+    {
         {
             var card = new TableLayoutPanel { Name = "tool:" + tool.Id, Height = 92, ColumnCount = 2, BackColor = palette.Surface, Margin = new Padding(0, 0, 0, 10), Padding = new Padding(16, 12, 12, 12) };
             card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -697,7 +713,6 @@ public sealed partial class LauncherForm
             card.Controls.Add(run, 1, 0);
             page.Controls.Add(card);
         }
-        if (controller.HasChanges) page.Controls.Add(palette.Label("Apply or revert your changes to use tools that change game files.", 10, palette.Muted));
     }
 
     private async Task RunToolAsync(LauncherTool tool)
