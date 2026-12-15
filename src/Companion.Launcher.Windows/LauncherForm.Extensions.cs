@@ -695,8 +695,8 @@ public sealed partial class LauncherForm
         if (controller.Adapter is not IGameTools tools) return;
         var placed = tools.Tools.Where(tool => tool.Section == section).ToArray();
         if (placed.Length == 0) return;
-        page.Controls.Add(new Panel { Height = 8, Margin = Padding.Empty });
         foreach (var tool in placed) AddToolCard(tool);
+        page.Controls.Add(new Panel { Height = 8, Margin = Padding.Empty });   /* the page's tools come first, then its settings */
     }
 
     private void AddToolCard(LauncherTool tool)

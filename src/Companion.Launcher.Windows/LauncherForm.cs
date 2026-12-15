@@ -362,8 +362,8 @@ public sealed partial class LauncherForm : Form
     private void BuildOptionsPage(string section)
     {
         Heading(section, "Choose your settings, then Apply when you are ready.");
-        foreach (var option in controller.Definition.Options.Where(option => option.Section == section)) AddOptionControl(option);
         AddSectionTools(section);
+        foreach (var option in controller.Definition.Options.Where(option => option.Section == section)) AddOptionControl(option);
     }
 
     private void AddOptionControl(OptionDefinition option)

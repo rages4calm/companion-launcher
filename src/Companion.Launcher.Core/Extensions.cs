@@ -21,8 +21,8 @@ public interface IDraftExtension
 public sealed record OptionPreset(string Id, string Title, string Description, IReadOnlyDictionary<string, JsonElement> Values);
 
 /// <summary>A game-owned action shown on the Tools page, so adapters never need to reach into a shell's controls.
-/// With <paramref name="Section"/> set to an option section (e.g. "Mods"), the shell shows it on that section's page,
-/// under its options, instead of on the Tools page; a shell without section pages keeps it on Tools.</summary>
+/// With <paramref name="Section"/> set to an option section (e.g. "Mods"), the shell shows it at the top of that section's page, above its settings,
+/// instead of on the Tools page; a shell without section pages keeps it on Tools.</summary>
 public sealed record LauncherTool(string Id, string Title, string Description, Func<LauncherToolContext, Task> RunAsync, bool RequiresCleanDraft = true, string? Section = null);
 
 /// <summary>What a tool receives. <see cref="Owner"/> is the host window handle object (a Form or an Avalonia TopLevel) or null.</summary>
