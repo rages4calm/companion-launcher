@@ -399,6 +399,12 @@ internal static class Program
         File.WriteAllText(Path.Combine(root, "testish.ips"), "PATCHTESTISH");
         Navigation(form, "Language").PerformClick();
         Require(VisibleStatus(form, "Testish") && VisibleStatus(form, "Needs its patch") && VisibleStatus(form, "RetroAchievements are off"), "The language list is wrong.");
+        // A long credit wraps inside its row instead of running off the edge (0.8.1).
+        var testishRow = Descendants(form).Single(control => control.Name == "language:xx");
+        var testishWords = testishRow.Controls.OfType<Label>().Single();
+        var needed = TextRenderer.MeasureText(testishWords.Text, testishWords.Font, new Size(testishWords.Width, int.MaxValue), TextFormatFlags.WordBreak);
+        Require(testishWords.Right <= testishRow.ClientSize.Width && testishWords.Bottom <= testishRow.ClientSize.Height && needed.Height <= testishWords.Height && needed.Height > 3 * testishWords.Font.Height,
+            $"The language row cuts off its notes (label {testishWords.Bounds}, text needs {needed}, row {testishRow.Size}).");
         Descendants(form).OfType<Button>().Single(button => button.Name == "language.add-patch").PerformClick();
         Require(File.Exists(Path.Combine(adapter.DataRoot, "languages", "testish.ips")) && VisibleStatus(form, "Testish is ready"), "The patch was not added.");
         Capture(form, Path.Combine(output, "language.png"));
@@ -583,7 +589,7 @@ internal sealed class KitProbeAdapter : ProbeAdapter, IRetroAchievementsGame, IC
     public IReadOnlyList<LanguageInfo> Languages(ProfileDescriptor profile) => new[]
     {
         new LanguageInfo("en", "English", true, "Built in"),
-        new LanguageInfo("xx", "Testish", File.Exists(Path.Combine(DataRoot, "languages", "testish.ips")), "From your patch", "Synthetic translators", KeepsAchievements: false),
+        new LanguageInfo("xx", "Testish", File.Exists(Path.Combine(DataRoot, "languages", "testish.ips")), "From your patch", "Synthetic translators, version 1.0: every line of dialogue, every item, spell, enemy and place name, the menus, the shops, the inns, the ending and the credits translated, with the original names kept wherever the story calls for them", KeepsAchievements: false),
     };
     public string? PatchDirectory(ProfileDescriptor profile) => Path.Combine(DataRoot, "languages");
     public LanguagePatchMatch IdentifyPatch(ProfileDescriptor profile, string path) =>

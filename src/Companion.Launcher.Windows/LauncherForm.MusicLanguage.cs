@@ -150,8 +150,15 @@ public sealed partial class LauncherForm
             if (language.Detail.Length > 0) notes.Add(language.Detail);
             if (!language.KeepsAchievements) notes.Add("RetroAchievements are off while playing in it");
             var label = palette.Label($"{language.Name}{(language.Code == chosen ? " (chosen)" : "")} · {state}\n{string.Join(" · ", notes)}", 10, language.Ready ? (Color?)null : palette.Muted);
-            label.Dock = DockStyle.Fill;
+            label.Location = new Point(row.Padding.Left, row.Padding.Top);
             row.Controls.Add(label);
+            // The notes (credit, state, achievements) can run past one line: wrap them and grow the row to fit.
+            row.SizeChanged += (_, _) =>
+            {
+                var width = Math.Max(100, row.Width - row.Padding.Horizontal);
+                label.MaximumSize = new Size(width, 0);
+                row.Height = Math.Max(58, TextRenderer.MeasureText(label.Text, label.Font, new Size(width, int.MaxValue), TextFormatFlags.WordBreak).Height + row.Padding.Vertical + 4);
+            };
             page.Controls.Add(row);
         }
         if (game.PatchDirectory(profile) is { } directory)

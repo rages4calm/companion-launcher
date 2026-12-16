@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.1
+
+- **Fix (Windows):** the Language page's rows kept one fixed height, so a language's credit, state
+  and achievements note ran off the edge. The notes now wrap and the row grows to fit, as the
+  Avalonia shell already did.
+
 ## 0.8.0
 
 Music packs and languages as shared pages, so each game stops building its own (Breath of Fire is the
