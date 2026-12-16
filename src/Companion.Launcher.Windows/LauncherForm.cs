@@ -77,6 +77,8 @@ public sealed partial class LauncherForm : Form
             ? controller.Definition.Title : controller.Definition.Title + " Companion";
         var shownVersion = DisplayVersion(controller.Adapter);
         if (shownVersion is not null) Text += " " + shownVersion;
+        // The title bar and taskbar show the launcher exe's own icon (its ApplicationIcon), not the generic one.
+        if (ExecutableIcon() is { } icon) Icon = icon;
         BackColor = palette.Background;
         ForeColor = palette.Text;
         Font = LauncherPalette.Font();
@@ -877,6 +879,13 @@ public sealed partial class LauncherForm : Form
         pageError = error;
         Heading("Could not open this page", error.Message);
         Notify(error.Message, true);
+    }
+
+    /// <summary>The icon embedded in the running exe, or null when it has none of its own (the form then keeps the default).</summary>
+    internal static Icon? ExecutableIcon()
+    {
+        try { return Environment.ProcessPath is { } path ? Icon.ExtractAssociatedIcon(path) : null; }
+        catch (Exception error) when (error is ArgumentException or IOException or System.ComponentModel.Win32Exception) { return null; }
     }
 
     private void ResizePage()

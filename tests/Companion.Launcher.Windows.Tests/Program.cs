@@ -408,6 +408,11 @@ internal static class Program
         Descendants(form).OfType<Button>().Single(button => button.Name == "language.add-patch").PerformClick();
         Require(File.Exists(Path.Combine(adapter.DataRoot, "languages", "testish.ips")) && VisibleStatus(form, "Testish is ready"), "The patch was not added.");
         Capture(form, Path.Combine(output, "language.png"));
+        // The window wears the exe's own icon (0.8.2), not WinForms' default.
+        using (var expected = Icon.ExtractAssociatedIcon(Environment.ProcessPath!)!.ToBitmap())
+        using (var actual = form.Icon!.ToBitmap())
+            Require(expected.Size == actual.Size && Enumerable.Range(0, expected.Width).All(x => Enumerable.Range(0, expected.Height).All(y => expected.GetPixel(x, y) == actual.GetPixel(x, y))),
+                "The launcher window does not show the exe's icon.");
         results.Add(new { name = "language-list-add-patch", passed = true });
         form.Hide();
         return results;

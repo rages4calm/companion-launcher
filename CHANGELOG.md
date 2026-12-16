@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.2
+
+- **Fix (Windows):** the launcher window showed WinForms' default icon in its title bar and the
+  taskbar even when the game's launcher exe has its own (`ApplicationIcon`). The window now uses
+  the exe's icon.
+
 ## 0.8.1
 
 - **Fix (Windows):** the Language page's rows kept one fixed height, so a language's credit, state
