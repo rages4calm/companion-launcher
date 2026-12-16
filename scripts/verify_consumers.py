@@ -11,7 +11,7 @@ import uuid
 
 from new_game import ROOT, VERSION, create, parse_dump
 
-PACKAGES = ("Companion.Launcher.Core", "Companion.Launcher.Windows", "Companion.Launcher.Updates", "Companion.Launcher.Input", "Companion.Launcher.RetroAchievements")
+PACKAGES = ("Companion.Launcher.Core", "Companion.Launcher.Windows", "Companion.Launcher.Updates", "Companion.Launcher.Input", "Companion.Launcher.RetroAchievements", "Companion.Launcher.Music", "Companion.Launcher.Languages")
 # Play, the Game section, Controller, RetroAchievements and Saves.
 EXPECTED_PAGES = 5
 

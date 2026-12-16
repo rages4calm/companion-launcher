@@ -4,6 +4,8 @@ using System.Text.Json;
 using System.IO.Compression;
 using Companion.Launcher.Core;
 using Companion.Launcher.Input;
+using Companion.Launcher.Languages;
+using Companion.Launcher.Music;
 using Companion.Launcher.RetroAchievements;
 using Companion.Launcher.Updates;
 using Companion.Launcher.Windows;
@@ -372,6 +374,35 @@ internal static class Program
         Action(form, "Revert").PerformClick();
         Require(!controller.HasChanges, "Revert did not drop the preset.");
         results.Add(new { name = "tools-and-presets", passed = true });
+
+        // Music: the section's option moves to the page; a folder of silent tracks imports; the catalog opens a page.
+        Require(!Descendants(form).OfType<Button>().Any(button => button.AccessibleName is "Music" && button.Name.StartsWith("section", StringComparison.Ordinal)), "The Music section is still a settings page.");
+        var pack = Path.Combine(root, "synthetic-pack");
+        Directory.CreateDirectory(pack);
+        foreach (var n in new[] { 1, 2, 4 }) { var track = new byte[64]; "MSU1"u8.CopyTo(track); File.WriteAllBytes(Path.Combine(pack, $"Synthetic Pack-{n}.pcm"), track); }
+        Uri? opened = null;
+        form.PickPath = kind => kind == "music-folder" ? pack : kind == "language-patch" ? Path.Combine(root, "testish.ips") : null;
+        form.OpenWebPage = page => opened = page;
+        Navigation(form, "Music").PerformClick();
+        Require(VisibleStatus(form, "No music pack") && VisibleStatus(form, "Use original music"), "The empty Music page is wrong.");
+        Descendants(form).OfType<Button>().Single(button => button.Name == "music.import-folder").PerformClick();
+        PumpUntil(() => File.Exists(Path.Combine(adapter.MusicDirectory(controller.Profile), "probe-4.pcm")) && VisibleStatus(form, "3 of 4 tracks"), "The folder import did not finish.");
+        Require(VisibleStatus(form, "Missing (original music plays): 3 Track 3"), "Missing tracks are not named.");
+        Descendants(form).OfType<Button>().Single(button => button.Name == "music-pack-page:synthetic").PerformClick();
+        Require(opened?.Host == "example.invalid" && VisibleStatus(form, "use Import ZIP"), "The download page did not open, or the note claims a download.");
+        Capture(form, Path.Combine(output, "music.png"));
+        Descendants(form).OfType<Button>().Single(button => button.Name == "music.remove").PerformClick();
+        Require(!Directory.Exists(adapter.MusicDirectory(controller.Profile)), "Remove left the pack behind.");
+        results.Add(new { name = "music-import-catalog-remove", passed = true, syntheticTracks = 3 });
+
+        // Language: the choice lives on the page; adding a recognised patch makes the language ready.
+        File.WriteAllText(Path.Combine(root, "testish.ips"), "PATCHTESTISH");
+        Navigation(form, "Language").PerformClick();
+        Require(VisibleStatus(form, "Testish") && VisibleStatus(form, "Needs its patch") && VisibleStatus(form, "RetroAchievements are off"), "The language list is wrong.");
+        Descendants(form).OfType<Button>().Single(button => button.Name == "language.add-patch").PerformClick();
+        Require(File.Exists(Path.Combine(adapter.DataRoot, "languages", "testish.ips")) && VisibleStatus(form, "Testish is ready"), "The patch was not added.");
+        Capture(form, Path.Combine(output, "language.png"));
+        results.Add(new { name = "language-list-add-patch", passed = true });
         form.Hide();
         return results;
     }
@@ -527,11 +558,14 @@ internal sealed class UpdatableProbeAdapter(string root, string engine, UpdateSo
 }
 
 /// <summary>Adapter for the 0.4.0 pages. Everything is synthetic and lives under the test's own data folder.</summary>
-internal sealed class KitProbeAdapter : ProbeAdapter, IRetroAchievementsGame, IControllerAwareGame, IGameSaves, IGameTools, IGamePresets
+internal sealed class KitProbeAdapter : ProbeAdapter, IRetroAchievementsGame, IControllerAwareGame, IGameSaves, IGameTools, IGamePresets, IMusicPackGame, ILanguageGame
 {
     private readonly HttpMessageHandler ra;
     public KitProbeAdapter(string root, string engine, HttpMessageHandler ra) : base(root, engine,
-        new OptionDefinition("retroachievements.enabled", "RetroAchievements", "Use RetroAchievements", OptionKind.Boolean, OptionValue.From(false)))
+        new OptionDefinition("retroachievements.enabled", "RetroAchievements", "Use RetroAchievements", OptionKind.Boolean, OptionValue.From(false)),
+        new OptionDefinition("music.original", "Music", "Use original music", OptionKind.Boolean, OptionValue.From(false)),
+        new OptionDefinition("language", "Language", "Language", OptionKind.Choice, OptionValue.From("en"),
+            Choices: new[] { new ChoiceItem("en", "English"), new ChoiceItem("xx", "Testish") }))
     {
         this.ra = ra;
         Directory.CreateDirectory(ProfileDirectory(Profiles[0]));
@@ -540,6 +574,20 @@ internal sealed class KitProbeAdapter : ProbeAdapter, IRetroAchievementsGame, IC
     public string TokenPath => Path.Combine(DataRoot, "retroachievements.token");
     public string SaveFolder(ProfileDescriptor profile) => Path.Combine(ProfileDirectory(profile), "saves");
     public string ReportPath(ProfileDescriptor profile) => Path.Combine(ProfileDirectory(profile), "report.txt");
+
+    public IReadOnlyList<MusicTrack> Tracks { get; } = Enumerable.Range(1, 4).Select(n => new MusicTrack(n, "Track " + n, "Scene " + n)).ToArray();
+    public string MusicDirectory(ProfileDescriptor profile) => Path.Combine(ProfileDirectory(profile), "msu");
+    public string TrackFileName(int number) => $"probe-{number}.pcm";
+    public IReadOnlyList<KnownMusicPack> KnownPacks { get; } = new[] { new KnownMusicPack("synthetic", "Synthetic Pack", "Nobody", new Uri("https://example.invalid/pack"), 1234) };
+    public string LanguageOptionId => "language";
+    public IReadOnlyList<LanguageInfo> Languages(ProfileDescriptor profile) => new[]
+    {
+        new LanguageInfo("en", "English", true, "Built in"),
+        new LanguageInfo("xx", "Testish", File.Exists(Path.Combine(DataRoot, "languages", "testish.ips")), "From your patch", "Synthetic translators", KeepsAchievements: false),
+    };
+    public string? PatchDirectory(ProfileDescriptor profile) => Path.Combine(DataRoot, "languages");
+    public LanguagePatchMatch IdentifyPatch(ProfileDescriptor profile, string path) =>
+        File.ReadAllText(path) == "PATCHTESTISH" ? new("xx", "Testish") : throw new InvalidDataException("Not a patch this game knows.");
 
     public string RaClientName => "UiProbe";
     public IRaCredentialStore CredentialStore(ProfileDescriptor profile) => new TokenFileStore(TokenPath);

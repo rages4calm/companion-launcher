@@ -53,14 +53,17 @@ public sealed partial class CompanionView
         if (retro is not null) pages.Add("retroachievements", "RetroAchievements");
         if (controller.Adapter is IGameSaves) pages.Add("saves", "Saves");
         if (controller.Adapter is IGameTools { Tools.Count: > 0 }) pages.Add("tools", "Tools");
+        AddMediaPages();
     }
 
-    bool IsOwnSection(string section) => retro is not null && section == "RetroAchievements";
+    bool IsOwnSection(string section) => (retro is not null && section == "RetroAchievements") || IsMediaSection(section);
 
-    void LeavingPage()
+    void LeavingPage(string next)
     {
         inputTimer.Stop();
-        diagram = null; liveReadout = null; confirmRestore = null;
+        diagram = null; liveReadout = null;
+        // A redraw of the same page keeps a pending "press again to confirm"; going elsewhere drops it.
+        if (next != current) { confirmRestore = null; confirmMusicRemove = false; }
         // A re-render of the Controller page keeps an in-progress capture; leaving the page cancels it.
         if (!rebuilding && controllerSession?.Capturing is not null) controllerSession.CancelCapture();
     }
@@ -73,6 +76,8 @@ public sealed partial class CompanionView
             case "retroachievements": BuildRetro(); return true;
             case "saves": BuildSaves(); return true;
             case "tools": BuildTools(); return true;
+            case "music": BuildMusic(); return true;
+            case "language": BuildLanguage(); return true;
             default: return false;
         }
     }
@@ -586,7 +591,7 @@ public sealed partial class CompanionView
     void DisposeExtensions()
     {
         inputTimer.Stop();
-        raOperation?.Cancel(); toolOperation?.Cancel();
+        raOperation?.Cancel(); toolOperation?.Cancel(); musicOperation?.Cancel();
         retro?.Dispose();
         controllerSession?.Dispose();
     }

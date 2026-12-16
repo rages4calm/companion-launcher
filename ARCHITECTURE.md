@@ -3,11 +3,12 @@
 ```
 Each game's small adapter + branding + optional capabilities
                               |
-      Companion.Launcher.Windows / .Avalonia 0.7.0 (declared pages)
+      Companion.Launcher.Windows / .Avalonia 0.8.0 (declared pages)
                               |
    Core (contracts, drafts, INI/JSON, ROM identity, save backups, processes)
    Input (controller model, identification, diagrams, profiles, runtime export)
    RetroAchievements (sign-in, token store, progress)    Updates (self-update)
+   Music (MSU-1 pack import, track check, catalog)       Languages (choice, readiness, patches)
                               |
             Game's own native engine / setup tools / data
 
@@ -85,7 +86,7 @@ it. The new version's first start consumes the marker and reports the result. Pr
 
 ## Versions
 
-Shared packages are pinned to 0.7.0. Consumers include exact-version
+Shared packages are pinned to 0.8.0. Consumers include exact-version
 NuGet references and a restore lock file. Fixes are implemented here, tested with consumers,
 packed as a new version and deliberately adopted. Do not silently overwrite an installed
 game's launcher merely because a shared package changed.

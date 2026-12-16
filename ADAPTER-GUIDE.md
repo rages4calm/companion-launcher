@@ -100,6 +100,40 @@ public sealed class GameAdapter : JsonGameAdapterBase, IRetroAchievementsGame
 Adapters written for 0.1–0.3 that declare `HasAchievements` and read Companion Achievements
 JSON still compile, but the shells no longer show that page for new games.
 
+## 4a. Music packs (optional)
+
+The game's runtime plays MSU-1 tracks; the launcher imports a pack into the folder it reads.
+Implement `IMusicPackGame` (package `Companion.Launcher.Music`) and the Music page appears:
+
+```csharp
+public IReadOnlyList<MusicTrack> Tracks { get; } = new MusicTrack[] { new(1, "Title theme", "Title screen"), /* ... */ };
+public string MusicDirectory(ProfileDescriptor profile) => Path.Combine(DataRoot, "msu");  // replaced whole on import
+public string TrackFileName(int number) => $"mygame-{number}.pcm";                         // what the runtime opens
+public IReadOnlyList<KnownMusicPack> KnownPacks { get; } = new[] { new KnownMusicPack("id", "Pack", "Author", new Uri("https://..."), Size: 123, Sha256: "...") };
+```
+
+- Declare "Use original music" (or anything else the runtime reads) as an option in a section named
+  `Music`; it moves to the Music page.
+- Track numbers come from the file names; the player never renames anything. A missing track should
+  fall back to the original music in the runtime, and the page says so.
+- The catalog button only opens the pack's page in the browser. Pin each pack's size and SHA-256 so
+  an import can say which pack it was. Never ship pack audio.
+
+## 4b. Languages (optional)
+
+Declare the language as a Choice option in a section named `Language` (it moves to the Language page
+and is applied like any setting), and implement `ILanguageGame` (package `Companion.Launcher.Languages`):
+
+```csharp
+public string LanguageOptionId => "language";
+public IReadOnlyList<LanguageInfo> Languages(ProfileDescriptor profile) => /* code, name, ready?, detail, credit, keeps achievements? */;
+public string? PatchDirectory(ProfileDescriptor profile) => Path.Combine(InstallRoot, "languages"); // null: no patches
+public LanguagePatchMatch IdentifyPatch(ProfileDescriptor profile, string path) => /* by hash; throw InvalidDataException otherwise */;
+```
+
+`LanguagePatches.Add` asks the game to identify a patch before copying it into `PatchDirectory`, so
+only patches the game will use are kept. The game applies them itself; the launcher never patches a ROM.
+
 ## 5. Manual & extras (optional)
 
 Override `ReadLibrary` to give players the documents that shipped with the game: the manual,

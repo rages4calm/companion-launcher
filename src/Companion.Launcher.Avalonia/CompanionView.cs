@@ -148,7 +148,7 @@ public sealed partial class CompanionView : UserControl
     public void Navigate(string id)
     {
         if (!pages.ContainsKey(id)) throw new ArgumentException("Unknown launcher page.");
-        LeavingPage();
+        LeavingPage(id);
         current = id;
         navigation.SelectedIndex = pages.Keys.ToList().IndexOf(id);
         foreach (var button in rail.Children.OfType<Button>())

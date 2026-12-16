@@ -67,6 +67,7 @@ public sealed partial class LauncherForm
         inputTimer.Dispose();
         raOperation?.Cancel();
         toolOperation?.Cancel();
+        musicOperation?.Cancel();
         retro?.Dispose();
         controllerSession?.Dispose();
     }
@@ -80,7 +81,7 @@ public sealed partial class LauncherForm
         if (!rebuilding && controllerSession?.Capturing is not null) controllerSession.CancelCapture();
     }
 
-    private bool IsOwnSection(string section) => retro is not null && section == "RetroAchievements";
+    private bool IsOwnSection(string section) => (retro is not null && section == "RetroAchievements") || IsMediaSection(section);
 
     // ---------- play page extras ----------
 

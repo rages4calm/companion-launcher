@@ -12,6 +12,27 @@ namespace Companion.Template;
 /// </summary>
 public static class TemplateFeatures
 {
+    // ---- Music and languages (0.8.0) ----
+    public static OptionDefinition MusicOption { get; } = new("music.original", "Music", "Use original music", OptionKind.Boolean, OptionValue.From(false),
+        "Play the game's own music even when a pack is imported.");
+    public static OptionDefinition LanguageOption { get; } = new("language", "Language", "Language", OptionKind.Choice, OptionValue.From("en"),
+        "Applies the next time the game starts.", Choices: new[] { new ChoiceItem("en", "English"), new ChoiceItem("xx", "Example translation") });
+    public static IReadOnlyList<Companion.Launcher.Music.MusicTrack> MusicTracks { get; } = new Companion.Launcher.Music.MusicTrack[]
+    {
+        new(1, "Title theme", "Title screen"), new(2, "Overworld", "Walking between towns"), new(3, "Battle", "Random encounters"),
+        new(4, "Victory", "After a won battle"), new(5, "Town", "Inside towns"),
+    };
+    public static string MusicDirectory(string profileDirectory) => Path.Combine(profileDirectory, "msu");
+    public static string TrackFileName(int number) => $"example-{number}.pcm";
+    public static IReadOnlyList<Companion.Launcher.Languages.LanguageInfo> Languages(string dataRoot) => new Companion.Launcher.Languages.LanguageInfo[]
+    {
+        new("en", "English", true, "Built in"),
+        new("xx", "Example translation", File.Exists(Path.Combine(dataRoot, "languages", "example.ips")), "From a patch you own", "Synthetic", KeepsAchievements: false),
+    };
+    public static Companion.Launcher.Languages.LanguagePatchMatch IdentifyPatch(string path) =>
+        File.ReadAllText(path).StartsWith("PATCHEXAMPLE", StringComparison.Ordinal) ? new("xx", "Example translation")
+            : throw new InvalidDataException("This is not the example translation patch.");
+
     public const string RetroAchievementsSection = "RetroAchievements";
 
     public static OptionDefinition RetroAchievementsOption { get; } = new("retroachievements.enabled", RetroAchievementsSection, "Use RetroAchievements",

@@ -6,8 +6,17 @@ using Companion.Template;
 
 namespace Companion.Demo;
 
-public sealed class DemoAdapter : JsonGameAdapterBase, IRetroAchievementsGame, IControllerAwareGame, IGameSaves, IGameTools, IGamePresets, IGameDiagnostics
+public sealed class DemoAdapter : JsonGameAdapterBase, IRetroAchievementsGame, IControllerAwareGame, IGameSaves, IGameTools, IGamePresets, IGameDiagnostics, Companion.Launcher.Music.IMusicPackGame, Companion.Launcher.Languages.ILanguageGame
 {
+    // Music packs and languages
+    public IReadOnlyList<Companion.Launcher.Music.MusicTrack> Tracks => TemplateFeatures.MusicTracks;
+    public string MusicDirectory(ProfileDescriptor profile) => TemplateFeatures.MusicDirectory(ProfileDirectory(profile));
+    public string TrackFileName(int number) => TemplateFeatures.TrackFileName(number);
+    public string LanguageOptionId => "language";
+    public IReadOnlyList<Companion.Launcher.Languages.LanguageInfo> Languages(ProfileDescriptor profile) => TemplateFeatures.Languages(DataRoot);
+    public string? PatchDirectory(ProfileDescriptor profile) => Path.Combine(DataRoot, "languages");
+    public Companion.Launcher.Languages.LanguagePatchMatch IdentifyPatch(ProfileDescriptor profile, string path) => TemplateFeatures.IdentifyPatch(path);
+
     private static readonly GameDefinition Game = new(
         "example-trail", "Companion Template", "A synthetic example for future games. No ROM or game assets are included.",
         new OptionDefinition[] {
@@ -15,7 +24,7 @@ public sealed class DemoAdapter : JsonGameAdapterBase, IRetroAchievementsGame, I
             new("display.integer", "Display", "Integer scaling", OptionKind.Boolean, OptionValue.From(true), "Example setting passed to the synthetic engine."),
             new("audio.volume", "Audio", "Music volume", OptionKind.Integer, OptionValue.From(80), "Range 0-100.", 0, 100),
             new("player.label", "Game", "Player label", OptionKind.Text, OptionValue.From("Player"), "A harmless text option used by the process fixture."),
-            TemplateFeatures.RetroAchievementsOption });
+            TemplateFeatures.RetroAchievementsOption, TemplateFeatures.MusicOption, TemplateFeatures.LanguageOption });
 
     public DemoAdapter() : base(Game, new[] {
         new ProfileDescriptor("original", "Original example", "original"),

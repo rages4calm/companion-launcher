@@ -113,6 +113,8 @@ public sealed partial class LauncherForm : Form
         foreach (var section in sections) AddNavigation("section:" + section, section);
         if (controllerSession is not null) AddNavigation("controller", "Controller");
         if (retro is not null) AddNavigation("retroachievements", "RetroAchievements");
+        if (controller.Adapter is Companion.Launcher.Music.IMusicPackGame) AddNavigation("music", "Music");
+        if (controller.Adapter is Companion.Launcher.Languages.ILanguageGame) AddNavigation("language", "Language");
         if (controller.Definition.HasAchievements) AddNavigation("achievements", "Achievements");
         if (controller.Adapter is IGameSaves) AddNavigation("saves", "Saves");
         if (controller.Adapter is IGameTools { Tools.Count: > 0 }) AddNavigation("tools", "Tools");
@@ -286,6 +288,8 @@ public sealed partial class LauncherForm : Form
             else if (key == "retroachievements") BuildRetroAchievementsPage();
             else if (key == "saves") BuildSavesPage();
             else if (key == "tools") BuildToolsPage();
+            else if (key == "music") BuildMusicPage();
+            else if (key == "language") BuildLanguagePage();
             else if (key == "library") BuildLibraryPage();
             else if (key.StartsWith("document:", StringComparison.Ordinal)) BuildDocumentPage(key[9..]);
             else BuildOptionsPage(key[8..]);
@@ -825,7 +829,7 @@ public sealed partial class LauncherForm : Form
         {
             lastExitCode = failedExit;
             if (controller.ReloadIfClean() && currentPage.StartsWith("section:", StringComparison.Ordinal)) ShowPage(currentPage);
-            if (currentPage is "play" or "achievements" or "retroachievements" or "saves") ShowPage(currentPage);
+            if (currentPage is "play" or "achievements" or "retroachievements" or "saves" or "music" or "language") ShowPage(currentPage);
             Notify(failedExit is { } code ? $"The game closed unexpectedly (exit code {code})." + (DiagnosticsDirectory() is { } logs ? " Logs: " + logs : "")
                 : "Game closed. Your progress is ready to view.", failedExit is not null);
         }

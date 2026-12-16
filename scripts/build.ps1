@@ -42,6 +42,10 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Input package failed.' }
     & dotnet pack src/Companion.Launcher.RetroAchievements/Companion.Launcher.RetroAchievements.csproj -c $Configuration -o packages
     if ($LASTEXITCODE -ne 0) { throw 'RetroAchievements package failed.' }
+    & dotnet pack src/Companion.Launcher.Music/Companion.Launcher.Music.csproj -c $Configuration -o packages
+    if ($LASTEXITCODE -ne 0) { throw 'Music package failed.' }
+    & dotnet pack src/Companion.Launcher.Languages/Companion.Launcher.Languages.csproj -c $Configuration -o packages
+    if ($LASTEXITCODE -ne 0) { throw 'Languages package failed.' }
     & dotnet pack src/Companion.Launcher.Windows/Companion.Launcher.Windows.csproj -c $Configuration -o packages
     if ($LASTEXITCODE -ne 0) { throw 'Windows package failed.' }
     & dotnet pack src/Companion.Launcher.Avalonia/Companion.Launcher.Avalonia.csproj -c $Configuration -o packages

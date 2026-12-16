@@ -221,6 +221,30 @@ internal static class Program
         Save("portable-retroachievements.png");
         Click("ra.sign-out");
         Check(!File.Exists(adapter.TokenPath) && Has("ra.sign-in"), "sign out removes the token");
+
+        // 0.8.0: Music and Language pages, with silent synthetic tracks and a made-up patch.
+        Check(view.PageIds.Contains("music") && view.PageIds.Contains("language") && !view.PageIds.Contains("section:Music") && !view.PageIds.Contains("section:Language"), "music and language pages replace their sections");
+        var pack = Path.Combine(root, "pack");
+        Directory.CreateDirectory(pack);
+        foreach (var n in new[] { 1, 2, 3, 5 }) { var track = new byte[64]; "MSU1"u8.CopyTo(track); File.WriteAllBytes(Path.Combine(pack, $"track{n:00}.pcm"), track); }
+        File.WriteAllText(Path.Combine(root, "example.ips"), "PATCHEXAMPLE");
+        Uri? opened = null;
+        view.PickPath = kind => kind == "music-folder" ? pack : kind == "language-patch" ? Path.Combine(root, "example.ips") : null;
+        view.OpenWebPage = page => opened = page;
+        view.Navigate("music"); Pump();
+        Check(Says("No music pack") && Says("No music packs are known"), "empty music page");
+        Click("music.import-folder");
+        Until(() => Says("4 of 5 tracks"));
+        Check(File.Exists(Path.Combine(adapter.MusicDirectory(controller.Profile), "example-5.pcm")) && Says("4 Victory"), "folder import names the missing track");
+        Save("portable-music.png");
+        Click("music.remove"); Click("music.remove");
+        Check(!Directory.Exists(adapter.MusicDirectory(controller.Profile)) && Says("No music pack"), "remove asks twice, then removes");
+        view.Navigate("language"); Pump();
+        Check(Says("Needs its patch") && Says("RetroAchievements are off"), "language list");
+        Click("language.add-patch");
+        Until(() => Says("Example translation is ready"));
+        Check(File.Exists(Path.Combine(adapter.DataRoot, "languages", "example.ips")), "patch added to the game's folder");
+        Save("portable-language.png");
         window.Close();
         view.Shutdown();
         return count;
@@ -274,11 +298,20 @@ sealed class UpdatableProbe(string root, UpdateSource source, string updateData,
 }
 
 /// <summary>Synthetic adapter for the 0.4.0 pages. All data lives under the test's own output folder.</summary>
-sealed class KitAdapter : JsonGameAdapterBase, IRetroAchievementsGame, IControllerAwareGame, IGameSaves
+sealed class KitAdapter : JsonGameAdapterBase, IRetroAchievementsGame, IControllerAwareGame, IGameSaves,
+    Companion.Launcher.Music.IMusicPackGame, Companion.Launcher.Languages.ILanguageGame
 {
+    public IReadOnlyList<Companion.Launcher.Music.MusicTrack> Tracks => Companion.Template.TemplateFeatures.MusicTracks;
+    public string MusicDirectory(ProfileDescriptor profile) => Companion.Template.TemplateFeatures.MusicDirectory(ProfileDirectory(profile));
+    public string TrackFileName(int number) => Companion.Template.TemplateFeatures.TrackFileName(number);
+    public string LanguageOptionId => "language";
+    public IReadOnlyList<Companion.Launcher.Languages.LanguageInfo> Languages(ProfileDescriptor profile) => Companion.Template.TemplateFeatures.Languages(DataRoot);
+    public string? PatchDirectory(ProfileDescriptor profile) => Path.Combine(DataRoot, "languages");
+    public Companion.Launcher.Languages.LanguagePatchMatch IdentifyPatch(ProfileDescriptor profile, string path) => Companion.Template.TemplateFeatures.IdentifyPatch(path);
     public static readonly GameDefinition KitGame = new("example-trail", "Companion Template", "Synthetic portable kit probe", new[] {
         new OptionDefinition("display.integer", "Display", "Integer scaling", OptionKind.Boolean, OptionValue.From(true)),
-        new OptionDefinition("retroachievements.enabled", "RetroAchievements", "Use RetroAchievements", OptionKind.Boolean, OptionValue.From(false)) });
+        new OptionDefinition("retroachievements.enabled", "RetroAchievements", "Use RetroAchievements", OptionKind.Boolean, OptionValue.From(false)),
+        Companion.Template.TemplateFeatures.MusicOption, Companion.Template.TemplateFeatures.LanguageOption });
     public KitAdapter(string root) : base(KitGame, new[] { new ProfileDescriptor("original", "Original", "original") }, root)
     {
         Directory.CreateDirectory(ProfileDirectory(Profiles[0]));

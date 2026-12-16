@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.8.0
+
+Music packs and languages as shared pages, so each game stops building its own (Breath of Fire is the
+first game to use both).
+
+- **`Companion.Launcher.Music`** (new package): `IMusicPackGame` declares the game's MSU-1 tracks, the
+  folder its runtime reads and the file name it opens per track, plus known packs.
+  - `MusicPackImporter` takes a ZIP or a folder and finds `.pcm` tracks whatever they are called
+    (`pack-12.pcm`, `track12.pcm`, `12 - Title.pcm`). It checks the MSU1 header and the game's track
+    list, and reports in plain words what is missing and what was not used (patches, `.msu` files,
+    unknown tracks, alternates). Where two files claim a track, the one named like the rest of the
+    pack wins.
+  - An import replaces the music folder whole and only after every track was copied; failure or
+    cancellation keeps the previous pack. A file matching a known pack's size and SHA-256 is
+    recognised by name.
+  - The **Music** page (both shells): import ZIP or folder, remove, the track list with what is
+    present, the known-pack catalog whose button only opens the download page, and the options of
+    a "Music" section (such as "Use original music").
+- **`Companion.Launcher.Languages`** (new package): `ILanguageGame` lists the game's languages, which
+  are ready, their credits, and which turn RetroAchievements off. `LanguagePatches.Add` checks a
+  translation patch with the game before copying it into the game's patch folder, and refuses
+  archives. The **Language** page (both shells) shows the "Language" section's choice, the list and
+  "Add translation patch…".
+- **Fix (Avalonia):** a redraw of the same page no longer cancels a pending "press again to
+  confirm", which kept the Saves page's restore confirmation from ever completing.
+- Test hooks on both shells: `PickPath` answers file and folder prompts, `OpenWebPage` receives
+  pages instead of opening the browser. Tests use silent synthetic tracks and made-up patches only.
+- The generator and consumer checks require the two packages on the feed (the shells depend on them).
+
 ## 0.7.0
 
 RecompLauncher support, so games stop re-implementing it (Lagoon, EarthBound and Secret of the

@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
-    <Version>0.7.0</Version><PackageId>Companion.Launcher.Avalonia</PackageId>
+    <Version>0.8.0</Version><PackageId>Companion.Launcher.Avalonia</PackageId>
     <Authors>Carl Prewitt Jr.</Authors><PackageLicenseExpression>MIT</PackageLicenseExpression>
     <Description>Reusable Companion UI for Linux, macOS and Android with per-game adapters.</Description>
     <PackageReadmeFile>README.md</PackageReadmeFile>
@@ -11,6 +11,8 @@
     <ProjectReference Include="../Companion.Launcher.Updates/Companion.Launcher.Updates.csproj" />
     <ProjectReference Include="../Companion.Launcher.RetroAchievements/Companion.Launcher.RetroAchievements.csproj" />
     <ProjectReference Include="../Companion.Launcher.Input/Companion.Launcher.Input.csproj" />
+    <ProjectReference Include="../Companion.Launcher.Music/Companion.Launcher.Music.csproj" />
+    <ProjectReference Include="../Companion.Launcher.Languages/Companion.Launcher.Languages.csproj" />
     <PackageReference Include="Avalonia" Version="12.1.4" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.4" />
     <PackageReference Include="Avalonia.Fonts.Inter" Version="12.1.4" />

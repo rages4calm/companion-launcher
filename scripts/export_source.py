@@ -41,7 +41,7 @@ def export() -> dict:
     source_zip = output / f"CompanionLauncher-{version}-source.zip"
     archive(source_zip, payloads)
     packages = {}
-    for name in ("Companion.Launcher.Core", "Companion.Launcher.Updates", "Companion.Launcher.Input", "Companion.Launcher.RetroAchievements", "Companion.Launcher.Windows", "Companion.Launcher.Avalonia"):
+    for name in ("Companion.Launcher.Core", "Companion.Launcher.Updates", "Companion.Launcher.Input", "Companion.Launcher.RetroAchievements", "Companion.Launcher.Music", "Companion.Launcher.Languages", "Companion.Launcher.Windows", "Companion.Launcher.Avalonia"):
         package = ROOT / "packages" / f"{name}.{version}.nupkg"
         packages[package.name] = package.read_bytes()
     android_package = ROOT / "packages" / f"Companion.Launcher.Android.{version}.nupkg"

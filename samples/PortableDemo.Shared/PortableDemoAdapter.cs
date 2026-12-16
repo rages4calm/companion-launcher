@@ -5,15 +5,24 @@ using Companion.Launcher.RetroAchievements;
 
 namespace Companion.Template;
 
-public sealed class PortableDemoAdapter : JsonGameAdapterBase, IRetroAchievementsGame, IControllerAwareGame, IGameSaves, IGameTools, IGamePresets, IGameDiagnostics
+public sealed class PortableDemoAdapter : JsonGameAdapterBase, IRetroAchievementsGame, IControllerAwareGame, IGameSaves, IGameTools, IGamePresets, IGameDiagnostics, Companion.Launcher.Music.IMusicPackGame, Companion.Launcher.Languages.ILanguageGame
 {
+    // Music packs and languages
+    public IReadOnlyList<Companion.Launcher.Music.MusicTrack> Tracks => TemplateFeatures.MusicTracks;
+    public string MusicDirectory(ProfileDescriptor profile) => TemplateFeatures.MusicDirectory(ProfileDirectory(profile));
+    public string TrackFileName(int number) => TemplateFeatures.TrackFileName(number);
+    public string LanguageOptionId => "language";
+    public IReadOnlyList<Companion.Launcher.Languages.LanguageInfo> Languages(ProfileDescriptor profile) => TemplateFeatures.Languages(DataRoot);
+    public string? PatchDirectory(ProfileDescriptor profile) => Path.Combine(DataRoot, "languages");
+    public Companion.Launcher.Languages.LanguagePatchMatch IdentifyPatch(ProfileDescriptor profile, string path) => TemplateFeatures.IdentifyPatch(path);
+
     readonly bool mobile;
     public static readonly GameDefinition Game = new("example-trail", "Companion Template", "A reusable launcher example. No game or ROM is included.", new OptionDefinition[] {
         new("display.integer", "Display", "Integer scaling", OptionKind.Boolean, OptionValue.From(true), "Example engine setting."),
         new("display.aspect", "Display", "Aspect ratio", OptionKind.Choice, OptionValue.From("16:9"), Choices: new[] { new ChoiceItem("4:3", "4:3"), new ChoiceItem("16:9", "16:9"), new ChoiceItem("21:9", "21:9") }),
         new("audio.volume", "Audio", "Music volume", OptionKind.Integer, OptionValue.From(80), Minimum: 0, Maximum: 100),
         new("player.label", "Game", "Player label", OptionKind.Text, OptionValue.From("Player")),
-        TemplateFeatures.RetroAchievementsOption }, HasSetup: true, CanResume: true);
+        TemplateFeatures.RetroAchievementsOption, TemplateFeatures.MusicOption, TemplateFeatures.LanguageOption }, HasSetup: true, CanResume: true);
 
     public PortableDemoAdapter(string dataRoot, bool mobile = false) : base(Game, new[] { new ProfileDescriptor("original", "Original example", "original"), new ProfileDescriptor("challenge", "Challenge example", "challenge") }, dataRoot)
     {

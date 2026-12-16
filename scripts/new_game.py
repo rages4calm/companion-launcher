@@ -8,7 +8,7 @@ import json
 import re
 from pathlib import Path
 
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -79,7 +79,8 @@ def create(game_id: str, title: str, output: Path, feed: Path, platform: str = "
     # Every adapter uses the RetroAchievements and controller packages; the shells also depend on the updater,
     # so all of them must be on the same feed even for games that do not opt in to updates.
     required += ["Companion.Launcher.Input", "Companion.Launcher.RetroAchievements"]
-    for package in required + ["Companion.Launcher.Updates"]:
+    # 0.8.0: the shells also depend on the music-pack and language packages.
+    for package in required + ["Companion.Launcher.Updates", "Companion.Launcher.Music", "Companion.Launcher.Languages"]:
         if not (feed / f"{package}.{VERSION}.nupkg").is_file():
             raise ValueError(f"missing pinned package {package} {VERSION}; run scripts/build.ps1 first")
     qid, qtitle = json.dumps(game_id), json.dumps(title, ensure_ascii=True)

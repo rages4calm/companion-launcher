@@ -10,6 +10,8 @@
     <ProjectReference Include="../../src/Companion.Launcher.Updates/Companion.Launcher.Updates.csproj" />
     <ProjectReference Include="../../src/Companion.Launcher.Input/Companion.Launcher.Input.csproj" />
     <ProjectReference Include="../../src/Companion.Launcher.RetroAchievements/Companion.Launcher.RetroAchievements.csproj" />
+    <ProjectReference Include="../../src/Companion.Launcher.Music/Companion.Launcher.Music.csproj" />
+    <ProjectReference Include="../../src/Companion.Launcher.Languages/Companion.Launcher.Languages.csproj" />
     <ProjectReference Include="../../samples/SampleEngine/SampleEngine.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
   <Target Name="CopyFixture" AfterTargets="Build">
