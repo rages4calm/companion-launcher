@@ -47,6 +47,15 @@ public sealed record LauncherTheme(string Background, string Surface, string Acc
 
     /// <summary>Colour of the short rule under the stage title and the selected page marker (default <see cref="Accent"/>).</summary>
     public string? RuleColor { get; init; }
+
+    /// <summary>
+    /// The game's interface sounds (16-bit PCM WAVs). Moments left out use the launcher's built-in sounds; null uses
+    /// them all. The player can turn sounds off in the sidebar.
+    /// </summary>
+    public UiSoundFiles? Sounds { get; init; }
+
+    /// <summary>Interface sound volume, 0 to 1 (default 0.5). 0 turns them off for this game.</summary>
+    public double SoundVolume { get; init; } = 0.5;
 }
 
 public sealed record OptionDefinition(

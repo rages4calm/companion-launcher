@@ -77,6 +77,7 @@ public sealed partial class CompanionView : UserControl
         this.controller = controller;
         this.launches = launches;
         InitializeExtensions(controllerBackend);
+        InitializePad(controllerBackend);
         if (updateService is not null) updates = updateService;
         else if (controller.Adapter is IUpdatableGame updatable)
         {
@@ -137,6 +138,7 @@ public sealed partial class CompanionView : UserControl
         Place(navigation, 1, 1);
         Place(new ScrollViewer { Content = page, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled }, 1, 2);
         footer.Children.Add(status);
+        footer.Children.Add(promptBar);   // controller prompts, while a controller is connected (0.11.0)
         var actions = new WrapPanel { Orientation = Orientation.Horizontal };
         // Changes save the moment they are made; this takes the last one back.
         undo = Button("Undo last change", "undo", UndoLastChange);
@@ -157,7 +159,14 @@ public sealed partial class CompanionView : UserControl
     Button Button(string text, string name, Action click)
     {
         var button = new Button { Name = name, Content = text, Padding = new Thickness(16, 10), Margin = new Thickness(0, 0, 8, 4), MinHeight = 44, HorizontalContentAlignment = HorizontalAlignment.Center };
-        button.Click += (_, _) => click(); return button;
+        button.Click += (_, _) =>
+        {
+            // Sidebar links make the page sound (only when the page changes); every other button the accept sound.
+            if (!name.StartsWith("nav:", StringComparison.Ordinal)) sounds.Play(UiSound.Accept);
+            else if (name != "nav:" + current) sounds.Play(UiSound.Page);
+            click();
+        };
+        return button;
     }
 
     void UpdateResponsiveLayout()
@@ -339,11 +348,12 @@ public sealed partial class CompanionView : UserControl
             inputTimer.Stop();
             controllerSession?.Backend?.Suspend();
             busy = true; Refresh(); Notify("Game running." + backupNote);
+            sounds.Play(UiSound.Launch);
             lastRunError = null;
             await launches.RunAsync(plan);
             controller.ReloadIfClean(); Notify("Game closed.");
         }
-        catch (Exception error) { lastRunError = error.Message; Notify(error.Message + (DiagnosticsDirectory() is { } logs ? " Logs: " + logs : "")); }
+        catch (Exception error) { sounds.Play(UiSound.Error); lastRunError = error.Message; Notify(error.Message + (DiagnosticsDirectory() is { } logs ? " Logs: " + logs : "")); }
         finally { busy = false; Navigate(current); }
     }
 

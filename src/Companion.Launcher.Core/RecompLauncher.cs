@@ -158,3 +158,58 @@ public static class RecompLauncherPrepare
         public void Close() { lock (gate) closed = true; }
     }
 }
+
+/// <summary>
+/// What RecompLauncher tells a game it starts (its DEVELOPERS.md, "start"): every game gets <c>RECOMPLAUNCHER=1</c>,
+/// <c>RECOMPLAUNCHER_MODE</c> (<c>bigpicture</c> or <c>desktop</c>) and <c>RECOMPLAUNCHER_PAD</c> (<c>xbox</c> or
+/// <c>playstation</c>); games with a manifest also get <c>RECOMPLAUNCHER_DATA</c>, <c>{install}/recompdata</c>, which
+/// must be the one place they write saves, settings, caches and logs.
+/// </summary>
+public static class RecompLauncherEnvironment
+{
+    public const string Flag = "RECOMPLAUNCHER", Data = "RECOMPLAUNCHER_DATA", Mode = "RECOMPLAUNCHER_MODE", Pad = "RECOMPLAUNCHER_PAD", Version = "RECOMPLAUNCHER_VERSION";
+
+    private static string? Read(string name, Func<string, string?>? environment) =>
+        (environment ?? Environment.GetEnvironmentVariable)(name) is { } value && !string.IsNullOrWhiteSpace(value) ? value.Trim() : null;
+
+    /// <summary>True when RecompLauncher started this process.</summary>
+    public static bool IsActive(Func<string, string?>? environment = null) => Read(Flag, environment) == "1";
+
+    /// <summary>The data folder RecompLauncher gave this game, or null when it gave none (or a relative path, which is ignored).</summary>
+    public static string? DataDirectory(Func<string, string?>? environment = null) =>
+        IsActive(environment) && Read(Data, environment) is { } data && Path.IsPathFullyQualified(data) ? Path.GetFullPath(data) : null;
+
+    /// <summary>True in RecompLauncher's Big Picture (controller, full screen) mode: go straight to the game when it is ready.</summary>
+    public static bool BigPicture(Func<string, string?>? environment = null) =>
+        IsActive(environment) && string.Equals(Read(Mode, environment), "bigpicture", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The controller family RecompLauncher's player uses (<c>xbox</c> or <c>playstation</c>), for button prompts; null when unknown.</summary>
+    public static string? PadFamily(Func<string, string?>? environment = null) =>
+        IsActive(environment) && Read(Pad, environment)?.ToLowerInvariant() is "xbox" or "playstation" ? Read(Pad, environment)!.ToLowerInvariant() : null;
+}
+
+/// <summary>
+/// Starts the game with the saved settings and no launcher window, then waits for it and returns its exit code:
+/// for <c>--play</c> (desktop shortcuts, "Add to Steam") and RecompLauncher's Big Picture mode, whose guide asks games
+/// to skip their own launcher window. When the game is not ready (nothing chosen yet), returns null so the host opens
+/// the window instead, which offers whatever is missing on its Play page.
+/// </summary>
+public static class DirectPlay
+{
+    public const string Flag = "--play";
+
+    /// <summary>True for <c>--play</c>, or when RecompLauncher's Big Picture mode started the launcher (and no smoke test was asked for).</summary>
+    public static bool IsRequested(IReadOnlyList<string> args, Func<string, string?>? environment = null) =>
+        !args.Contains("--smoke-test") && !args.Contains("--launcher") && (args.Contains(Flag) || RecompLauncherEnvironment.BigPicture(environment));
+
+    /// <summary>The game's exit code, or null when it cannot start yet (the caller shows the window).</summary>
+    public static int? Run(LauncherController controller, TextWriter? log = null)
+    {
+        ArgumentNullException.ThrowIfNull(controller);
+        var readiness = controller.GetReadiness();
+        if (!readiness.Ready) { log?.WriteLine("Not ready to play: " + readiness.Summary); return null; }
+        using var game = ProcessGameRuntime.Start(controller.BuildLaunchPlan(false));
+        game.WaitForExitAsync().GetAwaiter().GetResult();
+        return game.ExitCode;
+    }
+}

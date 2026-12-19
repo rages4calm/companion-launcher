@@ -25,14 +25,14 @@ class GeneratorTests(unittest.TestCase):
         self.feed = self.root / "feed & space"
         self.feed.mkdir()
         for package in ("Companion.Launcher.Core", "Companion.Launcher.Windows", "Companion.Launcher.Avalonia", "Companion.Launcher.Android", "Companion.Launcher.Updates", "Companion.Launcher.Input", "Companion.Launcher.RetroAchievements", "Companion.Launcher.Music", "Companion.Launcher.Languages"):
-            (self.feed / f"{package}.0.10.1.nupkg").write_bytes(b"synthetic test marker")
+            (self.feed / f"{package}.0.11.0.nupkg").write_bytes(b"synthetic test marker")
 
     def test_reuse_and_isolation(self):
         a, b = self.root / "a", self.root / "b"
         generator.create("game-a", 'A "Quoted" Game', a, self.feed)
         generator.create("game-b", "Game B", b, self.feed)
         self.assertNotEqual((a / "GameAdapter.cs").read_text(), (b / "GameAdapter.cs").read_text())
-        self.assertIn('Version="[0.10.1]"', (a / "Game.Companion.csproj").read_text())
+        self.assertIn('Version="[0.11.0]"', (a / "Game.Companion.csproj").read_text())
         self.assertNotIn("ProjectReference", (a / "Game.Companion.csproj").read_text())
         self.assertIn("&amp;", (a / "nuget.config").read_text())
         self.assertIn("https://api.nuget.org/v3/index.json", (a / "nuget.config").read_text())
@@ -61,7 +61,7 @@ class GeneratorTests(unittest.TestCase):
         for expected in ("IRetroAchievementsGame", "IControllerAwareGame", "IGameSaves", "TokenFileStore", "SnesRecompGamepadMap.SnesActions()", "CompanionInputIni.WriteFile", '"retroachievements.enabled"'):
             self.assertIn(expected, adapter)
         for package in ("Companion.Launcher.Input", "Companion.Launcher.RetroAchievements"):
-            self.assertIn(f'Include="{package}" Version="[0.10.1]"', project)
+            self.assertIn(f'Include="{package}" Version="[0.11.0]"', project)
         readme = (output / "README.md").read_text()
         self.assertNotIn("CompanionAchievements", readme + adapter)
         self.assertNotIn("HasAchievements", adapter)
@@ -69,7 +69,7 @@ class GeneratorTests(unittest.TestCase):
     def test_requires_controller_and_retroachievements_packages(self):
         for package in ("Companion.Launcher.Input", "Companion.Launcher.RetroAchievements"):
             with self.subTest(package=package):
-                marker = self.feed / f"{package}.0.10.1.nupkg"
+                marker = self.feed / f"{package}.0.11.0.nupkg"
                 marker.unlink()
                 with self.assertRaises(ValueError):
                     generator.create("valid", "Title", self.root / "not-created", self.feed)
@@ -87,12 +87,58 @@ class GeneratorTests(unittest.TestCase):
         self.assertEqual(manifest["inputs"][0]["dumps"], [{"name": "USA", "size": 1048576, "crc32": "d2554270"}])
         self.assertEqual(manifest["prepare"]["args"], ["--recomplauncher-prepare", "--rom={input:game}"])
         self.assertEqual(manifest["start"]["program"], ["rl-game.Companion.exe"])
-        self.assertEqual(manifest["saves"], ["{local}/CompanionGames/rl-game"])
+        self.assertEqual(manifest["saves"], ["{data}/rl-game/original/original/unseeded/saves"])
         adapter = (output / "GameAdapter.cs").read_text()
         self.assertIn("IRecompLauncherGame", adapter)
         self.assertIn('(1048576, "d2554270")', adapter)
         self.assertIn("CopierHeaderRule.Snes512", adapter)
         self.assertIn("--recomplauncher-prepare", (output / "README.md").read_text())
+
+    def test_recomplauncher_current_rules(self):
+        checker = load_checker()
+        base = {"$schema": "x", "format": 1, "name": "N", "repo": "a/b", "start": {"program": ["n.exe"]}, "saves": ["{data}/s"]}
+        self.assertEqual(checker.problems(base), [])
+        self.assertTrue(any("read-only" in p for p in checker.problems({**base, "saves": ["{local}/CompanionGames/n"]})))
+        self.assertTrue(any('".."' in p for p in checker.problems({**base, "folders": {"logs": [{"path": "{install}/../logs"}]}})))
+        self.assertTrue(any("unknown top-level" in p for p in checker.problems({**base, "requires": []})))
+        self.assertTrue(any("deprecated" in p for p in checker.problems({**base, "game": {}})))
+        self.assertTrue(any("no \"saves\"" in p for p in checker.problems({k: v for k, v in base.items() if k != "saves"})))
+
+    def test_package_and_archive_check(self):
+        spec = importlib.util.spec_from_file_location("package_recomplauncher", ROOT / "scripts" / "package_recomplauncher.py")
+        packer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(packer)
+        output = self.root / "pkg"
+        generator.create("pk-game", "PK Game", output, self.feed, repo="someone/pk-game")
+        build = self.root / "build-win"
+        build.mkdir()
+        (build / "pk-game.Companion.exe").write_bytes(b"synthetic program")
+        (build / "Assets").mkdir()
+        (build / "Assets" / "keyart.jpg").write_bytes(b"synthetic art")
+        target = packer.package(build, output / "recomplauncher.json", "PKGame", "1.2.0", "windows", "x64", self.root / "dist")
+        self.assertEqual(target.name, "PKGame-v1.2.0-Windows-x64.zip")
+        import zipfile
+        with zipfile.ZipFile(target) as archive:
+            self.assertIn("recomplauncher.json", archive.namelist())
+            self.assertIn("Assets/keyart.jpg", archive.namelist())
+        checker = load_checker()
+        self.assertEqual([p for p in checker.archive_problems(target) if "warning:" not in p], [])
+        (build / "test.sfc").write_bytes(b"synthetic not-a-rom")
+        with self.assertRaises(SystemExit) as refused:
+            packer.package(build, output / "recomplauncher.json", "PKGame", "1.2.1", "windows", "x64", self.root / "dist")
+        self.assertIn("never ship game data", str(refused.exception))
+        (build / "test.sfc").unlink()
+        (build / "recompdata").mkdir()
+        with self.assertRaises(SystemExit):
+            packer.package(build, output / "recomplauncher.json", "PKGame", "1.2.2", "windows", "x64", self.root / "dist")
+        bare = self.root / "dist" / "game.zip"
+        with zipfile.ZipFile(bare, "w") as archive:
+            archive.writestr("game.exe", b"x")
+            archive.writestr("setup.exe", b"x")
+        found = checker.archive_problems(bare)
+        self.assertTrue(any("which system" in p for p in found))
+        self.assertTrue(any("installer" in p for p in found))
+        self.assertTrue(any("not at the top" in p for p in found))
 
     def test_recomplauncher_placeholders_are_flagged(self):
         checker = load_checker()
@@ -105,6 +151,7 @@ class GeneratorTests(unittest.TestCase):
         self.assertEqual(manifest["inputs"][0]["formats"][0]["extensions"], ["nes"])
         self.assertEqual(manifest["start"]["program"], ["draft.Companion.exe", "draft.Companion"])
         self.assertIn("RecompLauncherPrepare.IsRequested(args)", (output / "Program.cs").read_text())
+        self.assertIn("DirectPlay.IsRequested(args)", (output / "Program.cs").read_text())
         self.assertIn("CopierHeaderRule.Ines16", (output / "GameAdapter.cs").read_text())
         self.assertFalse((self.root / "android").exists())
         generator.create("droid", "Droid", self.root / "android", self.feed, "android")
@@ -121,7 +168,7 @@ class GeneratorTests(unittest.TestCase):
 
     def test_checker_catches_broken_manifests(self):
         checker = load_checker()
-        good = {"format": 1, "name": "G", "repo": "a/b",
+        good = {"$schema": "https://recomplauncher.com/schema/recomplauncher.json", "format": 1, "name": "G", "repo": "a/b", "saves": ["{data}/saves"],
                 "inputs": [{"id": "game", "label": "ROM", "formats": [{"type": "file", "extensions": ["sfc"]}],
                             "dumps": [{"name": "USA", "size": 1, "crc32": "0000abcd"}]}],
                 "start": {"program": ["g.exe"], "args": ["{input:game}"]}}
@@ -157,13 +204,13 @@ class GeneratorTests(unittest.TestCase):
             self.assertFalse((self.root / "not-created").exists())
 
     def test_requires_updater_package_on_feed(self):
-        (self.feed / "Companion.Launcher.Updates.0.10.1.nupkg").unlink()
+        (self.feed / "Companion.Launcher.Updates.0.11.0.nupkg").unlink()
         with self.assertRaises(ValueError):
             generator.create("valid", "Title", self.root / "not-created", self.feed)
         self.assertFalse((self.root / "not-created").exists())
 
     def test_requires_both_pinned_packages(self):
-        (self.feed / "Companion.Launcher.Core.0.10.1.nupkg").unlink()
+        (self.feed / "Companion.Launcher.Core.0.11.0.nupkg").unlink()
         with self.assertRaises(ValueError):
             generator.create("valid", "Title", self.root / "not-created", self.feed)
         self.assertFalse((self.root / "not-created").exists())

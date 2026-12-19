@@ -24,6 +24,7 @@ internal static class Program
         AppBuilder.Configure<ProbeApp>().UseSkia().WithInterFont().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
         var output = Path.GetFullPath(args.Length == 2 && args[0] == "--output" ? args[1] : Path.Combine("build", "portable-smoke", Guid.NewGuid().ToString("N")));
         if (Directory.Exists(output)) throw new IOException("Use a fresh output directory.");
+        Environment.SetEnvironmentVariable(CompanionView.SilentVariable, "1");   // never play sounds on the machine running the tests
         CompanionView.ReduceMotion = true;   // headless time does not run transitions; capture the settled stage
         Directory.CreateDirectory(output);
         var adapter = new ProbeAdapter(Path.Combine(output, "data"));
@@ -89,12 +90,70 @@ internal static class Program
         Check(view.CanClose && !controller.HasChanges, "changes are already saved, so the view can close");
         window.Close();
         checks += PlayChoicesProbe(output);
+        checks += PadProbe(output);
         checks += KitProbe(output);
         checks += UpdatesProbe(output);
         var result = new { passed = true, checks, platform = System.Runtime.InteropServices.RuntimeInformation.OSDescription, output, syntheticOnly = true };
         File.WriteAllText(Path.Combine(output, "verification.json"), JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true }));
         Console.WriteLine(JsonSerializer.Serialize(result)); return 0;
     }
+    /// <summary>
+    /// 0.11.0: a SIMULATED controller (no hardware) drives the portable view: the prompt bar shows that controller's own
+    /// labels, the D-pad moves focus, R1 turns the page, East backs out, Start on a game that is not ready refuses, and
+    /// each moment plays its interface sound (recorded, not played).
+    /// </summary>
+    static int PadProbe(string output)
+    {
+        var count = 0;
+        void Check(bool condition, string name) { if (!condition) throw new Exception("FAIL: " + name); count++; }
+        var root = Path.Combine(output, "pad");
+        var adapter = new ChoosingAdapter(Path.Combine(root, "data"), null);
+        var controller = new LauncherController(adapter);
+        var backend = new SimulatedControllerBackend();
+        var view = new CompanionView(controller, new DesktopLaunchService(), null, backend);
+        var heard = new RecordingSounds();
+        view.UseSoundOutput(heard);
+        var window = new Window { Width = 1120, Height = 800, Content = view };
+        window.Show(); Pump();
+        var clock = TimeSpan.Zero;
+        IReadOnlyList<UiCommand> Tick() { clock += TimeSpan.FromMilliseconds(40); var commands = view.PollPad(clock); Pump(); return commands; }
+        void Press(PhysicalControl control, ControllerState state) { state.Buttons[(int)control] = true; Tick(); state.Buttons[(int)control] = false; Tick(); }
+        Control? Focused() => window.FocusManager?.GetFocusedElement() as Control;
+
+        Tick();
+        Check(view.ControllerPrompts.Count == 0, "no prompts without a controller");
+        var pad = backend.Connect(new ControllerDeviceInfo("sim-sp", "Nintendo Switch Pro Controller", 0x057e, 0x2009, "030000007e0500000920000000016800", "NINTENDO_SWITCH_PRO", "usb"));
+        Tick();
+        var prompts = view.ControllerPrompts;
+        Check(prompts.Count >= 2 && prompts[0].Glyph == "B" && prompts[0].Action == "Select" && prompts.Any(prompt => prompt.Glyph == "L R"),
+            "the prompt bar shows the Switch Pro's own labels (South is B there)");
+        Check(!prompts.Any(prompt => prompt.Action == "Play"), "Start is not offered while the game is not ready");
+        Press(PhysicalControl.DpadDown, pad);
+        Check(Focused() is Button && heard.Played.Contains(UiSound.Move), "the D-pad focuses a control with a move sound");
+        using (var image = window.CaptureRenderedFrame()!) image.Save(Path.Combine(output, "desktop-controller-prompts.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+        Press(PhysicalControl.Start, pad);
+        Check(heard.Played[^1] == UiSound.Error, "Start refuses (with a sound) while the game is not ready");
+        Press(PhysicalControl.RightShoulder, pad);
+        Check(view.CurrentPage != "play" && heard.Played[^1] == UiSound.Page, "R turns the page with a page sound");
+        Press(PhysicalControl.East, pad);
+        Press(PhysicalControl.East, pad);
+        Check(view.CurrentPage == "play", "East from the sidebar goes home to Play");
+        pad.Buttons[(int)PhysicalControl.DpadDown] = true;
+        var repeats = 0;
+        for (var i = 0; i < 20; i++) repeats += Tick().Count(command => command == UiCommand.Down);
+        pad.Buttons[(int)PhysicalControl.DpadDown] = false; Tick();
+        Check(repeats >= 4, "a held direction repeats");
+        window.Close();
+        return count;
+    }
+
+    sealed class RecordingSounds : IUiSoundOutput
+    {
+        public List<UiSound> Played { get; } = new();
+        public void Play(UiSound sound, UiSoundClip clip) { if (clip.Samples.Length > 0) Played.Add(sound); }
+        public void Dispose() { }
+    }
+
     /// <summary>0.9.1: the portable Play page offers Browse for what the game still needs.</summary>
     static int PlayChoicesProbe(string output)
     {

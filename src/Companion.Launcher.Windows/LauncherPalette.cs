@@ -105,8 +105,24 @@ internal sealed class LauncherPalette
         };
         button.FlatAppearance.BorderColor = primary ? Accent : Line;
         button.FlatAppearance.MouseOverBackColor = Blend(button.BackColor, Text, .12f);
-        button.Click += (_, _) => action();
+        button.Click += (_, _) => { Sound?.Invoke(UiSound.Accept); action(); };
         return button;
+    }
+
+    /// <summary>Plays an interface sound (set by the form; buttons made here play Accept when pressed).</summary>
+    public Action<UiSound>? Sound { get; set; }
+
+    /// <summary>A rectangle with rounded corners, for keys, rings and cards.</summary>
+    public static System.Drawing.Drawing2D.GraphicsPath Rounded(Rectangle box, int radius)
+    {
+        var path = new System.Drawing.Drawing2D.GraphicsPath();
+        var d = Math.Max(1, Math.Min(radius * 2, Math.Min(box.Width, box.Height)));
+        path.AddArc(box.X, box.Y, d, d, 180, 90);
+        path.AddArc(box.Right - d, box.Y, d, d, 270, 90);
+        path.AddArc(box.Right - d, box.Bottom - d, d, d, 0, 90);
+        path.AddArc(box.X, box.Bottom - d, d, d, 90, 90);
+        path.CloseFigure();
+        return path;
     }
 
     private static Color Blend(Color source, Color target, float amount) => Color.FromArgb(
@@ -181,12 +197,24 @@ internal sealed class RailButton : Button
         var colour = !Enabled ? Mix(palette.Rail, palette.Muted, .5f) : selected ? palette.Title : hover ? palette.Text : palette.Muted;
         TextRenderer.DrawText(g, Text, Font, new Rectangle(18, 0, Width - 24, Height), colour,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-        if (Focused && ShowFocusCues)
+        if (PadFocus && Focused)
+        {
+            // Driven with a controller: a solid rule-coloured edge on the right says "you are here" from the couch.
+            using var pen = new Pen(palette.Rule, 2f);
+            g.DrawRectangle(pen, 1, 1, Width - 3, Height - 3);
+        }
+        else if (Focused && ShowFocusCues)
         {
             using var pen = new Pen(Color.FromArgb(160, palette.Rule)) { DashStyle = System.Drawing.Drawing2D.DashStyle.Dot };
             g.DrawRectangle(pen, 1, 1, Width - 3, Height - 3);
         }
     }
+
+    /// <summary>True while a controller drives the launcher: focus is drawn solid, not as a keyboard's dotted box.</summary>
+    public bool PadFocus { get; set; }
+
+    protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+    protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
 
     private static Color Mix(Color from, Color to, float amount) => Color.FromArgb(
         (int)(from.R + (to.R - from.R) * amount), (int)(from.G + (to.G - from.G) * amount), (int)(from.B + (to.B - from.B) * amount));

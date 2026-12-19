@@ -17,6 +17,7 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        Environment.SetEnvironmentVariable(LauncherForm.SilentVariable, "1");   // never play sounds on the machine running the tests
         var taskId = Guid.NewGuid().ToString("N");
         var outputIndex = Array.IndexOf(args, "--output");
         var output = Path.GetFullPath(outputIndex >= 0 && outputIndex + 1 < args.Length ? args[outputIndex + 1] :
@@ -136,6 +137,7 @@ internal static class Program
             results.Add(PathsAndSwitches(Path.Combine(data, "paths"), output));
             results.Add(NoReleasesYet(Path.Combine(data, "no-releases"), output));
             results.Add(PlayPageChoices(Path.Combine(data, "play-choices"), output));
+            results.Add(ControllerNavigation(Path.Combine(data, "pad"), output));
             results.Add(BackdropPage(Path.Combine(data, "backdrop"), output));
             results.Add(UpdatesPage(Path.Combine(data, "updates"), output));
             results.AddRange(KitPages(Path.Combine(data, "kit"), output));
@@ -194,6 +196,73 @@ internal static class Program
     }
 
     /// <summary>0.9.1: the Play page offers Browse for what the game still needs, and Play enables once it is chosen.</summary>
+    /// <summary>
+    /// 0.11.0: a SIMULATED controller drives the launcher (no hardware): the prompt footer appears with the labels printed
+    /// on that controller, the D-pad moves focus, the shoulders turn pages, East backs out to the sidebar, Start plays,
+    /// and each moment plays its interface sound (recorded, not played).
+    /// </summary>
+    private static object ControllerNavigation(string root, string output)
+    {
+        Directory.CreateDirectory(root);
+        var adapter = new ProbeAdapter(root, Path.Combine(AppContext.BaseDirectory, "Engine", "SampleEngine.exe"));
+        var controller = new LauncherController(adapter);
+        var backend = new SimulatedControllerBackend();
+        using var form = new LauncherForm(controller, null, backend) { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-32000, -32000) };
+        var heard = new RecordingSounds();
+        form.UseSoundOutput(heard);
+        form.Show();
+        Application.DoEvents();
+        var clock = TimeSpan.Zero;
+        IReadOnlyList<UiCommand> Tick() { clock += TimeSpan.FromMilliseconds(40); var commands = form.PollPad(clock); Application.DoEvents(); return commands; }
+        void Press(PhysicalControl control, ControllerState state) { state.Buttons[(int)control] = true; Tick(); state.Buttons[(int)control] = false; Tick(); }
+
+        Tick();
+        Require(form.ControllerPrompts.Count == 0, "Prompts showed with no controller connected.");
+        var pad = backend.Connect(new ControllerDeviceInfo("sim-ds", "DualSense Wireless Controller", 0x054c, 0x0ce6, "030000004c050000e60c000000016800", "PS5", "usb"));
+        Tick();
+        var prompts = form.ControllerPrompts;
+        Require(prompts.Count >= 3 && prompts[0].Glyph == "✕" && prompts[0].Action == "Select" && prompts.Any(prompt => prompt.Glyph == "L1 R1" && prompt.Action == "Pages"),
+            "The footer does not show the DualSense's own labels: " + string.Join(", ", prompts.Select(prompt => prompt.Glyph + " " + prompt.Action)));
+        Require(prompts.Any(prompt => prompt.Glyph == "Options" && prompt.Action == "Play"), "A ready game does not offer Start (Options) to play.");
+
+        Press(PhysicalControl.DpadDown, pad);
+        Require(form.ActiveControl is Button && heard.Played.Contains(UiSound.Move), "The D-pad did not focus a control with a move sound.");
+        Capture(form, Path.Combine(output, "controller-prompts.png"));
+
+        Press(PhysicalControl.RightShoulder, pad);
+        Require(form.CurrentPage != "play" && heard.Played[^1] == UiSound.Page, "R1 did not turn the page with a page sound.");
+        var turnedTo = form.CurrentPage;
+        Press(PhysicalControl.DpadRight, pad);   // into the page
+        Press(PhysicalControl.East, pad);        // back out to its sidebar link
+        Require(form.ActiveControl is { AccessibleName: { } name } && form.CurrentPage == turnedTo && heard.Played[^1] == UiSound.Back, "Circle did not return focus to the sidebar.");
+        Press(PhysicalControl.East, pad);        // and from the sidebar, home to Play
+        Require(form.CurrentPage == "play", "Circle from the sidebar did not go back to Play.");
+        Press(PhysicalControl.LeftShoulder, pad);
+        Press(PhysicalControl.RightShoulder, pad);
+        Require(form.CurrentPage == "play", "L1 then R1 did not come back to the same page.");
+
+        // Held directions repeat after a pause, like a console menu.
+        pad.Buttons[(int)PhysicalControl.DpadDown] = true;
+        var repeats = 0;
+        for (var i = 0; i < 20; i++) repeats += Tick().Count(command => command == UiCommand.Down);
+        pad.Buttons[(int)PhysicalControl.DpadDown] = false; Tick();
+        Require(repeats >= 4, "A held direction did not repeat (" + repeats + " moves in 800 ms).");
+
+        var before = adapter.PlanCalls.Count;
+        Press(PhysicalControl.Start, pad);
+        PumpUntil(() => adapter.PlanCalls.Count == before + 1 && File.Exists(adapter.NormalReceipt), "Options (Start) did not play.");
+        Require(heard.Played.Contains(UiSound.Launch), "Play did not make its launch sound.");
+        PumpUntil(() => Action(form, "Play").Enabled && VisibleStatus(form, "Game closed"), "The game started from the controller did not hand back.");
+        return new { name = "controller-navigation-prompts-and-sounds", passed = true, sounds = heard.Played.Select(sound => sound.ToString()).ToArray() };
+    }
+
+    private sealed class RecordingSounds : IUiSoundOutput
+    {
+        public List<UiSound> Played { get; } = new();
+        public void Play(UiSound sound, UiSoundClip clip) { if (clip.Samples.Length > 0) Played.Add(sound); }
+        public void Dispose() { }
+    }
+
     private static object PlayPageChoices(string root, string output)
     {
         Directory.CreateDirectory(root);

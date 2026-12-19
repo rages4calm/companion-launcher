@@ -1,0 +1,139 @@
+using Companion.Launcher.Core;
+using Companion.Launcher.Input;
+
+/// <summary>0.11.0: interface sounds, controller navigation and the RecompLauncher environment, all synthetic.</summary>
+static class PadSoundTests
+{
+    public static int Run(string temporary)
+    {
+        var checks = 0;
+        void Check(bool condition, string label) { if (!condition) throw new Exception("FAIL: " + label); checks++; }
+
+        // ---- Sounds: built in, from a WAV, silenced, scaled.
+        foreach (var sound in Enum.GetValues<UiSound>())
+        {
+            var clip = UiSoundBank.Synthesize(sound);
+            Check(clip.Channels == 1 && clip.SampleRate == 44100 && clip.Duration > TimeSpan.FromMilliseconds(30) && clip.Duration < TimeSpan.FromMilliseconds(800),
+                $"built-in {sound} is a short mono clip");
+            Check(clip.Samples.Max(sample => Math.Abs((int)sample)) > 1000 && Math.Abs((int)clip.Samples[0]) < 200 && Math.Abs((int)clip.Samples[^1]) < 200,
+                $"built-in {sound} is audible and starts and ends near silence (no click)");
+        }
+        Check(UiSoundBank.Synthesize(UiSound.Launch).Duration > UiSoundBank.Synthesize(UiSound.Move).Duration * 4, "Play's sound is the big one, a move's the smallest");
+        var tone = new UiSoundClip(Enumerable.Range(0, 4410).Select(i => (short)(Math.Sin(i / 10.0) * 20000)).ToArray(), 2, 22050);
+        var wave = tone.ToWave();
+        var read = UiSoundBank.ReadWave(wave);
+        Check(read is not null && read.Channels == 2 && read.SampleRate == 22050 && read.Samples.SequenceEqual(tone.Samples), "a 16-bit WAV round-trips");
+        var custom = Path.Combine(temporary, "synthetic-accept.wav");
+        File.WriteAllBytes(custom, wave);
+        var files = new UiSoundFiles { Accept = custom, Back = UiSoundFiles.Silent };
+        var scaled = UiSoundBank.Clip(UiSound.Accept, files, 0.5)!;
+        Check(scaled.SampleRate == 22050 && scaled.Samples.Max() <= tone.Samples.Max() / 2 + 1, "the game's WAV is used, at the theme's volume");
+        Check(UiSoundBank.Clip(UiSound.Back, files, 1) is null, "a moment set to Silent makes no sound");
+        Check(UiSoundBank.Clip(UiSound.Move, files, 1)!.SampleRate == 44100, "a moment the game left out uses the built-in sound");
+        Check(UiSoundBank.Clip(UiSound.Move, null, 0) is null, "volume 0 is silent");
+        var eightBit = (byte[])wave.Clone();
+        BitConverter.GetBytes((short)8).CopyTo(eightBit, 34);
+        Check(UiSoundBank.ReadWave(eightBit) is null, "a WAV that is not 16-bit PCM is not used (falls back)");
+        var heard = new List<UiSound>();
+        var player = new UiSoundPlayer(new Recorder(heard), null, 0.5, enabled: false);
+        player.Play(UiSound.Accept);
+        player.Enabled = true;
+        player.Play(UiSound.Page);
+        Check(heard.SequenceEqual(new[] { UiSound.Page }), "the player's Sounds switch is honoured");
+        new UiSoundPlayer(new Throwing(), null, 1, true).Play(UiSound.Move);   // must not throw
+        checks++;
+        var prefs = Path.Combine(temporary, "prefs");
+        new LauncherPreferences { Sounds = false }.Save(prefs);
+        Check(!LauncherPreferences.Load(prefs).Sounds && LauncherPreferences.Load(Path.Combine(temporary, "nowhere")).Sounds, "the Sounds choice is saved; sounds default on");
+
+        // ---- Navigation: press once, repeat when held, stick like the D-pad, the launch press is ignored.
+        var navigator = new PadNavigator();
+        var device = new ControllerDeviceInfo("1", "Xbox Wireless Controller", 0x045e, 0x0b13, "x", "XBOXONE", "usb");
+        var state = new ControllerState();
+        var time = TimeSpan.Zero;
+        IReadOnlyList<UiCommand> Step(int milliseconds = 30) { time += TimeSpan.FromMilliseconds(milliseconds); return navigator.Update(new[] { (device, state) }, time); }
+        state.Buttons[(int)PhysicalControl.South] = true;
+        Check(Step().Count == 0, "a button already held when the launcher opens does nothing");
+        Check(Step().Count == 0, "until it is released");
+        state.Buttons[(int)PhysicalControl.South] = false; Step();
+        state.Buttons[(int)PhysicalControl.South] = true;
+        Check(Step().SequenceEqual(new[] { UiCommand.Accept }) && Step().Count == 0, "a press acts once");
+        state.Buttons[(int)PhysicalControl.South] = false; Step();
+        state.Buttons[(int)PhysicalControl.DpadDown] = true;
+        Check(Step().SequenceEqual(new[] { UiCommand.Down }), "a direction acts at once");
+        Check(Step(300).Count == 0, "then waits before repeating");
+        Check(Step(100).SequenceEqual(new[] { UiCommand.Down }) && Step(100).SequenceEqual(new[] { UiCommand.Down }), "then repeats");
+        state.Buttons[(int)PhysicalControl.DpadDown] = false; Step();
+        state.LeftX = 0.7;
+        Check(Step().SequenceEqual(new[] { UiCommand.Right }), "the left stick moves like the D-pad");
+        state.LeftX = 0.5;
+        Check(Step().Count == 0, "with hysteresis: easing off a little does not re-press");
+        state.LeftX = 0.2; Step();
+        state.LeftX = 0.5;
+        Check(Step().Count == 0, "and a half-push from rest does not count");
+        state.LeftX = 0;
+        Step();
+        navigator.ButtonsInUse = true;
+        state.Buttons[(int)PhysicalControl.East] = true;
+        Check(Step().Count == 0 && navigator.HoldProgress < 0.1, "on a page that uses the buttons, East does nothing at first");
+        var left = Enumerable.Range(0, 40).SelectMany(_ => Step()).ToList();
+        Check(left.SequenceEqual(new[] { UiCommand.Back }), "holding East leaves, once");
+        state.Buttons[(int)PhysicalControl.East] = false; Step();
+        Check(navigator.HoldProgress == 0, "releasing resets the hold");
+
+        // ---- Prompts in the controller's own labels, and RecompLauncher's pad hint for unknown controllers.
+        string Glyph(ControllerDeviceInfo pad, Func<string, string?>? environment = null) =>
+            ControllerPrompts.Footer(pad, true, false, false, environment: environment)[0].Glyph;
+        Check(Glyph(device) == "A", "Xbox: South reads A");
+        Check(Glyph(new ControllerDeviceInfo("2", "DualSense Wireless Controller", 0x054c, 0x0ce6, "x", "PS5", "usb")) == "✕", "DualSense: South reads ✕");
+        Check(Glyph(new ControllerDeviceInfo("3", "Pro Controller", 0x057e, 0x2009, "x", "NINTENDO_SWITCH_PRO", "usb")) == "B", "Switch Pro: South reads B");
+        var unknown = new ControllerDeviceInfo("4", "Mystery Pad", 0x1234, 0x5678, "x", "STANDARD", "usb");
+        Check(Glyph(unknown) == "1", "an unknown pad gets generic labels");
+        Func<string, string?> underRecompLauncher = name => name switch { "RECOMPLAUNCHER" => "1", "RECOMPLAUNCHER_PAD" => "playstation", _ => null };
+        Check(Glyph(unknown, underRecompLauncher) == "✕", "under RecompLauncher an unknown pad follows RECOMPLAUNCHER_PAD");
+        Check(Glyph(device, underRecompLauncher) == "A", "a recognised pad keeps its own labels");
+        var footer = ControllerPrompts.Footer(device, canPlay: true, buttonsInUse: false, onFirstPage: false);
+        Check(footer.Select(prompt => prompt.Action).SequenceEqual(new[] { "Select", "Back", "Pages", "Play" }) && footer[0].Colour == "#6CC04A", "the footer lists Select, Back, Pages, Play with Xbox colours");
+        Check(ControllerPrompts.Footer(device, true, buttonsInUse: true, false).Single().Action == "Hold to leave", "the Controller page shows only how to leave");
+
+        // ---- RecompLauncher's environment.
+        Func<string, string?> Env(params (string, string)[] values) => name => values.FirstOrDefault(pair => pair.Item1 == name).Item2;
+        var data = Path.Combine(temporary, "Recomp Library", "game", "recompdata");
+        Check(RecompLauncherEnvironment.DataDirectory(Env(("RECOMPLAUNCHER", "1"), ("RECOMPLAUNCHER_DATA", data))) == Path.GetFullPath(data), "RECOMPLAUNCHER_DATA is the data root");
+        Check(RecompLauncherEnvironment.DataDirectory(Env(("RECOMPLAUNCHER_DATA", data))) is null, "only when RecompLauncher started the game");
+        Check(RecompLauncherEnvironment.DataDirectory(Env(("RECOMPLAUNCHER", "1"), ("RECOMPLAUNCHER_DATA", "relative"))) is null, "a relative path is ignored");
+        Check(RecompLauncherEnvironment.BigPicture(Env(("RECOMPLAUNCHER", "1"), ("RECOMPLAUNCHER_MODE", "bigpicture"))) &&
+              !RecompLauncherEnvironment.BigPicture(Env(("RECOMPLAUNCHER", "1"), ("RECOMPLAUNCHER_MODE", "desktop"))), "Big Picture mode is recognised");
+        var none = Env();
+        Check(DirectPlay.IsRequested(new[] { "--play" }, none) && !DirectPlay.IsRequested(Array.Empty<string>(), none), "--play asks for direct play");
+        Check(DirectPlay.IsRequested(Array.Empty<string>(), Env(("RECOMPLAUNCHER", "1"), ("RECOMPLAUNCHER_MODE", "bigpicture"))), "Big Picture asks for direct play");
+        Check(!DirectPlay.IsRequested(new[] { "--play", "--smoke-test" }, none) && !DirectPlay.IsRequested(new[] { "--launcher" }, Env(("RECOMPLAUNCHER", "1"), ("RECOMPLAUNCHER_MODE", "bigpicture"))),
+            "a smoke test, or --launcher, always opens the window");
+        // A player who set the game up before installing it through RecompLauncher keeps their files (copied, not moved).
+        var oldRoot = Path.Combine(temporary, "user-root");
+        Directory.CreateDirectory(Path.Combine(oldRoot, "adopt-game", "original", "saves"));
+        File.WriteAllText(Path.Combine(oldRoot, "adopt-game", "original", "saves", "slot1.sav"), "synthetic save");
+        var managed = Env(("RECOMPLAUNCHER", "1"), ("RECOMPLAUNCHER_DATA", data));
+        CompanionDataPaths.AdoptUserData("adopt-game", data, oldRoot, managed);
+        Check(File.ReadAllText(Path.Combine(data, "adopt-game", "original", "saves", "slot1.sav")) == "synthetic save" &&
+              File.Exists(Path.Combine(oldRoot, "adopt-game", "original", "saves", "slot1.sav")), "old data is copied into RecompLauncher's folder and left where it was");
+        File.WriteAllText(Path.Combine(oldRoot, "adopt-game", "original", "saves", "slot1.sav"), "changed later outside");
+        CompanionDataPaths.AdoptUserData("adopt-game", data, oldRoot, managed);
+        Check(File.ReadAllText(Path.Combine(data, "adopt-game", "original", "saves", "slot1.sav")) == "synthetic save", "only the first time: RecompLauncher's copy is never overwritten");
+        CompanionDataPaths.AdoptUserData("other-game", Path.Combine(temporary, "elsewhere"), oldRoot, managed);
+        Check(!Directory.Exists(Path.Combine(temporary, "elsewhere")), "a game not using RecompLauncher's folder is left alone");
+        return checks;
+    }
+
+    sealed class Recorder(List<UiSound> heard) : IUiSoundOutput
+    {
+        public void Play(UiSound sound, UiSoundClip clip) => heard.Add(sound);
+        public void Dispose() { }
+    }
+
+    sealed class Throwing : IUiSoundOutput
+    {
+        public void Play(UiSound sound, UiSoundClip clip) => throw new InvalidOperationException("synthetic broken audio device");
+        public void Dispose() { }
+    }
+}

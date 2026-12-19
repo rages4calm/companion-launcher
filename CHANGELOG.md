@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.11.0
+
+The launcher now works from the couch and sounds like part of the game. It also follows RecompLauncher's current
+developer rules, which were researched in full: the docs, the schema, and how the most-installed games in its catalogue
+ship.
+
+- **Controller navigation (both shells).** Any controller drives the launcher:
+  - The D-pad or left stick moves focus, with a pause and then repeat when held, and South selects.
+  - East backs out to the sidebar, then home to Play.
+  - The shoulders change page, and Start plays.
+  - Choices and sliders change with left and right.
+  - The Controller page keeps its buttons for testing: hold East to leave.
+  - A press already held when the window opens or regains focus is ignored until released.
+  - `PadNavigator` (Input) does the timing and is tested without hardware.
+- **Controller prompt footer.** While a controller is connected, a strip under the status line shows Select, Back,
+  Pages and Play as printed on that controller, in its own colours: ✕ ○ on PlayStation, B A on Nintendo, A B on Xbox,
+  and the SNES colours on SNES-style pads. The focused control gets a ring in the rule colour, and sidebar links a solid edge.
+- **Interface sounds.** Sounds for move, accept, back, page, Play and refusal. The built-in ones are synthesized at run
+  time, so no audio files ship. `LauncherTheme.Sounds` (`UiSoundFiles`) swaps in the game's own 16-bit WAVs per
+  moment, or silences one; `SoundVolume` sets the level. The player has a Sounds switch in the sidebar, saved in
+  `launcher-preferences.json`. Windows plays through the system sound API; Avalonia plays through SDL3 audio
+  (`Sdl3UiSoundOutput`) where it is present. Tests, smoke renders and `COMPANION_LAUNCHER_SILENT=1` stay silent.
+- **RecompLauncher, brought up to its current rules:**
+  - **Data:** under RecompLauncher, the data root is `RECOMPLAUNCHER_DATA`, the only place its rules allow a game to
+    write. A player's existing folder is copied in the first time, never moved.
+  - **Big Picture:** `RECOMPLAUNCHER_MODE=bigpicture` starts the game straight away when nothing needs choosing
+    (`DirectPlay`), and the launcher returns the game's exit code.
+  - **Flags:** `--play` does the same anywhere, and `--launcher` forces the window.
+  - **Pad hint:** `RECOMPLAUNCHER_PAD` picks the prompts for a controller the catalogue does not know.
+  - **Manifest:** the generated `recomplauncher.json` lists saves under `{data}` instead of `{local}` (now an error),
+    and adds `exit_codes` and `folders`.
+  - **Checker:** `check_recomplauncher.py` knows the current rules: read-only tokens, `..`, unknown top-level fields,
+    the deprecated `game` field, legacy Switch keys, and missing `saves`/`$schema`. With `--archive` it checks a
+    release file's name, layout and manifest.
+  - **Packager:** the new `scripts/package_recomplauncher.py` packs one release per system with the manifest beside
+    the program. It refuses installers, a `recompdata` folder and the player's own ROM.
+
 ## 0.10.1
 
 - **Fix (both shells):** the sidebar and title bar showed a game's version with the commit the .NET SDK appends

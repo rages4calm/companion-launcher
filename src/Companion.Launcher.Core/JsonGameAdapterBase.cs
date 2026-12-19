@@ -16,6 +16,7 @@ public abstract class JsonGameAdapterBase : IGameAdapter
         // A relative root (from a setting, an environment variable or --data-root) resolves against the launcher's
         // folder, never the current directory, which is wherever the player happened to start it from.
         DataRoot = LauncherPaths.ResolveUserPath(dataRoot);
+        CompanionDataPaths.AdoptUserData(definition.Id, DataRoot);
     }
 
     public string ProfileDirectory(ProfileDescriptor profile)

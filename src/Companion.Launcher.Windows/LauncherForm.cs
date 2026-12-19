@@ -187,13 +187,25 @@ public sealed partial class LauncherForm : Form
         status.Font = LauncherPalette.Font(10);
         status.TextAlign = ContentAlignment.MiddleLeft;
         status.AutoEllipsis = true;
-        footer.Controls.Add(status, 0, 0);
+        // The status line, with the controller prompts under it while a controller is connected (0.11.0).
+        var statusCell = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty, BackColor = palette.Rail, Height = 58 };
+        footer.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // the row is the footer's height, not the panel's default 100 px
+        promptStrip = new PromptStrip(palette) { Dock = DockStyle.Bottom, Height = 28, BackColor = palette.Rail, Visible = false };
+        statusCell.Controls.Add(status);
+        statusCell.Controls.Add(promptStrip);
+        footer.Controls.Add(statusCell, 0, 0);
         // Changes save the moment they are made; this takes the last one back.
         undoButton = palette.Button("Undo last change", UndoLastChange, width: 194);
         undoButton.Name = "undo";
         footer.Controls.Add(undoButton, 1, 0);
         layout.Controls.Add(footer, 1, 2);
 
+        InitializePad(controllerBackend);
+        if (BuildSoundSwitch() is { } soundSwitch && rail.Controls["rail.footer"] is { } railFooter)
+        {
+            railFooter.Controls.Add(soundSwitch);
+            railFooter.Controls.SetChildIndex(soundSwitch, 0);
+        }
         ShowPage("play");
         Notify("Changes save as soon as you make them.");
         gameTimer.Tick += (_, _) => RefreshRunningGames();
@@ -256,7 +268,7 @@ public sealed partial class LauncherForm : Form
     private void AddNavigation(string key, string title)
     {
         var button = new RailButton(palette, title) { Size = new Size(218, 42), Margin = new Padding(0, 0, 0, 2) };
-        button.Click += (_, _) => ShowPage(key);
+        button.Click += (_, _) => { if (key != currentPage) sounds.Play(UiSound.Page); ShowPage(key); };
         navigationButtons.Add(key, button);
         navigation.Controls.Add(button);
     }
@@ -828,11 +840,13 @@ public sealed partial class LauncherForm : Form
             var plan = controller.BuildLaunchPlan(resume);
             var backupNote = BackupBeforePlay();
             controllerSession?.Backend?.Suspend();
+            if (ownsPadBackend) padBackend?.Suspend();
             var running = ProcessGameRuntime.Start(plan);
             runningGames.Add(running);
+            sounds.Play(UiSound.Launch);
             Notify("Game started." + backupNote);
         }
-        catch (Exception error) { Notify(error.Message, true); }
+        catch (Exception error) { sounds.Play(UiSound.Error); Notify(error.Message, true); }
         RefreshActions();
     }
 
@@ -1104,6 +1118,7 @@ public sealed partial class LauncherForm : Form
             updateOperation?.Cancel();
             if (ownsUpdates) updates?.Dispose();
             DisposeExtensions();
+            DisposePad();
             foreach (var running in runningGames) running.Dispose();
             runningGames.Clear();
         }

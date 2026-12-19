@@ -274,7 +274,8 @@ In such a copy it makes no start-up request and never installs. The Updates page
 RecompLauncher installs a game from the GitHub releases named in the game's `recomplauncher.json`.
 Its `prepare` step runs the launcher without a window to build the game from the player's files.
 Implement `IRecompLauncherGame` on the adapter and the Windows shell's `CompanionApplication.Run`
-handles that step. Avalonia hosts call `RecompLauncherPrepare.Run` themselves before starting the app.
+handles that step, and Big Picture straight-to-game (below). Avalonia hosts call `RecompLauncherPrepare.Run` and
+`DirectPlay.Run` themselves before starting the app; the generated `Program.cs` already does.
 
 ```csharp
 public bool IsPrepared() => File.Exists(builtMarker);              // cheap; runs after every release
@@ -293,10 +294,89 @@ The protocol, which games no longer write themselves:
 
 `new_game.py` writes a `recomplauncher.json` and a starter `IRecompLauncherGame`, which keeps a
 verified copy of the ROM. Pass `--repo OWNER/NAME` and `--dump NAME:SIZE:CRC32` per supported ROM,
-or fill them in later. Before publishing, run `scripts/check_recomplauncher.py recomplauncher.json`.
-It reports placeholders, malformed dumps and `{input:ID}` references to undeclared inputs.
-Packaging the Linux and macOS archives under the names RecompLauncher expects stays in each game's
-release workflow.
+or fill them in later.
+
+**What the kit already does under RecompLauncher (0.11.0).** These follow RecompLauncher's developer guide
+(`docs/DEVELOPERS.md` in `elripalda/RecompLauncher`, read December 2026); a game built on the kit gets them without code:
+
+| RecompLauncher asks | The kit |
+|---|---|
+| Write only under `{install}` and `{data}`; use `RECOMPLAUNCHER_DATA` as the one data root | `CompanionDataPaths.DesktopRoot()` returns `RECOMPLAUNCHER_DATA` when RecompLauncher started the game. The first time, a player's existing folder from `%LOCALAPPDATA%\CompanionGames` (or the XDG / Application Support equivalent) is **copied** in, never moved |
+| No self-update or update check when `RECOMPLAUNCHER=1` | The Updates page says RecompLauncher keeps the copy up to date and never checks or installs |
+| Skip your own launcher window in Big Picture mode | With `RECOMPLAUNCHER_MODE=bigpicture` the launcher starts the game straight away and returns its exit code. It opens the window only when something must be chosen first. `--play` does the same anywhere; `--launcher` forces the window |
+| Show the right button glyphs (`RECOMPLAUNCHER_PAD`) | The controller prompt footer uses it for a controller the catalogue does not recognise |
+| Headless, idempotent `prepare` with `progress`/`wrong-input` lines | `RecompLauncherPrepare` (above) |
+
+**The manifest.** The generated `recomplauncher.json` lists the saves at `{data}/<id>/…/saves`: never the
+RetroAchievements token beside them, since RecompLauncher can upload saves to its cloud. It also sets
+`exit_codes` and `folders.saves`. Check it before every release:
+
+```
+python scripts/check_recomplauncher.py recomplauncher.json
+```
+
+The checker follows the current rules. These are errors:
+- `{local}`, `{documents}`, `{config}`, `{appdata}` or `{home}` in `saves`/`config`/`folders`/`start`/`prepare` (since 2026-12-02);
+- `..` in a path;
+- unknown top-level fields (RecompLauncher skips the whole file);
+- placeholders, malformed dumps, and `{input:ID}` references to undeclared inputs.
+
+It warns about the deprecated top-level `game` field, legacy `shared` Switch keys, a missing `$schema` and missing `saves`.
+
+**The release files.** RecompLauncher installs straight from GitHub releases and never runs an installer.
+Each system gets one portable archive, named for its system and CPU, with `recomplauncher.json` at the top beside the
+program. Pack them with:
+
+```
+python scripts/package_recomplauncher.py --build out/win-x64 --manifest recomplauncher.json \
+    --name MyGame --version 1.2.0 --system windows --arch x64 --output dist
+```
+
+That writes `dist/MyGame-v1.2.0-Windows-x64.zip` (Linux: `.tar.xz`; macOS: a `.zip` holding the `.app`) and checks
+the result. It refuses to pack an installer, a `recompdata` folder, or any file with an extension the manifest asks
+the player for (their ROM), so a test copy left in the build folder cannot ship. Check a file made elsewhere with
+`check_recomplauncher.py --archive FILE`. For Linux, RecompLauncher also wants an AppImage of the same folder; it
+unpacks it and runs `AppRun` with `APPIMAGE` unset, so put `recomplauncher.json` at the AppDir root too.
+
+Left to each game, because they need the game itself:
+- `inputs[].check` or `dumps` (Verified Copies);
+- `settings`/`config` mirroring the game's own settings file;
+- `mods`, `looks` and `system` requirements, copied only from the game's README.
+
+## 6b. Interface sounds and controller navigation (0.11.0)
+
+Every launcher can now be driven from the couch, with no adapter code:
+- Any controller moves focus (D-pad or left stick, with a pause and then repeat when held), and South selects.
+- East backs out to the sidebar, then home to Play.
+- The shoulders change page, and Start plays.
+- Choice rows change with left and right, like a console menu's `< VALUE >` rows.
+- A prompt strip under the status line shows those buttons **as printed on the controller in hand**: ✕ ○ on a
+  DualSense in their colours, B A on a Switch Pro, A B on an Xbox pad.
+- The focused control wears a ring in the rule colour.
+- On the Controller page the buttons are being tested, so only a long hold of East leaves it.
+- SDL3 is loaded the same way as for the Controller page; without SDL3 the launcher simply has no controller navigation.
+
+Interface sounds play for moves, presses, page changes, Play and refusals. The built-in sounds are synthesized at run
+time, so the kit ships no audio files. To use the game's own sounds, ship 16-bit PCM WAVs beside the launcher:
+
+```csharp
+Branding = new LauncherTheme(...)
+{
+    Sounds = new UiSoundFiles
+    {
+        Accept = Path.Combine(AppContext.BaseDirectory, "Assets", "ui-accept.wav"),
+        Launch = Path.Combine(AppContext.BaseDirectory, "Assets", "ui-start.wav"),
+        Move = UiSoundFiles.Silent,              // this moment makes no sound
+    },                                           // moments left out use the built-in sound
+    SoundVolume = 0.5,                           // 0 turns them off for this game
+}
+```
+
+- Use only sounds the game's authors made or licensed for this; the kit's no-private-assets rule applies.
+- The player turns sounds on or off in the sidebar. The choice is saved in `launcher-preferences.json` in the data root.
+- Windows plays through the system sound API. The Avalonia shell plays through SDL3's audio where SDL3 is present,
+  and is silent otherwise (Android has no sound yet).
+- Automated runs stay silent: smoke renders, and anything with `COMPANION_LAUNCHER_SILENT=1` in the environment.
 
 ## 7. Controllers (optional)
 
@@ -361,7 +441,7 @@ What they add on top of 0.2.0, and where it lands now:
 - **Settings.** Lagoon's native INI editor maps onto `IniDocument` plus `NativeFileStore`.
   Its edition chooser, X68000 setup and save-copy tools stay game code, exposed as tools.
 
-A migration should bump the pins to 0.10.1 in a branch of that game, build against copied
+A migration should bump the pins to 0.11.0 in a branch of that game, build against copied
 fixtures, prove that settings, save and token paths are unchanged, and replace the released
 launcher only when the owner asks.
 

@@ -99,11 +99,7 @@ public sealed unsafe class Sdl3ControllerBackend : IControllerBackend
 
     public Sdl3ControllerBackend(IEnumerable<string>? searchDirectories = null)
     {
-        var names = OperatingSystem.IsWindows() ? new[] { "SDL3.dll" } : OperatingSystem.IsMacOS() ? new[] { "libSDL3.0.dylib", "libSDL3.dylib" } : new[] { "libSDL3.so.0", "libSDL3.so" };
-        foreach (var directory in (searchDirectories ?? Array.Empty<string>()).Append(AppContext.BaseDirectory))
-            foreach (var name in names)
-                if (library == IntPtr.Zero && File.Exists(Path.Combine(directory, name))) NativeLibrary.TryLoad(Path.Combine(directory, name), out library);
-        foreach (var name in names) if (library == IntPtr.Zero) NativeLibrary.TryLoad(name, out library);
+        library = Sdl3Library.Load(searchDirectories);
         if (library == IntPtr.Zero) { UnavailableReason = "SDL3 was not found, so live controller testing is off. Layouts and bindings can still be edited."; return; }
         try
         {

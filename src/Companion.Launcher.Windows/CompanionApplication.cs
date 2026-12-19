@@ -7,8 +7,9 @@ namespace Companion.Launcher.Windows;
 public static class CompanionApplication
 {
     /// <summary>
-    /// Runs the launcher, renders every declared page with --smoke-test [fresh directory], or runs RecompLauncher's
-    /// windowless setup step (<see cref="RecompLauncherPrepare.Flag"/>) for adapters that implement <see cref="IRecompLauncherGame"/>.
+    /// Runs the launcher, starts the game without a window (<c>--play</c>, or RecompLauncher's Big Picture mode, falling
+    /// back to the window when something must be chosen first), renders every declared page with --smoke-test
+    /// [fresh directory], or runs RecompLauncher's windowless setup step (<see cref="RecompLauncherPrepare.Flag"/>) for adapters that implement <see cref="IRecompLauncherGame"/>.
     /// </summary>
     [STAThread]
     public static int Run(IGameAdapter adapter, string[]? args = null)
@@ -26,6 +27,8 @@ public static class CompanionApplication
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             var controller = new LauncherController(adapter);
+            // --play, or RecompLauncher's Big Picture mode: straight into the game, the window only if something is missing.
+            if (DirectPlay.IsRequested(args) && DirectPlay.Run(controller, Console.Error) is { } exitCode) return exitCode;
             var smoke = Array.IndexOf(args, "--smoke-test");
             // A smoke render must not depend on (or touch) whatever controllers happen to be plugged in.
             using var form = new LauncherForm(controller, null, smoke >= 0 ? new Companion.Launcher.Input.SimulatedControllerBackend() : null);

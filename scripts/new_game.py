@@ -8,7 +8,7 @@ import json
 import re
 from pathlib import Path
 
-VERSION = "0.10.1"
+VERSION = "0.11.0"
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -49,9 +49,14 @@ def recomplauncher_manifest(game_id: str, title: str, platform: str, repo: str |
         "inputs": [game_input],
         "prepare": {"program": programs, "args": ["--recomplauncher-prepare", "--rom={input:game}"],
                     "label": "Setting up the game from your ROM"},
+        # No arguments: the Companion window opens on the desktop; in RecompLauncher's Big Picture mode it starts the
+        # game straight away when nothing needs choosing (RECOMPLAUNCHER_MODE=bigpicture), as RecompLauncher asks.
         "start": {"program": programs},
-        # The default data root (CompanionDataPaths.DesktopRoot) keeps settings, saves and the token here.
-        "saves": [f"{{local}}/CompanionGames/{game_id}"],
+        # Under RecompLauncher the data root is RECOMPLAUNCHER_DATA ({data}), the only place a game may write. Only the
+        # saves are listed (never the RetroAchievements token beside them): RecompLauncher backs these up and cloud-saves them.
+        "saves": [f"{{data}}/{game_id}/original/original/unseeded/saves"],
+        "folders": {"saves": [{"path": f"{{data}}/{game_id}/original/original/unseeded/saves"}]},
+        "exit_codes": {"0": "ok"},
     }
     if platform == "windows":
         manifest["system"] = {"windows": {"version": "10"}}
@@ -255,8 +260,11 @@ for the runtime (see `runtime/companion_input.h` in the Companion.Launcher.Input
 RecompLauncher: `recomplauncher.json` describes the game to RecompLauncher. Its setup step runs
 `{game_id}.Companion.exe --recomplauncher-prepare --rom=<path>` without a window; `PrepareAsync`
 in `GameAdapter.cs` does the work. Before publishing, fill in `repo` and the ROM dumps, then run
-`python <Companion Launcher>/scripts/check_recomplauncher.py recomplauncher.json`. Installs that
-RecompLauncher manages update through RecompLauncher, never through the built-in updater.
+`python <Companion Launcher>/scripts/check_recomplauncher.py recomplauncher.json`. Pack each release with
+`scripts/package_recomplauncher.py` (it names the file for its system and CPU, puts the manifest beside the program
+and refuses to pack a ROM). Under RecompLauncher the game's settings and saves live in its data folder
+(RECOMPLAUNCHER_DATA), Big Picture mode skips this window when nothing needs choosing, and updates come from
+RecompLauncher, never the built-in updater.
 ''',
         ".gitignore": "bin/\nobj/\n.vs/\n*.user\n",
     }
@@ -285,6 +293,8 @@ internal static class Program
     {
         // RecompLauncher's windowless setup step (see recomplauncher.json).
         if (RecompLauncherPrepare.IsRequested(args)) { Environment.ExitCode = RecompLauncherPrepare.Run(new GameAdapter(), args); return; }
+        // Straight to the game under RecompLauncher's Big Picture mode, or with --play, when nothing needs choosing.
+        if (DirectPlay.IsRequested(args) && DirectPlay.Run(new LauncherController(new GameAdapter()), Console.Error) is { } exitCode) { Environment.ExitCode = exitCode; return; }
         CompanionApp.AdapterFactory = () => new GameAdapter();
         AppBuilder.Configure<CompanionApp>().UsePlatformDetect().WithInterFont().StartWithClassicDesktopLifetime(args);
     }
