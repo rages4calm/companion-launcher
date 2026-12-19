@@ -122,6 +122,34 @@ static class PadSoundTests
         Check(File.ReadAllText(Path.Combine(data, "adopt-game", "original", "saves", "slot1.sav")) == "synthetic save", "only the first time: RecompLauncher's copy is never overwritten");
         CompanionDataPaths.AdoptUserData("other-game", Path.Combine(temporary, "elsewhere"), oldRoot, managed);
         Check(!Directory.Exists(Path.Combine(temporary, "elsewhere")), "a game not using RecompLauncher's folder is left alone");
+        // ---- Keyboard keys and hotkeys (0.12.0), in the names SDL and snesrecomp read.
+        Check(KeyNames.Normalize("shift+f1") == "Shift+F1" && KeyNames.Normalize("Ctrl+r") == "Ctrl+R" && KeyNames.Normalize("alt+return") == "Alt+Return", "chords normalise to SDL spelling");
+        Check(KeyNames.Normalize("shift+ctrl+alt+x") == "Ctrl+Shift+Alt+X", "modifiers come out in one order");
+        Check(KeyNames.Normalize("") == "None" && KeyNames.Normalize("none") == "None" && KeyNames.Normalize("Enter") == "Return" && KeyNames.Normalize("right shift") == "Right Shift", "empty, None and other spellings");
+        Check(KeyNames.Normalize("Shift+F1", chords: false) is null && KeyNames.Normalize("Banana") is null && KeyNames.Normalize("Shift+Left Shift") is null, "unknown keys and refused chords");
+        Check(KeyNames.Display("Return") == "Enter" && KeyNames.Display("Keypad 4") == "Numpad 4" && KeyNames.Display("Shift+PageUp") == "Shift+Page Up" &&
+              KeyNames.Display("Z") == "Z" && KeyNames.Display("Keypad +") == "Numpad +" && KeyNames.Display("Shift+=") == "Shift+=", "readable names");
+        Check(KeyNames.Same("ctrl+r", "Ctrl+R") && !KeyNames.Same("None", "None"), "same key, case aside; None matches nothing");
+        Check(KeyNames.SplitList("Shift+F1, ,Shift+F3").SequenceEqual(new[] { "Shift+F1", "None", "Shift+F3" }) && KeyNames.JoinList(new[] { "A", "B" }) == "A,B", "comma lists");
+        var single = new KeyCapture(chords: false);
+        Check(single.Down("Escape", false, false, false).Outcome == KeyCaptureOutcome.Cancelled, "Escape cancels");
+        Check(single.Down("Right Shift", false, true, false) == new KeyCaptureResult(KeyCaptureOutcome.Bound, "Right Shift"), "a single key takes a modifier at once");
+        Check(single.Down("Z", true, false, false) == new KeyCaptureResult(KeyCaptureOutcome.Bound, "Z"), "a single key ignores held modifiers");
+        Check(single.Down("Backspace", false, false, false).Value == "Backspace", "Backspace binds while listening");
+        var chord = new KeyCapture(chords: true);
+        Check(chord.Down("Left Shift", false, true, false).Outcome == KeyCaptureOutcome.Waiting && chord.Down("F1", false, true, false).Value == "Shift+F1", "a chord");
+        Check(chord.Down("Right Ctrl", true, false, false).Outcome == KeyCaptureOutcome.Waiting && chord.Up("Left Ctrl").Value == "Right Ctrl", "a modifier alone binds itself on release (either side reported)");
+        Check(chord.Up("Left Shift").Outcome == KeyCaptureOutcome.Waiting, "a stray release does nothing");
+        var jump = OptionDefinition.KeyBinding("k.jump", "Keyboard", "Jump", "x");
+        var run = OptionDefinition.KeyBinding("k.run", "Keyboard", "Run", "X");
+        var hot = OptionDefinition.KeyBinding("k.turbo", "Keyboard", "Turbo", "shift+tab", chords: true);
+        Check(jump.DefaultValue.GetString() == "X" && hot.DefaultValue.GetString() == "Shift+Tab", "defaults are stored canonically");
+        Check(OptionValidation.ValidateValue(jump, OptionValue.From("Right Shift")) is null && OptionValidation.ValidateValue(jump, OptionValue.From("Shift+F1")) is not null &&
+              OptionValidation.ValidateValue(hot, OptionValue.From("Shift+F1")) is null && OptionValidation.ValidateValue(hot, OptionValue.From("Hyper+Q")) is not null, "validation");
+        var conflicts = KeyNames.Conflicts(new[] { jump, run, hot }, new Dictionary<string, System.Text.Json.JsonElement>
+            { ["k.jump"] = OptionValue.From("X"), ["k.run"] = OptionValue.From("x"), ["k.turbo"] = OptionValue.From("None") });
+        Check(conflicts.Count == 2 && KeyNames.ConflictText(conflicts["k.jump"]) == "Also used by Run." && !conflicts.ContainsKey("k.turbo"), "conflicts");
+        Check(KeyNames.ConflictText(new[] { "A", "B", "C" }) == "Also used by A, B and C.", "conflict wording");
         return checks;
     }
 

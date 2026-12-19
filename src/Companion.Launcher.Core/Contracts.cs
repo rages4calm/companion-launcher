@@ -3,7 +3,9 @@ using System.Text.Json;
 namespace Companion.Launcher.Core;
 
 /// <summary>How an option is edited. <see cref="Path"/> (0.9.0) is a text value with a Browse button; see <see cref="PathPicker"/>.</summary>
-public enum OptionKind { Boolean, Integer, Choice, Text, Path }
+/// <summary>How an option is edited. <see cref="Key"/> (0.12.0) is a keyboard key or hotkey: "press a key…", stored as an
+/// SDL key name (see <see cref="KeyNames"/>).</summary>
+public enum OptionKind { Boolean, Integer, Choice, Text, Path, Key }
 
 /// <summary>What a <see cref="OptionKind.Path"/> option's Browse button picks.</summary>
 public enum PathTarget { File, Folder }
@@ -64,6 +66,18 @@ public sealed record OptionDefinition(
 {
     /// <summary>For <see cref="OptionKind.Path"/>: file or folder, and which files. Null means any file.</summary>
     public PathPicker? Picker { get; init; }
+
+    /// <summary>For <see cref="OptionKind.Key"/>: true for a hotkey that may be a chord ("Shift+F1"), false for a single key
+    /// such as a player's control ("Right Shift").</summary>
+    public bool KeyChords { get; init; }
+
+    /// <summary>
+    /// A keyboard key (0.12.0): the player clicks it (or presses South on a controller), then presses the key. Stored as an
+    /// SDL key name, "None" when cleared. <paramref name="chords"/> allows Ctrl/Shift/Alt combinations, for hotkeys.
+    /// The shells flag two Key options on the same page bound to the same key.
+    /// </summary>
+    public static OptionDefinition KeyBinding(string id, string section, string label, string defaultValue, string help = "", bool chords = false) =>
+        new(id, section, label, OptionKind.Key, OptionValue.From(KeyNames.Normalize(defaultValue, chords) ?? defaultValue), help) { KeyChords = chords };
 
     /// <summary>A file path option: a text box plus a Browse button that opens the file picker. Typed paths still work.</summary>
     public static OptionDefinition FilePath(string id, string section, string label, string defaultValue, PathPicker picker, string help = "") =>

@@ -213,6 +213,7 @@ public sealed partial class CompanionView
         switch (Focused())
         {
             case Button { Name: { } name } link when name.StartsWith("nav:", StringComparison.Ordinal): Click(link); FocusFirst(); break;
+            case KeyCaptureButton key when key.IsEffectivelyEnabled: if (key.Capturing) key.Cancel(); else key.Begin(); break;   // then the keyboard
             case ToggleButton toggle when toggle.IsEffectivelyEnabled: toggle.IsChecked = toggle.IsChecked != true; sounds.Play(UiSound.Accept); break;
             case Button { IsEffectivelyEnabled: true } button: Click(button); break;
             case ComboBox { ItemCount: > 0 } choice: choice.SelectedIndex = (choice.SelectedIndex + 1) % choice.ItemCount; sounds.Play(UiSound.Accept); break;
@@ -223,6 +224,7 @@ public sealed partial class CompanionView
 
     void Back()
     {
+        if (Focused() is KeyCaptureButton { Capturing: true } listening) { listening.Cancel(); return; }
         if (current == "controller")
         {
             Navigate("play");

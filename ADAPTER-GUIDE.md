@@ -65,6 +65,24 @@ Option kinds the shells render:
   or a folder with `OptionDefinition.FolderPath(...)`. Typed paths still work; the value is a
   JSON string, like `Text`, so changing `Text` to `Path` does not change what is saved. Check that
   the path exists in `ValidateCustom` or `CheckReady` if the game needs it.
+- `Key` (0.12.0): a keyboard key or hotkey the player sets by pressing it. Declare one with
+  `OptionDefinition.KeyBinding(id, section, label, "Right Shift")` for a single key (a player's
+  controls) or `KeyBinding(id, section, label, "Shift+F1", chords: true)` for a hotkey that may
+  hold Ctrl, Shift or Alt. The player clicks the key (or presses South on a controller), the box
+  reads "Press a key…", and the next key or chord is saved. Escape cancels. Every other key binds,
+  Backspace and Delete included, because games use them (snesrecomp rewinds on Backspace). When the
+  box is not listening, Delete or Backspace clears it to `None`.
+  - The value is the SDL key name, which `SDL_GetKeyFromName` reads: `X`, `Right Shift`, `Return`,
+    `Keypad 4`, `F1`. Chords use `Ctrl+`, `Shift+` and `Alt+` prefixes, the form snesrecomp's
+    `[KeyMap]` reads. `None` means unbound.
+  - Players see readable names: `Enter`, `Numpad 4`, `Page Up`.
+  - Two `Key` options on the same page bound to the same key are both flagged ("Also used by
+    Jump."). Nothing is refused, because some games mean it.
+  - `KeyNames.Normalize`, `Display`, `Same`, `SplitList` and `JoinList` help an adapter read and
+    write files. A comma list such as snesrecomp's `Load = Shift+F1,...,Shift+F10` is one `Key`
+    option per slot, split on read and joined on write.
+  - Values read from a game file in another spelling (`Ctrl+r`) are valid as they are. The
+    shells save the canonical spelling (`Ctrl+R`) only when the player changes a key.
 - `Integer`, `Choice`, `Text` as before.
 
 The draft API (`SetOption`, `Apply`, `Reload`, `HasChanges`) is still there for code that
@@ -441,7 +459,7 @@ What they add on top of 0.2.0, and where it lands now:
 - **Settings.** Lagoon's native INI editor maps onto `IniDocument` plus `NativeFileStore`.
   Its edition chooser, X68000 setup and save-copy tools stay game code, exposed as tools.
 
-A migration should bump the pins to 0.11.0 in a branch of that game, build against copied
+A migration should bump the pins to 0.12.0 in a branch of that game, build against copied
 fixtures, prove that settings, save and token paths are unchanged, and replace the released
 launcher only when the owner asks.
 

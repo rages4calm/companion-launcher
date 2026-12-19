@@ -138,6 +138,7 @@ internal static class Program
             results.Add(NoReleasesYet(Path.Combine(data, "no-releases"), output));
             results.Add(PlayPageChoices(Path.Combine(data, "play-choices"), output));
             results.Add(ControllerNavigation(Path.Combine(data, "pad"), output));
+            results.Add(KeyBindings(Path.Combine(data, "keys"), output));
             results.Add(BackdropPage(Path.Combine(data, "backdrop"), output));
             results.Add(UpdatesPage(Path.Combine(data, "updates"), output));
             results.AddRange(KitPages(Path.Combine(data, "kit"), output));
@@ -287,6 +288,75 @@ internal static class Program
         Require(adapter.ReadSettings(controller.Profile).Values["files.rom"].GetString() == rom && Action(form, "Play").Enabled, "Choosing the ROM on the Play page did not save it and enable Play.");
         form.Hide();
         return new { name = "play-page-browse", passed = true };
+    }
+
+    /// <summary>0.12.0: press-a-key options. Single keys (a player's controls) and chords (hotkeys), Escape cancels,
+    /// Delete clears, and two keys on one page bound alike are flagged until one changes.</summary>
+    private static object KeyBindings(string root, string output)
+    {
+        Directory.CreateDirectory(root);
+        var adapter = new ProbeAdapter(root, Path.Combine(AppContext.BaseDirectory, "Engine", "SampleEngine.exe"),
+            OptionDefinition.KeyBinding("keys.a", "Keyboard", "A button", "X", "Confirm and talk."),
+            OptionDefinition.KeyBinding("keys.b", "Keyboard", "B button", "Z", "Cancel and run."),
+            OptionDefinition.KeyBinding("keys.select", "Keyboard", "Select", "Right Shift", "Opens the map."),
+            OptionDefinition.KeyBinding("hotkeys.turbo", "Keyboard", "Turbo", "Tab", "Hold to fast-forward.", chords: true),
+            OptionDefinition.KeyBinding("hotkeys.save1", "Keyboard", "Save state 1", "shift+f1", "Saves to slot 1.", chords: true));
+        var controller = new LauncherController(adapter);
+        using var form = new LauncherForm(controller) { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-32000, -32000), Size = new Size(1120, 900) };
+        form.Show();
+        Navigation(form, "Keyboard").PerformClick();
+        Application.DoEvents();
+        KeyCaptureBox Box(string id) => Descendants(form).OfType<KeyCaptureBox>().Single(box => box.Name == "option:" + id);
+        string Saved(string id) => (adapter.ReadSettings(controller.Profile).Values.TryGetValue(id, out var saved) ? saved : controller.Snapshot.Values[id]).GetString()!;
+        Label Conflict(string id) => Descendants(form).OfType<Label>().Single(label => label.Name == "option-conflict:" + id);
+        void Press(Control control, Keys key, bool up = false)
+        {
+            var method = typeof(Control).GetMethod(up ? "OnKeyUp" : "OnKeyDown", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            method.Invoke(control, [new KeyEventArgs(key)]);
+            Application.DoEvents();
+        }
+        Require(Box("keys.select").Text == "Right Shift" && Box("hotkeys.save1").Text == "Shift+F1" && Box("hotkeys.save1").Value == "Shift+F1",
+            "Key options do not show their keys readably.");
+        Require(!Conflict("keys.a").Visible, "A key with no clash was flagged.");
+
+        var a = Box("keys.a");
+        a.Focus();
+        Press(a, Keys.Enter);
+        Require(a.Capturing && a.Text == "Press a key…", "Enter did not start listening.");
+        Press(a, Keys.Escape);
+        Require(!a.Capturing && Saved("keys.a") == "X", "Escape did not cancel.");
+        a.Begin();
+        Press(a, Keys.Z);
+        Require(Saved("keys.a") == "Z" && a.Text == "Z", "A pressed key was not saved.");
+        Require(Conflict("keys.a").Visible && Conflict("keys.a").Text == "Also used by B button." && Conflict("keys.b").Text == "Also used by A button." && a.Clashes,
+            "Two buttons on one key were not flagged.");
+        Capture(form, Path.Combine(output, "key-bindings.png"));
+        a.Begin();
+        Press(a, Keys.RShiftKey);
+        Require(Saved("keys.a") == "Right Shift", "A single-key option did not take a modifier key on its own.");
+        Require(Conflict("keys.select").Text == "Also used by A button." && !Conflict("keys.b").Visible, "Conflicts did not follow the change.");
+        a.Begin();
+        Press(a, Keys.Back);
+        Require(Saved("keys.a") == "Backspace", "Backspace could not be bound (it is a real game key).");
+        Press(a, Keys.Delete);
+        Require(Saved("keys.a") == "None" && a.Text == "None", "Delete did not clear the key when not listening.");
+
+        var save = Box("hotkeys.save1");
+        save.Begin();
+        Press(save, Keys.ShiftKey | Keys.Shift);
+        Require(save.Capturing, "A hotkey bound a modifier while it was still held.");
+        Press(save, Keys.F2 | Keys.Shift);
+        Require(Saved("hotkeys.save1") == "Shift+F2", "A chord was not saved as Shift+F2.");
+        save.Begin();
+        Press(save, Keys.ControlKey | Keys.Control);
+        Press(save, Keys.ControlKey, up: true);
+        Require(Saved("hotkeys.save1") == "Left Ctrl", "A modifier pressed and released alone did not bind itself.");
+        var turbo = Box("hotkeys.turbo");
+        turbo.Begin();
+        Press(turbo, Keys.Tab);
+        Require(Saved("hotkeys.turbo") == "Tab" && !turbo.Capturing, "Tab could not be bound.");
+        form.Hide();
+        return new { name = "key-bindings", passed = true };
     }
 
     /// <summary>Before the first release: the Updates page exists, the sidebar button checks, and says so plainly.</summary>

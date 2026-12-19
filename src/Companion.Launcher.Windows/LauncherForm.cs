@@ -441,6 +441,7 @@ public sealed partial class LauncherForm : Form
         Heading(section, "Changes save as soon as you make them.");
         AddSectionTools(section);
         foreach (var option in controller.Definition.Options.Where(option => option.Section == section)) AddOptionControl(option);
+        RefreshKeyConflicts();
     }
 
     private void AddOptionRow(OptionDefinition option, Control input)
@@ -462,9 +463,15 @@ public sealed partial class LauncherForm : Form
         error.Name = "option-error:" + option.Id;
         error.Margin = new Padding(0, 6, 0, 0);
         error.Visible = refused is not null;
+        // Key options: "Also used by …" when another key option on this page has the same key (filled by RefreshKeyConflicts).
+        var conflict = palette.Label("", 10, palette.Error);
+        conflict.Name = "option-conflict:" + option.Id;
+        conflict.Margin = new Padding(0, 6, 0, 0);
+        conflict.Visible = false;
         var words = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, Dock = DockStyle.Fill, Margin = Padding.Empty, AutoSize = false };
         words.Controls.Add(description);
         words.Controls.Add(error);
+        words.Controls.Add(conflict);
         row.Controls.Add(words, 0, 1);
         // A path needs the whole width: its box and Browse button sit on their own line under the words.
         var wide = option.Kind == OptionKind.Path;
@@ -486,14 +493,17 @@ public sealed partial class LauncherForm : Form
         void Fit()
         {
             var width = Math.Max(100, (int)((row.ClientSize.Width - row.Padding.Horizontal) * (wide ? 1 : .6)) - 16);
-            name.MaximumSize = description.MaximumSize = error.MaximumSize = new Size(width, 0);
+            name.MaximumSize = description.MaximumSize = error.MaximumSize = conflict.MaximumSize = new Size(width, 0);
             var measured = TextRenderer.MeasureText(description.Text, description.Font, new Size(width, int.MaxValue), TextFormatFlags.WordBreak).Height;
             if (error.Visible) measured += TextRenderer.MeasureText(error.Text, error.Font, new Size(width, int.MaxValue), TextFormatFlags.WordBreak).Height + 8;
+            if (conflict.Visible) measured += TextRenderer.MeasureText(conflict.Text, conflict.Font, new Size(width, int.MaxValue), TextFormatFlags.WordBreak).Height + 8;
             row.Height = Math.Max(wide ? 130 : 100, measured + 58 + (wide ? 46 : 0));
         }
         row.SizeChanged += (_, _) => Fit();
         error.VisibleChanged += (_, _) => Fit();
         error.TextChanged += (_, _) => Fit();
+        conflict.VisibleChanged += (_, _) => Fit();
+        conflict.TextChanged += (_, _) => Fit();
         help.SetToolTip(input, option.Help);
         page.Controls.Add(row);
     }

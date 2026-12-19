@@ -70,6 +70,12 @@ public sealed partial class CompanionView
             editControls.Add(browse);
             input = row; named = box;
         }
+        else if (option.Kind == OptionKind.Key)
+        {
+            var key = new KeyCaptureButton(value.GetString() ?? KeyNames.None, option.KeyChords) { ClashBrush = errorBrush, Sound = sound => sounds.Play(sound) };
+            key.Bound += bound => { CommitOption(option, OptionValue.From(bound)); RefreshKeyConflicts(); };
+            input = named = key;
+        }
         else input = named = TypedText(option, value.GetString() ?? "");
         named.Name = "option:" + option.Id;
         editControls.Add(named);
@@ -79,7 +85,35 @@ public sealed partial class CompanionView
         error.Name = "option-error:" + option.Id;
         error.IsVisible = refused is not null;
         card.Children.Add(error);
+        if (option.Kind == OptionKind.Key)
+        {
+            // "Also used by …" when another key option on this page has the same key (filled by RefreshKeyConflicts).
+            var conflict = Text("", 13, errorBrush);
+            conflict.Name = "option-conflict:" + option.Id;
+            conflict.IsVisible = false;
+            card.Children.Add(conflict);
+        }
         page.Children.Add(new Border { Background = surface, Padding = new Thickness(16), CornerRadius = new CornerRadius(4), Child = card });
+    }
+
+    /// <summary>Marks Key options on this page bound to the same key (0.12.0): the box edged, and "Also used by …" below it.</summary>
+    void RefreshKeyConflicts()
+    {
+        var keys = page.GetLogicalDescendants().OfType<KeyCaptureButton>().ToList();
+        if (keys.Count == 0) return;
+        var ids = keys.Select(key => key.Name!["option:".Length..]).ToHashSet(StringComparer.Ordinal);
+        var conflicts = KeyNames.Conflicts(controller.Definition.Options.Where(option => ids.Contains(option.Id)), controller.Snapshot.Values);
+        foreach (var key in keys)
+        {
+            var id = key.Name!["option:".Length..];
+            conflicts.TryGetValue(id, out var others);
+            key.Clashes = others is not null;
+            foreach (var block in page.GetLogicalDescendants().OfType<TextBlock>().Where(block => block.Name == "option-conflict:" + id))
+            {
+                block.Text = KeyNames.ConflictText(others) ?? "";
+                block.IsVisible = others is not null;
+            }
+        }
     }
 
     /// <summary>A text box that saves when the player leaves it or presses Enter (not on every keystroke).</summary>

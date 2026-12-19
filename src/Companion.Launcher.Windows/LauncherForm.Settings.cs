@@ -70,6 +70,15 @@ public sealed partial class LauncherForm
                 holder.Controls.Add(browse);
                 input = holder;
                 break;
+            case OptionKind.Key:
+                var key = new KeyCaptureBox(palette, value.GetString() ?? KeyNames.None, option.KeyChords);
+                key.Bound += bound =>
+                {
+                    CommitOption(option, JsonSerializer.SerializeToElement(bound));
+                    RefreshKeyConflicts();
+                };
+                input = key;
+                break;
             default: throw new InvalidOperationException("Unsupported option type: " + option.Kind);
         }
         named ??= input;
@@ -77,6 +86,35 @@ public sealed partial class LauncherForm
         named.AccessibleName = option.Label;
         named.AccessibleDescription = option.Help;
         AddOptionRow(option, input);
+    }
+
+    /// <summary>Marks Key options on this page bound to the same key (0.12.0): the box edged, and "Also used by …" below it.</summary>
+    private void RefreshKeyConflicts()
+    {
+        var keys = Descendants(page).OfType<KeyCaptureBox>().ToList();
+        if (keys.Count == 0) return;
+        var ids = keys.Select(box => box.Name["option:".Length..]).ToHashSet(StringComparer.Ordinal);
+        var conflicts = KeyNames.Conflicts(controller.Definition.Options.Where(option => ids.Contains(option.Id)), controller.Snapshot.Values);
+        foreach (var box in keys)
+        {
+            var id = box.Name["option:".Length..];
+            conflicts.TryGetValue(id, out var others);
+            box.Clashes = others is not null;
+            if (page.Controls.Find("option-conflict:" + id, true).FirstOrDefault() is Label label)
+            {
+                label.Text = KeyNames.ConflictText(others) ?? "";
+                label.Visible = others is not null;
+            }
+        }
+    }
+
+    private static IEnumerable<Control> Descendants(Control parent)
+    {
+        foreach (Control child in parent.Controls)
+        {
+            yield return child;
+            foreach (var descendant in Descendants(child)) yield return descendant;
+        }
     }
 
     /// <summary>A text box that saves when the player leaves it or presses Enter (not on every keystroke).</summary>

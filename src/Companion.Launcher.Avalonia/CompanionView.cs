@@ -247,6 +247,7 @@ public sealed partial class CompanionView : UserControl
         page.Children.Add(Display(section, 28));
         page.Children.Add(Text("Changes save as soon as you make them.", 14, muted));
         foreach (var option in controller.Definition.Options.Where(option => option.Section == section)) AddOptionCard(option);
+        RefreshKeyConflicts();
     }
 
     void BuildLibrary()

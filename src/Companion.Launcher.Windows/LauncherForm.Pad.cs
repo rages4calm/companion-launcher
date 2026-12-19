@@ -197,6 +197,7 @@ public sealed partial class LauncherForm
         switch (ActiveControl)
         {
             case RailButton rail: rail.PerformClick(); FocusFirst(); break;   // the link plays Page itself
+            case KeyCaptureBox key when key.Enabled: if (key.Capturing) key.Cancel(); else key.Begin(); break;   // then the keyboard
             case CheckBox box when box.Enabled: box.Checked = !box.Checked; sounds.Play(UiSound.Accept); break;
             case Button { Enabled: true } button: button.PerformClick(); break;   // palette buttons play Accept themselves
             case ComboBox { DropDownStyle: ComboBoxStyle.DropDownList, Items.Count: > 0 } choice:
@@ -208,6 +209,7 @@ public sealed partial class LauncherForm
 
     private void Back()
     {
+        if (ActiveControl is KeyCaptureBox { Capturing: true } listening) { listening.Cancel(); return; }
         if (currentPage == "controller")
         {
             ShowPage("play");
@@ -256,7 +258,7 @@ public sealed partial class LauncherForm
     private bool IsRail(Control control) => navigation.Contains(control) || control.Parent?.Name == "rail.footer";
 
     private static bool Focusable(Control control) =>
-        control is ButtonBase or ComboBox or TrackBar or NumericUpDown or TextBoxBase or ListBox && control.CanSelect && control.TabStop;
+        control is ButtonBase or ComboBox or TrackBar or NumericUpDown or TextBoxBase or ListBox or KeyCaptureBox && control.CanSelect && control.TabStop;
 
     private static IEnumerable<Control> Focusables(Control root)
     {

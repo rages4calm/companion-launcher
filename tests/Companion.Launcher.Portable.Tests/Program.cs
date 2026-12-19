@@ -4,7 +4,9 @@ using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.LogicalTree;
 using Avalonia.Themes.Fluent;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -91,6 +93,7 @@ internal static class Program
         window.Close();
         checks += PlayChoicesProbe(output);
         checks += PadProbe(output);
+        checks += KeyProbe(output);
         checks += KitProbe(output);
         checks += UpdatesProbe(output);
         var result = new { passed = true, checks, platform = System.Runtime.InteropServices.RuntimeInformation.OSDescription, output, syntheticOnly = true };
@@ -102,6 +105,58 @@ internal static class Program
     /// labels, the D-pad moves focus, R1 turns the page, East backs out, Start on a game that is not ready refuses, and
     /// each moment plays its interface sound (recorded, not played).
     /// </summary>
+    /// <summary>0.12.0: press-a-key options in the Avalonia shell, keys sent through the routed key events.</summary>
+    static int KeyProbe(string output)
+    {
+        var count = 0;
+        void Check(bool condition, string name) { if (!condition) throw new Exception("FAIL: " + name); count++; }
+        var adapter = new KeysAdapter(Path.Combine(output, "keys", "data"));
+        var controller = new LauncherController(adapter);
+        var view = new CompanionView(controller, new DesktopLaunchService());
+        var window = new Window { Width = 1120, Height = 800, Content = view };
+        window.Show(); Pump();
+        view.Navigate("section:Keyboard"); Pump();
+        KeyCaptureButton Box(string id) => window.GetLogicalDescendants().OfType<KeyCaptureButton>().Single(box => box.Name == "option:" + id);
+        TextBlock Conflict(string id) => window.GetLogicalDescendants().OfType<TextBlock>().Single(block => block.Name == "option-conflict:" + id);
+        string Saved(string id) => controller.Snapshot.Values[id].GetString()!;
+        void Press(Control target, Key key, KeyModifiers modifiers = KeyModifiers.None, bool up = false)
+        {
+            target.RaiseEvent(new KeyEventArgs { RoutedEvent = up ? InputElement.KeyUpEvent : InputElement.KeyDownEvent, Key = key, KeyModifiers = modifiers, Source = target });
+            Pump();
+        }
+        Check(Box("keys.select").Content as string == "Right Shift" && Box("hotkeys.save1").Content as string == "Shift+F1", "keys show readably");
+        var a = Box("keys.a");
+        a.Begin(); Pump();
+        Check(a.Capturing && a.Content as string == "Press a key…", "listening says so");
+        Press(a, Key.Escape);
+        Check(!a.Capturing && Saved("keys.a") == "X", "Escape cancels");
+        a.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, a)); Pump();
+        Check(a.Capturing, "a click (or South) starts listening");
+        Press(a, Key.Tab);
+        Check(Saved("keys.a") == "Tab" && window.FocusManager?.GetFocusedElement() == a, "Tab binds instead of moving focus");
+        a.Begin(); Pump();
+        Press(a, Key.Z);
+        Check(Saved("keys.a") == "Z" && Conflict("keys.a").IsVisible && Conflict("keys.b").Text == "Also used by A button." && a.Clashes, "a shared key is flagged on both");
+        using (var image = window.CaptureRenderedFrame()!) image.Save(Path.Combine(output, "desktop-key-bindings.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+        a.Begin(); Pump();
+        Press(a, Key.RightShift, KeyModifiers.Shift);
+        Check(Saved("keys.a") == "Right Shift" && Conflict("keys.select").IsVisible && !Conflict("keys.b").IsVisible, "a modifier binds alone and conflicts follow");
+        Press(a, Key.Delete);
+        Check(Saved("keys.a") == "None" && a.Content as string == "None", "Delete clears when not listening");
+        var save = Box("hotkeys.save1");
+        save.Begin(); Pump();
+        Press(save, Key.LeftCtrl, KeyModifiers.Control);
+        Check(save.Capturing, "a held modifier waits for the rest of the chord");
+        Press(save, Key.R, KeyModifiers.Control | KeyModifiers.Shift);
+        Check(Saved("hotkeys.save1") == "Ctrl+Shift+R", "a chord is saved");
+        save.Begin(); Pump();
+        Press(save, Key.LeftAlt, KeyModifiers.Alt);
+        Press(save, Key.LeftAlt, up: true);
+        Check(Saved("hotkeys.save1") == "Left Alt", "a modifier pressed and released alone binds itself");
+        window.Close();
+        return count;
+    }
+
     static int PadProbe(string output)
     {
         var count = 0;
@@ -397,6 +452,18 @@ sealed class ProbeAdapter(string root) : JsonGameAdapterBase(Game, Profiles2, ro
         ApplySettings(profile, state.Values, state.Revision);
         File.WriteAllText(Marker, "synthetic-ready");
     }
+}
+
+sealed class KeysAdapter(string root) : JsonGameAdapterBase(new GameDefinition("keys", "Keys Probe", "Synthetic keyboard and hotkey options.", new[] {
+    OptionDefinition.KeyBinding("keys.a", "Keyboard", "A button", "X", "Confirm and talk."),
+    OptionDefinition.KeyBinding("keys.b", "Keyboard", "B button", "Z", "Cancel and run."),
+    OptionDefinition.KeyBinding("keys.select", "Keyboard", "Select", "Right Shift", "Opens the map."),
+    OptionDefinition.KeyBinding("hotkeys.save1", "Keyboard", "Save state 1", "Shift+F1", "Saves to slot 1.", chords: true) }),
+    new[] { new ProfileDescriptor("original", "Original", "original") }, root)
+{
+    public override Readiness CheckReady(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values) => new(true, "Ready.");
+    public override LaunchPlan BuildLaunchPlan(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values, bool resume) =>
+        new(Path.Combine(AppContext.BaseDirectory, "Engine", OperatingSystem.IsWindows() ? "SampleEngine.exe" : "SampleEngine"), ProfileDirectory(profile), Array.Empty<string>());
 }
 
 sealed class ChoosingAdapter(string root, string? font) : JsonGameAdapterBase(new GameDefinition("choosing", "Choosing Probe", "Synthetic Play-page choices with the demo's synthetic key art.", new[] {

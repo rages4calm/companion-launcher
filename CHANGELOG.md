@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.12.0
+
+Keyboard keys and hotkeys can be changed as easily as controller buttons.
+
+- **`OptionKind.Key`, the press-a-key option (both shells).** Declare it with `OptionDefinition.KeyBinding(...)`:
+  - **Setting a key:** click it, press Enter or Space, or press South on a controller, and it reads "Press a key…".
+    The next key is saved.
+  - **Hotkeys:** with `chords: true`, the next key may be a chord such as `Shift+F1`, `Ctrl+R` or `Alt+Return`.
+    A modifier pressed and released on its own binds itself (`Right Shift`).
+  - **Cancel and clear:** Escape cancels. Every other key binds, Backspace and Delete included. When the box is not
+    listening, Delete or Backspace clears the key to `None`. A controller's East also cancels.
+  - **Values:** stored as SDL key names, the names `SDL_GetKeyFromName` and snesrecomp's `keybinds.ini` and
+    `[KeyMap]` read, and shown readably (`Enter`, `Numpad 4`).
+  - **Clashes:** two Key options on one page bound to the same key are both flagged, "Also used by …", until one
+    changes.
+- **`KeyNames` and `KeyCapture` (Core):** normalising, readable names, clash detection, comma lists such as
+  `Load = Shift+F1,...`, and the capture logic, all testable without a window.
+
 ## 0.11.0
 
 The launcher now works from the couch and sounds like part of the game. It also follows RecompLauncher's current
