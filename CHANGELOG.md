@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.1
+
+- **Fix (both shells):** the sidebar and title bar showed a game's version with the commit the .NET SDK appends
+  (`0.1.0+3f2c9e1`) when the version came from the default `IUpdatableGame.CurrentVersion`. Shown versions
+  now drop the `+build` part; update comparisons are unchanged. Found by the Breath of Fire launcher.
+
 ## 0.10.0
 
 The launcher stops looking like a stock settings window. The direction came from studying launchers that game

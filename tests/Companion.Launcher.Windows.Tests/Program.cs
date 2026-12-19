@@ -235,6 +235,7 @@ internal static class Program
         using var form = new LauncherForm(new LauncherController(adapter), service) { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-32000, -32000) };
         form.Show();
         Require(Descendants(form).OfType<Label>().Any(label => label.Name == "launcher.version" && label.Text == "Version 1.0.0"), "The sidebar does not show the game version.");
+        Require(LauncherForm.WithoutBuildMetadata("0.1.0+3f2c9e1ab") == "0.1.0" && LauncherForm.WithoutBuildMetadata(" 2.0.0-beta.1 ") == "2.0.0-beta.1", "A version still shows the commit the SDK appends.");
         Navigation(form, "Check for updates").PerformClick();
         PumpUntil(() => Descendants(form).OfType<Label>().Any(label => label.Name == "update.summary" && label.Text == "No releases published yet."), "Checking before the first release did not say so.");
         Require(Descendants(form).OfType<Label>().Any(label => label.Name == "update.version" && label.Text == "This version: 1.0.0"), "The Updates page does not show this version.");

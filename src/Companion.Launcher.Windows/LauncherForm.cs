@@ -1115,12 +1115,15 @@ public sealed partial class LauncherForm : Form
 
     /// <summary>The version to show at all times: the adapter's own (<see cref="IGameVersion"/>), else the
     /// update service's current version, else none.</summary>
+    /// <summary>"0.1.0+3f2c9e1" (the SDK appends the commit) is shown as "0.1.0": build metadata is not a version a player compares.</summary>
+    internal static string WithoutBuildMetadata(string version) => version.Trim().Split('+')[0];
+
     private static string? DisplayVersion(object adapter)
     {
         try
         {
-            if (adapter is IGameVersion own && !string.IsNullOrWhiteSpace(own.DisplayVersion)) return own.DisplayVersion.Trim();
-            if (adapter is Companion.Launcher.Updates.IUpdatableGame updatable && !string.IsNullOrWhiteSpace(updatable.CurrentVersion)) return updatable.CurrentVersion!.Trim();
+            if (adapter is IGameVersion own && !string.IsNullOrWhiteSpace(own.DisplayVersion)) return WithoutBuildMetadata(own.DisplayVersion);
+            if (adapter is Companion.Launcher.Updates.IUpdatableGame updatable && !string.IsNullOrWhiteSpace(updatable.CurrentVersion)) return WithoutBuildMetadata(updatable.CurrentVersion!);
         }
         catch (Exception error) when (error is InvalidOperationException or NotSupportedException or IOException) { }
         return null;

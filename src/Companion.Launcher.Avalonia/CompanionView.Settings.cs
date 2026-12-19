@@ -269,7 +269,7 @@ public sealed partial class CompanionView
         try
         {
             if (controller.Adapter is IGameVersion own && !string.IsNullOrWhiteSpace(own.DisplayVersion)) return own.DisplayVersion.Trim();
-            if (controller.Adapter is IUpdatableGame updatable && !string.IsNullOrWhiteSpace(updatable.CurrentVersion)) return updatable.CurrentVersion!.Trim();
+            if (controller.Adapter is IUpdatableGame updatable && !string.IsNullOrWhiteSpace(updatable.CurrentVersion)) return updatable.CurrentVersion!.Trim().Split('+')[0];   // drop "+commit" build metadata
         }
         catch (Exception error) when (error is InvalidOperationException or NotSupportedException or IOException) { }
         var entry = Assembly.GetEntryAssembly();
