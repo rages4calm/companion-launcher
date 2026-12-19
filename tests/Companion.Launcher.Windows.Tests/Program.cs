@@ -139,6 +139,7 @@ internal static class Program
             results.Add(PlayPageChoices(Path.Combine(data, "play-choices"), output));
             results.Add(ControllerNavigation(Path.Combine(data, "pad"), output));
             results.Add(KeyBindings(Path.Combine(data, "keys"), output));
+            results.Add(ManyPages(Path.Combine(data, "many"), output));
             results.Add(BackdropPage(Path.Combine(data, "backdrop"), output));
             results.Add(UpdatesPage(Path.Combine(data, "updates"), output));
             results.AddRange(KitPages(Path.Combine(data, "kit"), output));
@@ -288,6 +289,61 @@ internal static class Program
         Require(adapter.ReadSettings(controller.Profile).Values["files.rom"].GetString() == rom && Action(form, "Play").Enabled, "Choosing the ROM on the Play page did not save it and enable Play.");
         form.Hide();
         return new { name = "play-page-browse", passed = true };
+    }
+
+    /// <summary>A game with many pages (Breath of Fire has 14): at the default window size every sidebar link stays clear
+    /// of the version and update button at the foot, and the list scrolls to its last link.</summary>
+    private static object ManyPages(string root, string output)
+    {
+        Directory.CreateDirectory(root);
+        var names = new[] { "Display", "Audio", "Keyboard", "Hotkeys", "Save states", "Gameplay", "Enhancements", "Video filters", "Cheats", "Accessibility", "Network", "Advanced" };
+        var adapter = new UpdatableProbeAdapter(Path.Combine(root, "settings"), Path.Combine(AppContext.BaseDirectory, "Engine", "SampleEngine.exe"),
+            new UpdateSource("owner", "probe", new Dictionary<string, string> { ["linux-x64"] = "probe-{version}-linux-x64.zip" }, "Probe.Companion.exe") { FeedOverride = new Uri(Path.Combine(root, "feed.json")) },
+            Path.Combine(root, "update-data"), Path.Combine(root, "install"),
+            names.Select((name, index) => new OptionDefinition("page" + index + ".flag", name, name + " switch", OptionKind.Boolean, OptionValue.From(false), "Synthetic.")).ToArray());
+        File.WriteAllText(Path.Combine(root, "feed.json"), "[]");
+        using var form = new LauncherForm(new LauncherController(adapter)) { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-32000, -32000) };
+        form.Show();
+        Application.DoEvents();
+        var links = Descendants(form).OfType<RailButton>().ToList();
+        var foot = Descendants(form).Single(control => control.Name == "rail.footer");
+        var viewport = Descendants(form).Single(control => control.Name == "rail.pages");
+        var footTop = foot.RectangleToScreen(foot.ClientRectangle).Top;
+        var view = viewport.RectangleToScreen(viewport.ClientRectangle);
+        Require(links.Count >= 14, "The probe does not have 14 pages.");
+        Require(view.Bottom <= footTop, "The page list runs under the sidebar foot.");
+        Require(!Descendants(viewport).OfType<ScrollableControl>().Any(control => control.AutoScroll), "The sidebar uses system scrollbars.");
+        Require(links.All(link => link.Height >= 32), "Sidebar links were squeezed below a comfortable height.");
+        Capture(form, Path.Combine(output, "many-pages-top.png"));
+        foreach (var link in links)
+        {
+            link.Focus();
+            Application.DoEvents();
+            var box = link.RectangleToScreen(link.ClientRectangle);
+            Require(box.Top >= view.Top && box.Bottom <= view.Bottom && box.Bottom <= footTop, $"The \"{link.Text}\" link is not fully shown when it has focus.");
+        }
+        Require(!Descendants(form).Single(control => control.Name == "rail.scroll").Visible, "All links fit at the default size, yet a scroll thumb shows.");
+        // A short window: the list scrolls (a thumb, never system bars), and the focused link is always fully shown.
+        form.Height = 560;
+        Application.DoEvents();
+        view = viewport.RectangleToScreen(viewport.ClientRectangle);
+        footTop = foot.RectangleToScreen(foot.ClientRectangle).Top;
+        Require(Descendants(form).Single(control => control.Name == "rail.scroll").Visible, "A list too long for the window shows no scroll thumb.");
+        foreach (var link in links)
+        {
+            link.Focus();
+            Application.DoEvents();
+            var box = link.RectangleToScreen(link.ClientRectangle);
+            Require(box.Top >= view.Top && box.Bottom <= view.Bottom && box.Bottom <= footTop, $"In a short window the \"{link.Text}\" link is not fully shown when it has focus.");
+        }
+        Capture(form, Path.Combine(output, "many-pages-short.png"));
+        Navigation(form, "Play").PerformClick();
+        Application.DoEvents();
+        var play = links[0].RectangleToScreen(links[0].ClientRectangle);
+        Require(play.Top >= view.Top, "Going to Play did not bring its link back into view.");
+        Capture(form, Path.Combine(output, "many-pages.png"));
+        form.Hide();
+        return new { name = "many-pages", passed = true };
     }
 
     /// <summary>0.12.0: press-a-key options. Single keys (a player's controls) and chords (hotkeys), Escape cancels,
@@ -824,8 +880,8 @@ internal sealed class ChoosingProbeAdapter(string root, string engine, params Op
             : new(false, "Choose your ROM to begin.") { Choose = ["files.rom", "files.language"] };
 }
 
-internal sealed class UpdatableProbeAdapter(string root, string engine, UpdateSource source, string updateData, string install)
-    : ProbeAdapter(root, engine), IUpdatableGame
+internal sealed class UpdatableProbeAdapter(string root, string engine, UpdateSource source, string updateData, string install, params OptionDefinition[] options)
+    : ProbeAdapter(root, engine, options), IUpdatableGame
 {
     public UpdateSource UpdateSource => source;
     public string UpdateDataDirectory => updateData;

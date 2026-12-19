@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.12.1
+
+- **The Windows sidebar keeps every page link clear of its foot.** With many pages (Breath of Fire has 14), the last
+  link ran into the version line, and the rail fell back to light system scrollbars. A horizontal bar there hid the
+  last link.
+  - Links now tighten to fit (42 px down to 32).
+  - When even that is not enough, the list scrolls with the mouse wheel behind a thin themed thumb, with a hairline
+    above the foot while more links lie below.
+  - The focused link and the current page's link are always scrolled into view, so controller navigation never lands
+    on a hidden link.
+
 ## 0.12.0
 
 Keyboard keys and hotkeys can be changed as easily as controller buttons.

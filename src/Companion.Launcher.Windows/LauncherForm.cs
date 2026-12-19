@@ -95,15 +95,13 @@ public sealed partial class LauncherForm : Form
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 82));
         Controls.Add(layout);
 
-        navigation.Dock = DockStyle.Fill;
         navigation.FlowDirection = FlowDirection.TopDown;
         navigation.WrapContents = false;
-        navigation.AutoScroll = true;
         navigation.BackColor = palette.Rail;
         navigation.Padding = new Padding(0, 28, 0, 20);   // page links run the full rail width; the brand keeps a gutter
         // The rail: pages on top, the version and "Check for updates" pinned at the bottom on every page.
         var rail = new Panel { Dock = DockStyle.Fill, BackColor = palette.Rail, Margin = Padding.Empty, Padding = Padding.Empty };
-        rail.Controls.Add(navigation);
+        rail.Controls.Add(BuildRailViewport());   // scrolls within its own space if the links outgrow it (LauncherForm.Rail.cs)
         rail.Controls.Add(BuildRailFooter());
         layout.Controls.Add(rail, 0, 0);
         layout.SetRowSpan(rail, 3);
@@ -298,6 +296,7 @@ public sealed partial class LauncherForm : Form
         {
             if (entry.Value is RailButton link) link.Selected = entry.Key == selected;
         }
+        if (navigationButtons.TryGetValue(selected, out var current)) ShowRailLink(current);
         try
         {
             if (key == "play") BuildPlayPage();
