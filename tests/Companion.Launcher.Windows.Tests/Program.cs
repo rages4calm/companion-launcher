@@ -322,7 +322,10 @@ internal static class Program
             var box = link.RectangleToScreen(link.ClientRectangle);
             Require(box.Top >= view.Top && box.Bottom <= view.Bottom && box.Bottom <= footTop, $"The \"{link.Text}\" link is not fully shown when it has focus.");
         }
-        Require(!Descendants(form).Single(control => control.Name == "rail.scroll").Visible, "All links fit at the default size, yet a scroll thumb shows.");
+        // The default size depends on the screen (CI's is smaller): the thumb shows exactly when the list outgrows its space.
+        var list = links[0].Parent!;
+        Require(Descendants(form).Single(control => control.Name == "rail.scroll").Visible == (list.Height > viewport.ClientSize.Height),
+            "The scroll thumb does not match whether the links overflow.");
         // A short window: the list scrolls (a thumb, never system bars), and the focused link is always fully shown.
         form.Height = 560;
         Application.DoEvents();
