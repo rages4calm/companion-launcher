@@ -25,6 +25,10 @@ the controller is the kit's **simulated** test pad.
 | Updates before the first release | Choosing the ROM from the Play page (Avalonia) |
 | --- | --- |
 | ![Updates page saying no releases are published yet, with the version and Check for updates button in the sidebar](docs/screenshots/updates-no-releases.png) | ![Play page asking for the game ROM, with a Choose button on the stage and a Browse row below](docs/screenshots/play-choose-portable.png) |
+| A game with many pages: every link fits above the foot | In a short window the list scrolls; the foot stays put |
+| --- | --- |
+| ![Sidebar with sixteen page links, Play to Updates, all fitting above the version line and Check for updates button](docs/screenshots/many-pages.png) | ![Shorter window: the sidebar list scrolled so its last link, Updates, sits just above the version line](docs/screenshots/many-pages-short.png) |
+
 | Keyboard keys and hotkeys, with a clash flagged (Windows) | The same in the Avalonia shell |
 | --- | --- |
 | ![Keyboard page with press-a-key boxes: A button and B button both on Z and flagged "Also used by", Select on Right Shift, Turbo on Tab, Save state 1 on Shift+F1](docs/screenshots/key-bindings.png) | ![Avalonia Keyboard page with A button and B button both on Z, flagged, and Select on Right Shift](docs/screenshots/key-bindings-portable.png) |
