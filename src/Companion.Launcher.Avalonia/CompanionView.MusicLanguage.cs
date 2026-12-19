@@ -168,7 +168,7 @@ public sealed partial class CompanionView
         Try(() =>
         {
             var match = LanguagePatches.Add(game, profile, path);
-            Notify($"{match.Name} is ready. Choose it above and apply.");
+            Notify($"{match.Name} is ready. Choose it above.");
         });
         Navigate("language");
     }

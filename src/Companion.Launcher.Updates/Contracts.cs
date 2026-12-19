@@ -155,6 +155,9 @@ public sealed record UpdateRelease(
 
 public sealed record UpdateCheck(SemanticVersion? Current, UpdateRelease? Latest)
 {
+    /// <summary>How many releases the repository has published (any platform), or null when the check made no request.
+    /// Zero means "no releases published yet": the shells say so instead of reporting an error.</summary>
+    public int? PublishedReleases { get; init; }
     public bool IsNewer => Latest is not null && (Current is null || Latest.Version > Current);
 }
 
@@ -174,6 +177,8 @@ public sealed record UpdateFinish(string Version, string PreviousVersion, string
 public sealed class UpdateException : Exception
 {
     public UpdateException(string message, Exception? inner = null) : base(message, inner) { }
+    /// <summary>The server's HTTP status when it answered with an error, else null.</summary>
+    public System.Net.HttpStatusCode? StatusCode { get; init; }
 }
 
 internal static class UpdatePaths

@@ -101,7 +101,7 @@ public sealed partial class CompanionView
         var matching = controller.MatchingPreset();
         foreach (var preset in controller.Presets)
         {
-            var button = Button(preset.Title + (matching?.Id == preset.Id ? " ✓" : ""), "preset:" + preset.Id, () => Try(() => { controller.ApplyPreset(preset.Id); Navigate("play"); Notify($"{preset.Title} loaded. Apply settings to keep it."); }));
+            var button = Button(preset.Title + (matching?.Id == preset.Id ? " ✓" : ""), "preset:" + preset.Id, () => ApplyPresetNow(preset));
             ToolTip.SetTip(button, preset.Description);
             row.Children.Add(button);
         }
@@ -206,8 +206,8 @@ public sealed partial class CompanionView
         var remap = new RadioButton { Name = "controller.mode.remap", Content = "Remap", GroupName = "controller-mode", IsChecked = session.Mode == ControllerMode.Remap, Margin = new Thickness(0, 0, 16, 0) };
         test.IsCheckedChanged += (_, _) => { if (test.IsChecked == true && session.Mode != ControllerMode.Test) { session.Mode = ControllerMode.Test; session.CancelCapture(); ScheduleControllerRebuild(); } };
         remap.IsCheckedChanged += (_, _) => { if (remap.IsChecked == true && session.Mode != ControllerMode.Remap) { session.Mode = ControllerMode.Remap; ScheduleControllerRebuild(); } };
-        var showActions = new CheckBox { Name = "controller.show-actions", Content = "Show actions on the diagram", IsChecked = diagramShowsActions };
-        showActions.IsCheckedChanged += (_, _) => { diagramShowsActions = showActions.IsChecked == true; if (diagram is not null) { diagram.ShowActions = diagramShowsActions; diagram.InvalidateVisual(); } };
+        var showActions = LabeledSwitch("controller.show-actions", "Show actions on the diagram", diagramShowsActions,
+            on => { diagramShowsActions = on; if (diagram is not null) { diagram.ShowActions = on; diagram.InvalidateVisual(); } });
         modes.Children.Add(test); modes.Children.Add(remap); modes.Children.Add(showActions);
         page.Children.Add(modes);
 
@@ -227,8 +227,8 @@ public sealed partial class CompanionView
         BuildAnalog(session);
         BuildBindingList(session);
         var footerRow = new WrapPanel();
-        footerRow.Children.Add(Button("Restore default controls", "controller.restore-defaults", () => Try(() => { session.RestoreDefaults(); controllerNote = "Default controls restored in your draft. Apply to keep them."; })));
-        if (session.EditingDeviceProfile) footerRow.Children.Add(Button("Use the default profile", "controller.forget-device", () => Try(() => { session.ForgetDeviceProfile(); controllerNote = "This controller will use the default profile after you apply."; })));
+        footerRow.Children.Add(Button("Restore default controls", "controller.restore-defaults", () => Try(() => { session.RestoreDefaults(); controllerNote = "Default controls restored."; })));
+        if (session.EditingDeviceProfile) footerRow.Children.Add(Button("Use the default profile", "controller.forget-device", () => Try(() => { session.ForgetDeviceProfile(); controllerNote = "This controller now uses the default profile."; })));
         page.Children.Add(footerRow);
         page.Children.Add(Text($"Saved to {session.StorePath}. The game reads its own copy; the launcher does not need to stay open.", 11, muted));
         if (session.Migrated) page.Children.Add(Text("These controls were read from the game's existing settings. Nothing has been rewritten yet.", 11, muted));
@@ -283,8 +283,7 @@ public sealed partial class CompanionView
         {
             var change = session.Assign(actionId, binding, slot, policy);
             controllerNote = $"{session.Actions.First(value => value.Id == actionId).Label} → {binding.Describe(session.Layout)}" +
-                (change.Conflict is { } c ? policy == ConflictPolicy.Swap && change.DisplacedTo is not null ? $"; {c.ActionLabel} moved to {PadBinding.Parse(change.DisplacedTo).Describe(session.Layout)}" : $"; {c.ActionLabel} is now unbound" : "") + ". Apply to keep it.";
-            Notify("Unapplied changes.");
+                (change.Conflict is { } c ? policy == ConflictPolicy.Swap && change.DisplacedTo is not null ? $"; {c.ActionLabel} moved to {PadBinding.Parse(change.DisplacedTo).Describe(session.Layout)}" : $"; {c.ActionLabel} is now unbound" : "") + ". Saved.";
         }
         catch (Exception error) when (error is InvalidOperationException or ArgumentException or FormatException) { controllerNote = error.Message; ScheduleControllerRebuild(); }
     }
@@ -344,16 +343,14 @@ public sealed partial class CompanionView
                 var v = (int)Math.Round(slider.Value);
                 caption.Text = $"{text}: {v}%";
                 quietEdit = true;
-                try { set(v); Notify("Unapplied changes."); } catch (Exception error) { Notify(error.Message); } finally { quietEdit = false; }
+                try { set(v); } catch (Exception error) { Notify(error.Message, true); } finally { quietEdit = false; }
                 Refresh(); diagram?.InvalidateVisual();
             };
             box.Children.Add(caption); box.Children.Add(slider); panel.Children.Add(box);
         }
         void Toggle(string name, string text, bool value, Action<bool> set)
         {
-            var box = new CheckBox { Name = name, Content = text, IsChecked = value, Margin = new Thickness(0, 0, 20, 8) };
-            box.IsCheckedChanged += (_, _) => { quietEdit = true; try { set(box.IsChecked == true); Notify("Unapplied changes."); } finally { quietEdit = false; } Refresh(); };
-            panel.Children.Add(box);
+            panel.Children.Add(LabeledSwitch(name, text, value, on => { quietEdit = true; try { set(on); } finally { quietEdit = false; } Refresh(); }));
         }
         if (features.StickShaping && caps.LeftStick) Slider("controller.left-deadzone", "Left stick deadzone", 0, 60, (int)Math.Round(profile.LeftStick.InnerDeadzone * 100), v => session.SetLeftStick(session.Profile.LeftStick with { InnerDeadzone = v / 100.0 }));
         if (features.StickShaping && caps.RightStick) Slider("controller.right-deadzone", "Right stick deadzone", 0, 60, (int)Math.Round(profile.RightStick.InnerDeadzone * 100), v => session.SetRightStick(session.Profile.RightStick with { InnerDeadzone = v / 100.0 }));
@@ -565,7 +562,7 @@ public sealed partial class CompanionView
             words.Children.Add(run);
             page.Children.Add(Card(words));
         }
-        if (controller.HasChanges) page.Children.Add(Text("Apply or revert your changes to use tools that change game files.", 12, muted));
+        if (controller.HasChanges) page.Children.Add(Text("Some changes are not saved yet. Use tools that change game files once they are.", 12, muted));
     }
 
     async Task RunToolAsync(LauncherTool tool)

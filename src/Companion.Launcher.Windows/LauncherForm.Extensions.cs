@@ -103,8 +103,7 @@ public sealed partial class LauncherForm
         {
             var button = palette.Button(preset.Title + (matching?.Id == preset.Id ? " ✓" : ""), () =>
             {
-                try { controller.ApplyPreset(preset.Id); ShowPage("play"); Notify($"{preset.Title} loaded. Apply settings to keep it."); }
-                catch (Exception error) { Notify(error.Message, true); }
+                ApplyPresetNow(preset);
             }, primary: false, width: 168);
             button.Name = "preset:" + preset.Id;
             help.SetToolTip(button, preset.Description);
@@ -230,9 +229,8 @@ public sealed partial class LauncherForm
         remap.CheckedChanged += (_, _) => { if (remap.Checked) { session.Mode = ControllerMode.Remap; ScheduleControllerRebuild(); } };
         modes.Controls.Add(test);
         modes.Controls.Add(remap);
-        var showActions = new CheckBox { Name = "controller.show-actions", Text = "Show actions on the diagram", Checked = diagramShowsActions, AutoSize = true, ForeColor = palette.Text, Margin = new Padding(0, 10, 0, 0) };
-        showActions.CheckedChanged += (_, _) => { diagramShowsActions = showActions.Checked; if (diagramView is not null) { diagramView.ShowActions = showActions.Checked; diagramView.Invalidate(); } };
-        modes.Controls.Add(showActions);
+        modes.Controls.Add(LabeledSwitch("controller.show-actions", "Show actions on the diagram", diagramShowsActions,
+            on => { diagramShowsActions = on; if (diagramView is not null) { diagramView.ShowActions = on; diagramView.Invalidate(); } }, new Padding(0, 6, 0, 0)));
 
         if (session.Capturing is { } capture)
             page.Controls.Add(palette.Label($"Press the controller button for “{session.Actions.First(action => action.Id == capture.ActionId).Label}”. Esc cancels.", 12, palette.Accent));
@@ -250,9 +248,9 @@ public sealed partial class LauncherForm
         BuildAnalogSettings(session);
         BuildBindingList(session);
         var footer = Actions();
-        footer.Controls.Add(palette.Button("Restore default controls", () => { session.RestoreDefaults(); controllerNote = "Default controls restored in your draft. Apply to keep them."; }, width: 240));
+        footer.Controls.Add(palette.Button("Restore default controls", () => { session.RestoreDefaults(); controllerNote = "Default controls restored."; }, width: 240));
         if (session.EditingDeviceProfile)
-            footer.Controls.Add(palette.Button("Use the default profile", () => { session.ForgetDeviceProfile(); controllerNote = "This controller will use the default profile after you apply."; }, width: 230));
+            footer.Controls.Add(palette.Button("Use the default profile", () => { session.ForgetDeviceProfile(); controllerNote = "This controller now uses the default profile."; }, width: 230));
         page.Controls.Add(palette.Label($"Saved to {session.StorePath}. The game reads its own copy; the launcher does not need to stay open.", 9, palette.Muted));
         if (session.Migrated) page.Controls.Add(palette.Label("These controls were read from the game's existing settings. Nothing has been rewritten yet.", 9, palette.Muted));
         if (runningGames.Count == 0) inputTimer.Start();
@@ -328,7 +326,6 @@ public sealed partial class LauncherForm
                 finally { quietEdit = false; }
                 RefreshActions();
                 diagramView?.Invalidate();
-                Notify("You have unapplied changes.");
             };
             box.Controls.Add(caption);
             box.Controls.Add(bar);
@@ -336,9 +333,7 @@ public sealed partial class LauncherForm
         }
         void Toggle(string name, string text, bool value, Action<bool> set)
         {
-            var box = new CheckBox { Name = name, Text = text, Checked = value, AutoSize = true, ForeColor = palette.Text, Margin = new Padding(0, 14, 22, 6) };
-            box.CheckedChanged += (_, _) => { quietEdit = true; try { set(box.Checked); } finally { quietEdit = false; } RefreshActions(); Notify("You have unapplied changes."); };
-            panel.Controls.Add(box);
+            panel.Controls.Add(LabeledSwitch(name, text, value, on => { quietEdit = true; try { set(on); } finally { quietEdit = false; } RefreshActions(); }, new Padding(0, 10, 22, 6)));
         }
         string Percent(int value) => value + "%";
         if (features.StickShaping && caps.LeftStick)
@@ -475,8 +470,7 @@ public sealed partial class LauncherForm
             var change = session.Assign(actionId, binding, slot, policy);
             controllerNoteError = false;
             controllerNote = $"{session.Actions.First(value => value.Id == actionId).Label} → {binding.Describe(session.Layout)}" +
-                (change.Conflict is { } c ? policy == ConflictPolicy.Swap && change.DisplacedTo is not null ? $"; {c.ActionLabel} moved to {PadBinding.Parse(change.DisplacedTo).Describe(session.Layout)}" : $"; {c.ActionLabel} is now unbound" : "") + ". Apply to keep it.";
-            Notify("You have unapplied changes.");
+                (change.Conflict is { } c ? policy == ConflictPolicy.Swap && change.DisplacedTo is not null ? $"; {c.ActionLabel} moved to {PadBinding.Parse(change.DisplacedTo).Describe(session.Layout)}" : $"; {c.ActionLabel} is now unbound" : "") + ". Saved.";
         }
         catch (Exception error) when (error is InvalidOperationException or ArgumentException or FormatException)
         {
@@ -687,7 +681,7 @@ public sealed partial class LauncherForm
         Heading("Tools", "Extra tasks this game provides.");
         var sections = controller.Definition.Options.Select(option => option.Section).ToHashSet(StringComparer.Ordinal);
         foreach (var tool in ((IGameTools)controller.Adapter).Tools.Where(tool => tool.Section is null || !sections.Contains(tool.Section))) AddToolCard(tool);
-        if (controller.HasChanges) page.Controls.Add(palette.Label("Apply or revert your changes to use tools that change game files.", 10, palette.Muted));
+        if (controller.HasChanges) page.Controls.Add(palette.Label("Some changes are not saved yet. Use tools that change game files once they are.", 10, palette.Muted));
     }
 
     /// <summary>The tools an adapter placed on an option section's page (<see cref="LauncherTool.Section"/>).</summary>

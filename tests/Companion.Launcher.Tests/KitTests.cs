@@ -132,10 +132,110 @@ static class KitTests
         extension.Errors = Array.Empty<string>();
         controller.Apply();
         Check(extension.Applied == 1 && !controller.HasChanges, "extension applied with the options");
+        SaveAsYouGo(Path.Combine(root, "instant"));
         Check(UpdateEnvironment.IsManagedByRecompLauncher(root, name => name == "RECOMPLAUNCHER" ? "1" : null), "RECOMPLAUNCHER=1 marks a managed install");
         Check(!UpdateEnvironment.IsManagedByRecompLauncher(root, _ => null), "plain folder is self-managed");
         Directory.CreateDirectory(Path.Combine(root, "recompdata"));
         Check(UpdateEnvironment.IsManagedByRecompLauncher(root, _ => null), "recompdata folder marks a managed install");
+    }
+
+    // 0.9.0: every change saves at once through the adapter, a refusal keeps the saved value, Undo takes it back.
+    static void SaveAsYouGo(string root)
+    {
+        var adapter = new InstantAdapter(root);
+        var controller = new LauncherController(adapter);
+        var file = Path.Combine(adapter.ProfileDirectory(controller.Profile), "settings.json");
+        Check(!controller.CanUndo && controller.UndoDescription is null, "nothing to undo at first");
+        controller.Commit("fullscreen", OptionValue.From(true));
+        Check(File.Exists(file) && controller.Snapshot.Values["fullscreen"].GetBoolean() && !controller.HasChanges && adapter.Writes == 1, "a commit writes at once and leaves no draft");
+        Check(controller.CanUndo && controller.UndoDescription == "Fullscreen", "the change can be undone by name");
+        controller.Commit("fullscreen", OptionValue.From(true));
+        Check(adapter.Writes == 1, "committing the saved value again writes nothing");
+        adapter.GameRunning = true;
+        Throws<IOException>(() => controller.Commit("scale", OptionValue.From(4)), "a refusal reaches the shell");
+        Check(controller.Snapshot.Values["scale"].GetInt32() == 2 && !controller.HasChanges && adapter.Writes == 1, "a refused change keeps the saved value");
+        adapter.GameRunning = false;
+        adapter.Forbid = true;
+        Throws<SettingsValidationException>(() => controller.Commit("scale", OptionValue.From(5)), "the adapter's own validation refuses");
+        Check(controller.Snapshot.Values["scale"].GetInt32() == 2, "validation refusal keeps the saved value");
+        adapter.Forbid = false;
+        Throws<SettingsValidationException>(() => controller.Commit("scale", OptionValue.From(99)), "out-of-range value refused before the adapter");
+        controller.Commit("scale", OptionValue.From(3));
+        // Another program rewrites the file: the next change lands on top of it instead of failing.
+        var outside = new JsonSettingsStore(file);
+        var current = outside.Read();
+        var edited = new Dictionary<string, JsonElement>(current.Values) { ["mode"] = OptionValue.From("arcade") };
+        outside.Write(edited, current.Revision);
+        controller.Commit("fullscreen", OptionValue.From(false));
+        Check(controller.Snapshot.Values["mode"].GetString() == "arcade" && !controller.Snapshot.Values["fullscreen"].GetBoolean(), "a change after an outside edit keeps both");
+        controller.Undo();
+        Check(controller.Snapshot.Values["fullscreen"].GetBoolean() && controller.Snapshot.Values["mode"].GetString() == "arcade", "undo restores only the option it changed");
+        controller.Undo();
+        Check(controller.Snapshot.Values["scale"].GetInt32() == 2 && controller.UndoDescription == "Fullscreen", "undo walks back in order");
+        controller.CommitPreset("big");
+        Check(controller.Snapshot.Values["scale"].GetInt32() == 4 && controller.Snapshot.Values["mode"].GetString() == "story" && controller.UndoDescription == "Big screen", "a preset saves at once as one step");
+        controller.Undo();
+        Check(controller.Snapshot.Values["scale"].GetInt32() == 2 && controller.Snapshot.Values["mode"].GetString() == "arcade", "undoing a preset restores every value it set");
+
+        var extension = new UndoableExtension();
+        controller.AddExtension(extension);
+        extension.Draft = "remapped";
+        controller.CommitExtensions();
+        Check(extension.Saved == "remapped" && !controller.HasChanges && controller.UndoDescription == "Bindings", "an extension edit saves at once");
+        extension.Draft = "broken";
+        extension.Refuse = true;
+        Throws<IOException>(() => controller.CommitExtensions(), "an extension refusal reaches the shell");
+        Check(extension.Draft == "remapped" && !extension.HasChanges, "a refused extension edit is reloaded to its saved state");
+        extension.Refuse = false;
+        controller.Undo();
+        Check(extension.Saved == "original", "undo restores an extension");
+        controller.Commit("fullscreen", OptionValue.From(false));
+        controller.SelectProfile("second");
+        Check(!controller.CanUndo, "switching profiles forgets the undo list");
+
+        // Two-choice On/Off options render as switches; path options validate their picker.
+        var choice = new OptionDefinition("vsync", "Display", "VSync", OptionKind.Choice, OptionValue.From("1"), Choices: new[] { new ChoiceItem("0", "Off"), new ChoiceItem("1", "On") });
+        Check(choice.IsOnOffChoice(out var on, out var off) && on == "1" && off == "0", "an On/Off choice is recognised with its stored values");
+        Check(!(choice with { Choices = new[] { new ChoiceItem("a", "Fast"), new ChoiceItem("b", "Slow") } }).IsOnOffChoice(out _, out _), "other two-choice options stay drop-downs");
+        var rom = OptionDefinition.FilePath("rom", "Game", "ROM", "", PathPicker.File("SNES ROMs", "sfc", "smc"));
+        var folder = OptionDefinition.FolderPath("msu", "Game", "MSU-1 folder", "");
+        OptionValidation.ValidateDefinition(new GameDefinition("paths", "Paths", "", new[] { rom, folder }), new[] { new ProfileDescriptor("a", "A", "a") });
+        Check(rom.Kind == OptionKind.Path && rom.Picker!.Extensions!.SequenceEqual(new[] { "sfc", "smc" }) && folder.Picker!.Target == PathTarget.Folder, "file and folder path options");
+        Check(OptionValidation.ValidateValue(rom, OptionValue.From(@"C:\Games\x.sfc")) is null && OptionValidation.ValidateValue(rom, OptionValue.From(3)) is not null, "a path value is text");
+        Throws<ArgumentException>(() => OptionValidation.ValidateDefinition(new GameDefinition("paths", "Paths", "", new[] { rom with { Picker = PathPicker.File("ROMs", ".SFC") } }), new[] { new ProfileDescriptor("a", "A", "a") }), "picker extensions are lowercase without the dot");
+        Throws<ArgumentException>(() => OptionValidation.ValidateDefinition(new GameDefinition("paths", "Paths", "", new[] { new OptionDefinition("t", "Game", "T", OptionKind.Text, OptionValue.From("")) { Picker = PathPicker.Folder } }), new[] { new ProfileDescriptor("a", "A", "a") }), "only a Path option takes a picker");
+    }
+
+    sealed class InstantAdapter(string root) : JsonGameAdapterBase(new("instant-game", "Instant", "Synthetic", new[] {
+        new OptionDefinition("fullscreen", "Display", "Fullscreen", OptionKind.Boolean, OptionValue.From(false)),
+        new OptionDefinition("scale", "Display", "Scale", OptionKind.Integer, OptionValue.From(2), Minimum: 1, Maximum: 8),
+        new OptionDefinition("mode", "Game", "Mode", OptionKind.Choice, OptionValue.From("story"), Choices: new[] { new ChoiceItem("story", "Story"), new ChoiceItem("arcade", "Arcade") }) }),
+        new[] { new ProfileDescriptor("first", "First", "first"), new ProfileDescriptor("second", "Second", "second") }, root), IGamePresets
+    {
+        public int Writes; public bool GameRunning, Forbid;
+        public IReadOnlyList<OptionPreset> Presets { get; } = new[] { new OptionPreset("big", "Big screen", "", new Dictionary<string, JsonElement> { ["scale"] = OptionValue.From(4), ["mode"] = OptionValue.From("story") }) };
+        public override IReadOnlyList<string> ValidateCustom(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values) =>
+            Forbid ? new[] { "Scale cannot change in this edition." } : Array.Empty<string>();
+        public override void ApplySettings(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values, string expectedRevision)
+        {
+            if (GameRunning) throw new IOException("Close the game first.");
+            base.ApplySettings(profile, values, expectedRevision);
+            Writes++;
+        }
+        public override Readiness CheckReady(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values) => new(true, "ok");
+        public override LaunchPlan BuildLaunchPlan(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values, bool resume) => new("x.exe", DataRoot, Array.Empty<string>());
+    }
+
+    sealed class UndoableExtension : IUndoableExtension
+    {
+        public string Saved = "original", Draft = "original"; public bool Refuse;
+        public string Name => "bindings";
+        public bool HasChanges => Draft != Saved;
+        public IReadOnlyList<string> Validate() => Array.Empty<string>();
+        public void Apply() { if (Refuse) throw new IOException("Locked."); Saved = Draft; }
+        public void Reload() => Draft = Saved;
+        public object SavedState() => Saved;
+        public void RestoreDraft(object state) => Draft = (string)state;
     }
 
     // ---------------------------------------------------------------- RetroAchievements

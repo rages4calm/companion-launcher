@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.9.0
+
+Settings behave like a settings screen: a change saves the moment it is made. Breath of Fire asked
+for all four parts.
+
+- **Save on change (both shells).** There is no Apply step. Each change goes through the adapter
+  at once (`LauncherController.Commit`), with the same revision check; an outside edit is reloaded
+  and the change tried once more. **Revert** became **Undo last change**, which takes back saved
+  changes newest first, presets as one step.
+  - If the adapter refuses a change, its message appears beside that option and the control
+    returns to the saved value. Nothing is dropped silently.
+  - Typed text and paths save on leaving the box or pressing Enter, and before Play, setup, a
+    profile switch or closing.
+  - Controller edits and other `IDraftExtension` pages save the same way. New
+    `IUndoableExtension` lets Undo take them back (`ControllerSession` implements it).
+  - Closing no longer asks about unsaved changes, and profiles switch freely.
+- **Browse buttons.** New `OptionKind.Path` renders a text box and a **Browse…** button that opens
+  the system file or folder picker. Declare with `OptionDefinition.FilePath(..., PathPicker.File("SNES ROMs", "sfc", "smc"))`
+  or `OptionDefinition.FolderPath(...)`. Values are strings, as with `Text`.
+- **Switches.** Boolean options are one on/off switch with "On"/"Off" beside it, on every page
+  (settings, Controller, Updates). A two-choice option labelled On/Off, Enabled/Disabled or Yes/No
+  renders as a switch too and still saves its choice value (`OptionDefinition.IsOnOffChoice`).
+- **Version and updates on every page.** The sidebar foot shows the launcher version and a
+  **Check for updates** button. The Updates page appears for every `IUpdatableGame`, before the
+  first release too, and says "No releases published yet" (GitHub's 404 counts as none) or that no
+  release for this computer exists. New `UpdateCheck.PublishedReleases` and `UpdateException.StatusCode`.
+  The quiet start-up check still waits until the source names an asset for this computer.
+- Compatibility: the draft API (`SetOption`, `Apply`, `Reload`, `HasChanges`) and every existing
+  option kind are unchanged; `OptionKind.Path` is a new value at the end of the enum.
+- The generated starter declares its executable as a file path with a Browse button.
+
 ## 0.8.2
 
 - **Fix (Windows):** the launcher window showed WinForms' default icon in its title bar and the

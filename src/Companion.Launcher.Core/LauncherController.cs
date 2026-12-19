@@ -2,7 +2,11 @@ using System.Text.Json;
 
 namespace Companion.Launcher.Core;
 
-/// <summary>Stages edits; adapters remain responsible for translating them into the game's settings format.</summary>
+/// <summary>
+/// Holds the profile's settings. Since 0.9.0 the shells save each change at once with <see cref="Commit"/> (and
+/// <see cref="CommitExtensions"/>), and <see cref="Undo"/> takes the last one back. The draft API (SetOption + Apply)
+/// still works for older shells and tools. Adapters remain responsible for the game's settings format.
+/// </summary>
 public sealed class LauncherController
 {
     private SettingsSnapshot saved;
@@ -55,6 +59,127 @@ public sealed class LauncherController
         return true;
     }
 
+    private readonly List<UndoStep> undo = new();
+    private const int UndoLimit = 50;
+
+    /// <summary>True when <see cref="Undo"/> has a saved change to take back.</summary>
+    public bool CanUndo => undo.Count > 0;
+    /// <summary>What <see cref="Undo"/> would take back, e.g. "Fullscreen", or null.</summary>
+    public string? UndoDescription => undo.Count > 0 ? undo[^1].Description : null;
+
+    /// <summary>
+    /// Saves one option at once: the saved values plus this change go through the adapter's validation and
+    /// <see cref="IGameAdapter.ApplySettings"/> with the saved revision. When the settings changed on disk meanwhile, they
+    /// are re-read and the change is applied on top once. A refusal (validation, a running game, a locked file) throws
+    /// and leaves the saved value in place; any unsaved draft is dropped either way.
+    /// </summary>
+    public void Commit(string id, JsonElement value)
+    {
+        var option = Definition.Options.FirstOrDefault(option => option.Id == id) ?? throw new ArgumentException("Unknown option.", nameof(id));
+        Save(new Dictionary<string, JsonElement>(StringComparer.Ordinal) { [id] = value.Clone() }, option.Label, record: true);
+    }
+
+    /// <summary>Saves a preset's values at once (one undo step).</summary>
+    public void CommitPreset(string id)
+    {
+        var preset = Presets.FirstOrDefault(value => value.Id == id) ?? throw new ArgumentException("Unknown preset.", nameof(id));
+        if (preset.Values.Keys.FirstOrDefault(key => Definition.Options.All(option => option.Id != key)) is { } unknown)
+            throw new SettingsValidationException(new[] { $"Preset {preset.Title} names an undeclared option: {unknown}" });
+        Save(preset.Values.ToDictionary(pair => pair.Key, pair => pair.Value.Clone(), StringComparer.Ordinal), preset.Title, record: true);
+    }
+
+    /// <summary>
+    /// Saves every extension with unsaved changes (controller bindings, …). One that refuses is reloaded, so it shows its
+    /// saved state again, and its error is thrown after the others were saved.
+    /// </summary>
+    public void CommitExtensions()
+    {
+        Exception? failure = null;
+        foreach (var extension in extensions.Where(extension => extension.HasChanges).ToArray())
+        {
+            var before = extension is IUndoableExtension undoable ? undoable.SavedState() : null;
+            try
+            {
+                var errors = extension.Validate();
+                if (errors.Count > 0) throw new SettingsValidationException(errors);
+                extension.Apply();
+                if (before is not null) Remember(new UndoStep(ExtensionTitle(extension), null, (IUndoableExtension)extension, before));
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+            {
+                try { extension.Reload(); } catch (Exception reload) when (reload is IOException or UnauthorizedAccessException or InvalidOperationException) { }
+                failure ??= error;
+            }
+        }
+        if (failure is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    /// <summary>Takes back the last saved change (an option, a preset or an extension that supports it), saving at once.</summary>
+    public void Undo()
+    {
+        if (undo.Count == 0) throw new InvalidOperationException("There is nothing to undo.");
+        var step = undo[^1];
+        if (step.Options is not null) Save(step.Options, step.Description, record: false);
+        else
+        {
+            step.Extension!.RestoreDraft(step.State!);
+            try { step.Extension.Apply(); }
+            catch { step.Extension.Reload(); throw; }
+        }
+        undo.RemoveAt(undo.Count - 1);
+    }
+
+    private void Save(Dictionary<string, JsonElement> changes, string description, bool record)
+    {
+        var errors = changes.Select(pair => (Option: Definition.Options.FirstOrDefault(option => option.Id == pair.Key), pair.Value))
+            .Select(pair => pair.Option is null ? $"Unknown option: {description}" : OptionValidation.ValidateValue(pair.Option, pair.Value))
+            .OfType<string>().ToArray();
+        if (errors.Length > 0) { Snapshot = Copy(saved); throw new SettingsValidationException(errors); }
+        for (var attempt = 0; ; attempt++)
+        {
+            var before = changes.Keys.ToDictionary(key => key, key => saved.Values[key].Clone(), StringComparer.Ordinal);
+            if (changes.All(pair => before[pair.Key].GetRawText() == pair.Value.GetRawText())) { Snapshot = Copy(saved); return; }
+            var candidate = Copy(saved).Values;
+            foreach (var pair in changes) candidate[pair.Key] = pair.Value.Clone();
+            try
+            {
+                var refused = OptionValidation.Validate(Definition, candidate).Concat(Adapter.ValidateCustom(Profile, candidate)).ToArray();
+                if (refused.Length > 0) throw new SettingsValidationException(refused);
+                Adapter.ApplySettings(Profile, candidate, saved.Revision);
+            }
+            catch (SettingsConflictException) when (attempt == 0)
+            {
+                Reload();   // someone else wrote the file: apply this change on top of what is there now
+                continue;
+            }
+            catch
+            {
+                Snapshot = Copy(saved);
+                throw;
+            }
+            var next = ReadWithDefaults(Profile);
+            saved = Copy(next);
+            Snapshot = Copy(next);
+            if (record) Remember(new UndoStep(description, before, null, null));
+            return;
+        }
+    }
+
+    private void Remember(UndoStep step)
+    {
+        undo.Add(step);
+        if (undo.Count > UndoLimit) undo.RemoveAt(0);
+    }
+
+    private static string ExtensionTitle(IDraftExtension extension) => extension.Name switch
+    {
+        "controllers" => "Controller settings",
+        "" => "Settings",
+        _ => char.ToUpperInvariant(extension.Name[0]) + extension.Name[1..]
+    };
+
+    private sealed record UndoStep(string Description, Dictionary<string, JsonElement>? Options, IUndoableExtension? Extension, object? State);
+
     public LauncherController(IGameAdapter adapter)
     {
         Adapter = adapter;
@@ -74,6 +199,7 @@ public sealed class LauncherController
         Profile = selected;
         saved = Copy(next);
         Snapshot = Copy(next);
+        undo.Clear();
         foreach (var extension in extensions) extension.ProfileChanged(selected);
     }
 

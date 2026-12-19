@@ -2,7 +2,19 @@ using System.Text.Json;
 
 namespace Companion.Launcher.Core;
 
-public enum OptionKind { Boolean, Integer, Choice, Text }
+/// <summary>How an option is edited. <see cref="Path"/> (0.9.0) is a text value with a Browse button; see <see cref="PathPicker"/>.</summary>
+public enum OptionKind { Boolean, Integer, Choice, Text, Path }
+
+/// <summary>What a <see cref="OptionKind.Path"/> option's Browse button picks.</summary>
+public enum PathTarget { File, Folder }
+
+/// <summary>The native picker for a <see cref="OptionKind.Path"/> option. <paramref name="Extensions"/> are lowercase, without the dot
+/// (e.g. "sfc", "smc"); none means any file. <paramref name="FilterName"/> names them in the picker (e.g. "SNES ROMs").</summary>
+public sealed record PathPicker(PathTarget Target, string FilterName = "", IReadOnlyList<string>? Extensions = null)
+{
+    public static PathPicker Folder { get; } = new(PathTarget.Folder);
+    public static PathPicker File(string filterName, params string[] extensions) => new(PathTarget.File, filterName, extensions);
+}
 
 public sealed record ChoiceItem(string Value, string Label);
 
@@ -17,7 +29,40 @@ public sealed record LauncherTheme(string Background, string Surface, string Acc
 
 public sealed record OptionDefinition(
     string Id, string Section, string Label, OptionKind Kind, JsonElement DefaultValue,
-    string Help = "", int? Minimum = null, int? Maximum = null, IReadOnlyList<ChoiceItem>? Choices = null);
+    string Help = "", int? Minimum = null, int? Maximum = null, IReadOnlyList<ChoiceItem>? Choices = null)
+{
+    /// <summary>For <see cref="OptionKind.Path"/>: file or folder, and which files. Null means any file.</summary>
+    public PathPicker? Picker { get; init; }
+
+    /// <summary>A file path option: a text box plus a Browse button that opens the file picker. Typed paths still work.</summary>
+    public static OptionDefinition FilePath(string id, string section, string label, string defaultValue, PathPicker picker, string help = "") =>
+        new(id, section, label, OptionKind.Path, OptionValue.From(defaultValue), help) { Picker = picker };
+
+    /// <summary>A folder path option: a text box plus a Browse button that opens the folder picker.</summary>
+    public static OptionDefinition FolderPath(string id, string section, string label, string defaultValue, string help = "") =>
+        new(id, section, label, OptionKind.Path, OptionValue.From(defaultValue), help) { Picker = PathPicker.Folder };
+
+    /// <summary>
+    /// True for a Choice with exactly two values labelled On/Off (or Enabled/Disabled, Yes/No): shells show it as a switch,
+    /// like a Boolean. <paramref name="on"/> and <paramref name="off"/> are the stored values.
+    /// </summary>
+    public bool IsOnOffChoice(out string on, out string off)
+    {
+        on = off = "";
+        if (Kind != OptionKind.Choice || Choices is not { Count: 2 } items) return false;
+        static int Sense(string label) => label.Trim().ToLowerInvariant() switch
+        {
+            "on" or "enabled" or "yes" => 1,
+            "off" or "disabled" or "no" => -1,
+            _ => 0
+        };
+        int first = Sense(items[0].Label), second = Sense(items[1].Label);
+        if (first == 0 || second == 0 || first == second) return false;
+        on = first > 0 ? items[0].Value : items[1].Value;
+        off = first > 0 ? items[1].Value : items[0].Value;
+        return true;
+    }
+}
 
 public sealed record GameDefinition(
     string Id, string Title, string Description, IReadOnlyList<OptionDefinition> Options,
@@ -75,7 +120,7 @@ public sealed class SettingsValidationException : InvalidOperationException
 
 public sealed class SettingsConflictException : IOException
 {
-    public SettingsConflictException() : base("Settings changed outside this window. Revert to reload them before applying your changes.") { }
+    public SettingsConflictException() : base("Settings changed outside this window. They were reloaded; make your change again.") { }
 }
 
 public static class OptionValue

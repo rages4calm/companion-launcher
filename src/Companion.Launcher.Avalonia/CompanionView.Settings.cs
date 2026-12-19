@@ -1,0 +1,267 @@
+using System.Reflection;
+using System.Text.Json;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.LogicalTree;
+using Avalonia.Platform.Storage;
+using Avalonia.Threading;
+using Companion.Launcher.Core;
+using Companion.Launcher.Updates;
+
+namespace Companion.Launcher.Avalonia;
+
+/// <summary>
+/// Settings that save the moment they change (0.9.0): switches, Browse buttons, a per-option refusal message,
+/// "Undo last change", and the version + "Check for updates" shown on every page.
+/// </summary>
+public sealed partial class CompanionView
+{
+    (string Id, Action Save)? pendingEdit;
+    bool committingExtensions;
+    Button? undo;
+    readonly List<Button> checkButtons = new();
+
+    void AddOptionCard(OptionDefinition option)
+    {
+        var value = controller.Snapshot.Values[option.Id];
+        var card = new StackPanel { Spacing = 8 };
+        card.Children.Add(Text(option.Label, 16));
+        if (option.Help.Length > 0) card.Children.Add(Text(option.Help, 13, muted));
+        Control input;
+        Control named;
+        if (option.Kind == OptionKind.Boolean || option.IsOnOffChoice(out _, out _))
+        {
+            option.IsOnOffChoice(out var onValue, out var offValue);
+            var on = option.Kind == OptionKind.Boolean ? value.ValueKind == JsonValueKind.True : value.GetString() == onValue;
+            var toggle = new ToggleSwitch { IsChecked = on, OnContent = "On", OffContent = "Off" };
+            toggle.IsCheckedChanged += (_, _) => CommitOption(option, option.Kind == OptionKind.Boolean
+                ? OptionValue.From(toggle.IsChecked == true)
+                : OptionValue.From(toggle.IsChecked == true ? onValue : offValue));
+            input = named = toggle;
+        }
+        else if (option.Kind == OptionKind.Integer)
+        {
+            var control = new NumericUpDown { Minimum = option.Minimum ?? int.MinValue, Maximum = option.Maximum ?? int.MaxValue, Value = value.GetInt32(), Increment = 1, FormatString = "0", HorizontalAlignment = HorizontalAlignment.Stretch };
+            control.ValueChanged += (_, _) =>
+            {
+                if (control.Value is not { } number || decimal.Truncate(number) != number) ShowOptionError(option.Id, option.Label + ": enter a whole number.");
+                else CommitOption(option, OptionValue.From((int)number));
+            };
+            input = named = control;
+        }
+        else if (option.Kind == OptionKind.Choice)
+        {
+            var choices = option.Choices!.Select(choice => new ChoiceDisplay(choice)).ToArray();
+            var control = new ComboBox { ItemsSource = choices, SelectedIndex = Array.FindIndex(choices, choice => choice.Item.Value == value.GetString()), HorizontalAlignment = HorizontalAlignment.Stretch };
+            control.SelectionChanged += (_, _) => { if (control.SelectedItem is ChoiceDisplay choice) CommitOption(option, OptionValue.From(choice.Item.Value)); };
+            input = named = control;
+        }
+        else if (option.Kind == OptionKind.Path)
+        {
+            var box = TypedText(option, value.GetString() ?? "");
+            var browse = Button("Browse…", "browse:" + option.Id, () => _ = BrowseAsync(option, box));
+            browse.Margin = new Thickness(8, 0, 0, 0);
+            var row = new DockPanel();
+            DockPanel.SetDock(browse, Dock.Right);
+            row.Children.Add(browse);
+            row.Children.Add(box);
+            editControls.Add(browse);
+            input = row; named = box;
+        }
+        else input = named = TypedText(option, value.GetString() ?? "");
+        named.Name = "option:" + option.Id;
+        editControls.Add(named);
+        card.Children.Add(input);
+        // A refused change explains itself here, beside the option, which keeps its saved value.
+        var error = Text(editErrors.TryGetValue(option.Id, out var refused) ? refused : "", 13, errorBrush);
+        error.Name = "option-error:" + option.Id;
+        error.IsVisible = refused is not null;
+        card.Children.Add(error);
+        page.Children.Add(new Border { Background = surface, Padding = new Thickness(16), CornerRadius = new CornerRadius(4), Child = card });
+    }
+
+    /// <summary>A text box that saves when the player leaves it or presses Enter (not on every keystroke).</summary>
+    TextBox TypedText(OptionDefinition option, string text)
+    {
+        var box = new TextBox { Text = text, MaxLength = 16384 };
+        box.TextChanged += (_, _) => pendingEdit = (option.Id, () => CommitOption(option, OptionValue.From(box.Text ?? "")));
+        box.LostFocus += (_, _) => FlushPendingEdit();
+        box.KeyDown += (_, args) => { if (args.Key == Key.Enter) { args.Handled = true; FlushPendingEdit(); } };
+        return box;
+    }
+
+    async Task BrowseAsync(OptionDefinition option, TextBox box)
+    {
+        string? chosen;
+        if (PickPath is not null) chosen = PickPath("option:" + option.Id);
+        else
+        {
+            var storage = TopLevel.GetTopLevel(this)?.StorageProvider;
+            if (storage is null) { Notify("This device has no file picker. Type the path instead."); return; }
+            if (option.Picker?.Target == PathTarget.Folder)
+            {
+                var folders = await storage.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = option.Label });
+                chosen = folders.Count > 0 ? folders[0].TryGetLocalPath() : null;
+                if (folders.Count > 0 && chosen is null) Notify("That location cannot be used as a folder on this device.");
+            }
+            else
+            {
+                var extensions = option.Picker?.Extensions;
+                var filter = extensions is { Count: > 0 }
+                    ? new[] { new FilePickerFileType(string.IsNullOrWhiteSpace(option.Picker!.FilterName) ? "Supported files" : option.Picker.FilterName) { Patterns = extensions.Select(extension => "*." + extension).ToArray() }, FilePickerFileTypes.All }
+                    : new[] { FilePickerFileTypes.All };
+                var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions { Title = option.Label, AllowMultiple = false, FileTypeFilter = filter });
+                chosen = files.Count > 0 ? files[0].TryGetLocalPath() : null;
+                if (files.Count > 0 && chosen is null) Notify("That location cannot be read as a file on this device. Copy the file to local storage first.");
+            }
+        }
+        if (chosen is null) return;
+        box.Text = chosen;
+        FlushPendingEdit();
+    }
+
+    /// <summary>Saves a typed path or text that is still waiting for Enter or focus loss.</summary>
+    public void FlushPendingEdit()
+    {
+        var edit = pendingEdit;
+        pendingEdit = null;
+        edit?.Save();
+    }
+
+    /// <summary>Saves one option now. A refusal shows next to the option, which goes back to its saved value.</summary>
+    void CommitOption(OptionDefinition option, JsonElement value)
+    {
+        // A value still being typed in another box is saved first; this option's own pending text is superseded.
+        if (pendingEdit is { } other && other.Id != option.Id) FlushPendingEdit();
+        pendingEdit = null;
+        try
+        {
+            controller.Commit(option.Id, value);
+            editErrors.Remove(option.Id);
+            ShowOptionError(option.Id, null);
+            Notify("Saved: " + option.Label + ".");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or JsonException)
+        {
+            editErrors[option.Id] = error.Message;
+            Notify(option.Label + " was not changed: " + error.Message, true);
+            // Rebuild after this event: the control is replaced, showing the saved value and the message.
+            Dispatcher.UIThread.Post(() => Navigate(current));
+        }
+        Refresh();
+    }
+
+    void ShowOptionError(string id, string? message)
+    {
+        if (message is null) editErrors.Remove(id); else editErrors[id] = message;
+        foreach (var block in page.GetLogicalDescendants().OfType<TextBlock>().Where(block => block.Name == "option-error:" + id))
+        {
+            block.Text = message ?? "";
+            block.IsVisible = message is not null;
+        }
+        if (message is not null) Notify(message, true);
+    }
+
+    /// <summary>Saves extension drafts (controller bindings, sticks, vibration) as soon as an edit lands.</summary>
+    void CommitExtensionsNow()
+    {
+        if (committingExtensions || controllerSession?.Capturing is not null || !controller.Extensions.Any(extension => extension.HasChanges)) return;
+        committingExtensions = true;
+        var quiet = quietEdit;
+        quietEdit = true;
+        Exception? failure = null;
+        try { controller.CommitExtensions(); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException) { failure = error; }
+        finally { quietEdit = quiet; committingExtensions = false; }
+        if (failure is null) { Notify("Saved: controller settings."); return; }
+        controllerNote = "That change was not saved: " + failure.Message;
+        Notify(controllerNote, true);
+        ScheduleControllerRebuild();
+    }
+
+    void UndoLastChange()
+    {
+        FlushPendingEdit();
+        var what = controller.UndoDescription;
+        try
+        {
+            controller.Undo();
+            editErrors.Clear();
+            Navigate(current);
+            Notify("Undone: " + what + ".");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+        {
+            Notify("Could not undo " + what + ": " + error.Message, true);
+        }
+        Refresh();
+    }
+
+    void ApplyPresetNow(OptionPreset preset)
+    {
+        FlushPendingEdit();
+        try { controller.CommitPreset(preset.Id); editErrors.Clear(); Navigate("play"); Notify(preset.Title + " is on. Undo last change takes it back."); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+        { Notify(preset.Title + " was not applied: " + error.Message, true); }
+        Refresh();
+    }
+
+    /// <summary>A caption with an on/off switch beside it, for switches outside option cards (controller, updates).</summary>
+    Control LabeledSwitch(string name, string text, bool value, Action<bool> changed)
+    {
+        var toggle = new ToggleSwitch { Name = name, IsChecked = value, OnContent = "On", OffContent = "Off", VerticalAlignment = VerticalAlignment.Center };
+        toggle.IsCheckedChanged += (_, _) => changed(toggle.IsChecked == true);
+        var caption = Text(text);
+        caption.VerticalAlignment = VerticalAlignment.Center;
+        caption.Margin = new Thickness(0, 0, 12, 0);
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 20, 8) };
+        row.Children.Add(caption);
+        row.Children.Add(toggle);
+        return row;
+    }
+
+    // ---------- version and updates, on every page ----------
+
+    /// <summary>The version shown at all times: the game's own, else its update version, else the launcher's assembly.</summary>
+    string LauncherVersion()
+    {
+        try
+        {
+            if (controller.Adapter is IGameVersion own && !string.IsNullOrWhiteSpace(own.DisplayVersion)) return own.DisplayVersion.Trim();
+            if (controller.Adapter is IUpdatableGame updatable && !string.IsNullOrWhiteSpace(updatable.CurrentVersion)) return updatable.CurrentVersion!.Trim();
+        }
+        catch (Exception error) when (error is InvalidOperationException or NotSupportedException or IOException) { }
+        var entry = Assembly.GetEntryAssembly();
+        var informational = entry?.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        if (!string.IsNullOrWhiteSpace(informational)) return informational.Split('+')[0];
+        return entry?.GetName().Version?.ToString(3) ?? "unknown";
+    }
+
+    /// <summary>The version line and "Check for updates" button; one copy sits in the rail, one in the compact footer.</summary>
+    Control VersionBlock(string name)
+    {
+        var block = new StackPanel { Name = name, Spacing = 6 };
+        var version = Text("Version " + LauncherVersion(), 13, muted);
+        version.Name = name + ".version";
+        block.Children.Add(version);
+        if (updates is not null)
+        {
+            var check = Button("Check for updates", name + ".check-updates", () =>
+            {
+                Navigate("updates");
+                if (updateOperation is null && updateInstalled is null && !updates.ManagedByRecompLauncher) _ = CheckUpdatesAsync();
+            });
+            checkButtons.Add(check);
+            block.Children.Add(check);
+        }
+        return block;
+    }
+
+    string UpdateSummary(UpdateCheck check) =>
+        check.IsNewer ? $"Version {check.Latest!.Version} is available"
+        : check.Latest is not null ? $"You have the latest version ({check.Current?.ToString() ?? LauncherVersion()})."
+        : check.PublishedReleases == 0 ? "No releases published yet."
+        : "No release for this computer has been published yet.";
+}

@@ -41,6 +41,21 @@ public sealed class UpdateClient : IDisposable
         throw new UpdateException($"Refused to download from {url.Scheme}://{url.Host}: updates only come over HTTPS from GitHub.");
     }
 
+    /// <summary>
+    /// The newest offered release for <paramref name="platform"/> plus how many releases are published at all. A repository
+    /// without a release list (GitHub answers 404 until the first release, or for a private repository) counts as none.
+    /// </summary>
+    public async Task<(UpdateRelease? Release, int Published)> FetchAsync(string platform, CancellationToken cancel = default)
+    {
+        var url = source.FeedUri;
+        RequireAllowed(url);
+        byte[] bytes;
+        try { bytes = await ReadSmallAsync(url, MaxFeedBytes, TimeSpan.FromSeconds(20), "application/vnd.github+json", cancel).ConfigureAwait(false); }
+        catch (UpdateException error) when (error.StatusCode == HttpStatusCode.NotFound) { return (null, 0); }
+        var release = UpdateFeed.PickLatest(Encoding.UTF8.GetString(bytes), source, platform, out var published);
+        return (release, published);
+    }
+
     /// <summary>The newest offered release for <paramref name="platform"/>, or null when none carries its package.</summary>
     public async Task<UpdateRelease?> FetchLatestAsync(string platform, CancellationToken cancel = default)
     {
@@ -186,7 +201,7 @@ public sealed class UpdateClient : IDisposable
                 var limited = response.Headers.TryGetValues("X-RateLimit-Remaining", out var left) && left.FirstOrDefault() == "0";
                 if (limited || response.StatusCode == (HttpStatusCode)429)
                     throw new UpdateException("GitHub is limiting update checks from this network right now. Try again in a little while.");
-                throw new UpdateException($"The update server answered {(int)response.StatusCode} {response.ReasonPhrase}. Try again later.");
+                throw new UpdateException($"The update server answered {(int)response.StatusCode} {response.ReasonPhrase}. Try again later.") { StatusCode = response.StatusCode };
             }
             if (response.Content.Headers.ContentLength is { } declared && declared > source.MaxDownloadBytes)
                 throw new UpdateException("The download is larger than this launcher accepts. It was refused.");

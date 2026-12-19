@@ -1,0 +1,328 @@
+using System.Drawing.Drawing2D;
+using System.Reflection;
+using System.Text.Json;
+using Companion.Launcher.Core;
+
+namespace Companion.Launcher.Windows;
+
+/// <summary>
+/// Settings that save the moment they change (0.9.0): switches, Browse buttons, a per-option refusal message,
+/// "Undo last change", and the version + "Check for updates" footer in the sidebar.
+/// </summary>
+public sealed partial class LauncherForm
+{
+    private readonly Dictionary<string, string> optionErrors = new(StringComparer.Ordinal);
+    private (string Id, Action Save)? pendingEdit;
+    private bool committingExtensions;
+
+    private void AddOptionControl(OptionDefinition option)
+    {
+        var value = controller.Snapshot.Values.TryGetValue(option.Id, out var saved) ? saved : option.DefaultValue;
+        Control input;
+        Control? named = null;
+        if (option.Kind == OptionKind.Boolean || option.IsOnOffChoice(out _, out _))
+        {
+            option.IsOnOffChoice(out var onValue, out var offValue);
+            var on = option.Kind == OptionKind.Boolean ? value.ValueKind == JsonValueKind.True : value.GetString() == onValue;
+            var toggle = new OnOffSwitch(palette) { Checked = on };
+            toggle.CheckedChanged += (_, _) => CommitOption(option, option.Kind == OptionKind.Boolean
+                ? JsonSerializer.SerializeToElement(toggle.Checked)
+                : JsonSerializer.SerializeToElement(toggle.Checked ? onValue : offValue));
+            input = toggle;
+        }
+        else switch (option.Kind)
+        {
+            case OptionKind.Integer:
+                var number = new NumericUpDown { Minimum = option.Minimum ?? int.MinValue, Maximum = option.Maximum ?? int.MaxValue, BackColor = palette.Surface, ForeColor = palette.Text, BorderStyle = BorderStyle.FixedSingle };
+                number.Value = Math.Clamp(value.GetInt32(), number.Minimum, number.Maximum);
+                number.ValueChanged += (_, _) => CommitOption(option, JsonSerializer.SerializeToElement((int)number.Value));
+                input = number;
+                break;
+            case OptionKind.Choice:
+                var choice = new ComboBox();
+                ConfigureChoice(choice);
+                var choices = option.Choices ?? throw new InvalidOperationException("This choice has no values: " + option.Label);
+                foreach (var item in choices) choice.Items.Add(new OptionItem(item));
+                var selected = choices.Select((item, index) => (item, index)).FirstOrDefault(pair => pair.item.Value == value.GetString());
+                choice.SelectedIndex = selected.item is null ? -1 : selected.index;
+                choice.SelectedIndexChanged += (_, _) =>
+                {
+                    if (choice.SelectedItem is OptionItem item) CommitOption(option, JsonSerializer.SerializeToElement(item.Choice.Value));
+                };
+                input = choice;
+                break;
+            case OptionKind.Text:
+                input = TypedText(option, value.GetString() ?? "");
+                break;
+            case OptionKind.Path:
+                var path = TypedText(option, value.GetString() ?? "");
+                named = path;
+                var browse = palette.Button("Browse…", () => Browse(option, path), width: 112);
+                browse.Name = "browse:" + option.Id;
+                browse.AccessibleName = "Browse for " + option.Label;
+                browse.Dock = DockStyle.Right;
+                browse.Margin = Padding.Empty;
+                browse.Height = 34;
+                path.Dock = DockStyle.Fill;
+                var holder = new Panel { Height = 36, Padding = Padding.Empty };
+                holder.Controls.Add(path);
+                holder.Controls.Add(new Panel { Dock = DockStyle.Right, Width = 8 });
+                holder.Controls.Add(browse);
+                input = holder;
+                break;
+            default: throw new InvalidOperationException("Unsupported option type: " + option.Kind);
+        }
+        named ??= input;
+        named.Name = "option:" + option.Id;
+        named.AccessibleName = option.Label;
+        named.AccessibleDescription = option.Help;
+        AddOptionRow(option, input);
+    }
+
+    /// <summary>A text box that saves when the player leaves it or presses Enter (not on every keystroke).</summary>
+    private TextBox TypedText(OptionDefinition option, string text)
+    {
+        var box = new TextBox { Text = text, BackColor = palette.Surface, ForeColor = palette.Text, BorderStyle = BorderStyle.FixedSingle, Font = LauncherPalette.Font(11) };
+        box.TextChanged += (_, _) => pendingEdit = (option.Id, () => CommitOption(option, JsonSerializer.SerializeToElement(box.Text)));
+        box.Leave += (_, _) => FlushPendingEdit();
+        box.KeyDown += (_, args) =>
+        {
+            if (args.KeyCode != Keys.Enter) return;
+            args.SuppressKeyPress = true;
+            FlushPendingEdit();
+        };
+        return box;
+    }
+
+    private void Browse(OptionDefinition option, TextBox box)
+    {
+        string? chosen;
+        if (PickPath is not null) chosen = PickPath("option:" + option.Id);   // test hook (see the Music page)
+        else if (option.Picker?.Target == PathTarget.Folder)
+        {
+            using var dialog = new FolderBrowserDialog { Description = option.Label, UseDescriptionForTitle = true, ShowNewFolderButton = true };
+            if (Directory.Exists(box.Text)) dialog.InitialDirectory = box.Text;
+            chosen = dialog.ShowDialog(this) == DialogResult.OK ? dialog.SelectedPath : null;
+        }
+        else
+        {
+            using var dialog = new OpenFileDialog { Title = option.Label, CheckFileExists = true, Filter = FileFilterFor(option.Picker) };
+            try
+            {
+                var folder = Path.GetDirectoryName(box.Text);
+                if (!string.IsNullOrEmpty(folder) && Directory.Exists(folder)) dialog.InitialDirectory = folder;
+            }
+            catch (ArgumentException) { }
+            chosen = dialog.ShowDialog(this) == DialogResult.OK ? dialog.FileName : null;
+        }
+        if (chosen is null) return;
+        box.Text = chosen;
+        FlushPendingEdit();
+    }
+
+    internal static string FileFilterFor(PathPicker? picker)
+    {
+        if (picker?.Extensions is not { Count: > 0 } extensions) return "All files (*.*)|*.*";
+        var patterns = string.Join(";", extensions.Select(extension => "*." + extension));
+        var name = string.IsNullOrWhiteSpace(picker.FilterName) ? "Supported files" : picker.FilterName;
+        return $"{name} ({patterns})|{patterns}|All files (*.*)|*.*";
+    }
+
+    /// <summary>Saves a typed path or text that is still waiting for Enter or focus loss.</summary>
+    private void FlushPendingEdit()
+    {
+        var edit = pendingEdit;
+        pendingEdit = null;
+        edit?.Save();
+    }
+
+    /// <summary>Saves one option now. A refusal shows next to the option, which goes back to its saved value.</summary>
+    private void CommitOption(OptionDefinition option, JsonElement value)
+    {
+        // A value still being typed in another box is saved first; this option's own pending text is superseded.
+        if (pendingEdit is { } other && other.Id != option.Id) FlushPendingEdit();
+        pendingEdit = null;
+        try
+        {
+            controller.Commit(option.Id, value);
+            optionErrors.Remove(option.Id);
+            ShowOptionError(option.Id, null);
+            Notify("Saved: " + option.Label + ".");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or JsonException)
+        {
+            optionErrors[option.Id] = error.Message;
+            Notify(option.Label + " was not changed: " + error.Message, true);
+            // Rebuild after this event finishes: the control that raised it is replaced, showing the saved value and the message.
+            if (IsHandleCreated) BeginInvoke(RebuildPage); else RebuildPage();
+        }
+        RefreshActions();
+    }
+
+    private void ShowOptionError(string id, string? message)
+    {
+        if (page.Controls.Find("option-error:" + id, true).FirstOrDefault() is not Label label) return;
+        label.Text = message ?? "";
+        label.Visible = message is not null;
+    }
+
+    /// <summary>Re-renders the current page in place (same scroll position), e.g. to show saved values again.</summary>
+    private void RebuildPage()
+    {
+        if (IsDisposed) return;
+        var scroll = page.VerticalScroll.Value;
+        ShowPage(currentPage);
+        page.AutoScrollPosition = new Point(0, scroll);
+    }
+
+    /// <summary>Saves extension drafts (controller bindings, sticks, vibration) as soon as an edit lands.</summary>
+    private void CommitExtensionsNow()
+    {
+        if (committingExtensions || controllerSession?.Capturing is not null || !controller.Extensions.Any(extension => extension.HasChanges)) return;
+        committingExtensions = true;
+        var quiet = quietEdit;
+        quietEdit = true;
+        Exception? failure = null;
+        try { controller.CommitExtensions(); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException) { failure = error; }
+        finally { quietEdit = quiet; committingExtensions = false; }
+        if (failure is null) { if (status.ForeColor != palette.Error || currentPage == "controller") Notify("Saved: controller settings."); return; }
+        controllerNote = "That change was not saved: " + failure.Message;
+        controllerNoteError = true;
+        Notify(controllerNote, true);
+        ScheduleControllerRebuild();
+    }
+
+    private void UndoLastChange()
+    {
+        FlushPendingEdit();
+        var what = controller.UndoDescription;
+        try
+        {
+            controller.Undo();
+            optionErrors.Clear();
+            RebuildPage();
+            Notify("Undone: " + what + ".");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+        {
+            Notify("Could not undo " + what + ": " + error.Message, true);
+        }
+        RefreshActions();
+    }
+
+    private void ApplyPresetNow(OptionPreset preset)
+    {
+        FlushPendingEdit();
+        try { controller.CommitPreset(preset.Id); optionErrors.Clear(); ShowPage("play"); Notify(preset.Title + " is on. Undo last change takes it back."); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+        { Notify(preset.Title + " was not applied: " + error.Message, true); }
+        RefreshActions();
+    }
+
+    /// <summary>A caption with an on/off switch beside it, for switches outside option rows (controller, updates).</summary>
+    private Control LabeledSwitch(string name, string text, bool value, Action<bool> changed, Padding margin)
+    {
+        var box = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, WrapContents = false, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = margin };
+        var caption = palette.Label(text, 10);
+        caption.Margin = new Padding(0, 8, 10, 0);
+        var toggle = new OnOffSwitch(palette) { Name = name, Checked = value, AccessibleName = text, Margin = Padding.Empty };
+        toggle.CheckedChanged += (_, _) => changed(toggle.Checked);
+        box.Controls.Add(caption);
+        box.Controls.Add(toggle);
+        return box;
+    }
+
+    // ---------- version and updates in the sidebar ----------
+
+    /// <summary>The version shown at all times: the game's own, else its update version, else the launcher exe's.</summary>
+    private static string LauncherVersion(object adapter)
+    {
+        if (DisplayVersion(adapter) is { } shown) return shown;
+        var entry = Assembly.GetEntryAssembly();
+        var informational = entry?.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        if (!string.IsNullOrWhiteSpace(informational)) return informational.Split('+')[0];
+        return entry?.GetName().Version?.ToString(3) ?? "unknown";
+    }
+
+    private Control BuildRailFooter()
+    {
+        var footer = new FlowLayoutPanel
+        {
+            Name = "rail.footer", Dock = DockStyle.Bottom, FlowDirection = FlowDirection.TopDown, WrapContents = false,
+            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, BackColor = palette.Rail, Padding = new Padding(22, 8, 14, 16)
+        };
+        var version = palette.Label("Version " + LauncherVersion(controller.Adapter), 10, palette.Muted);
+        version.Name = "launcher.version";
+        version.MaximumSize = new Size(172, 0);
+        footer.Controls.Add(version);
+        if (updates is not null)
+        {
+            var check = palette.Button("Check for updates", () =>
+            {
+                ShowPage("updates");
+                if (updateOperation is null && updateInstalled is null && !updates.ManagedByRecompLauncher) StartOnUi(CheckUpdatesAsync);
+            }, width: 172);
+            check.Name = "rail.check-updates";
+            check.AccessibleName = "Check for updates";
+            check.Height = 40;
+            check.Font = LauncherPalette.Font(10, FontStyle.Bold);
+            check.Margin = new Padding(0, 2, 0, 0);
+            footer.Controls.Add(check);
+            railCheckButton = check;
+        }
+        return footer;
+    }
+
+    private Button? railCheckButton;
+}
+
+/// <summary>A Boolean as one on/off switch with its state written beside it. Still a CheckBox for keyboard and screen readers.</summary>
+internal sealed class OnOffSwitch : CheckBox
+{
+    private readonly LauncherPalette palette;
+
+    public OnOffSwitch(LauncherPalette palette)
+    {
+        this.palette = palette;
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        AutoSize = false;
+        Size = new Size(120, 34);
+        Cursor = Cursors.Hand;
+        Font = LauncherPalette.Font(11, FontStyle.Bold);
+        AccessibleRole = AccessibleRole.CheckButton;
+    }
+
+    protected override void OnCheckedChanged(EventArgs e)
+    {
+        Invalidate();
+        base.OnCheckedChanged(e);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(Parent?.BackColor is { A: > 0 } back ? back : palette.Surface);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var track = new Rectangle(1, (Height - 26) / 2, 50, 26);
+        using (var path = Pill(track))
+        using (var fill = new SolidBrush(!Enabled ? palette.Line : Checked ? palette.Accent : palette.Line))
+            g.FillPath(fill, path);
+        var knob = new Rectangle(Checked ? track.Right - 23 : track.Left + 3, track.Top + 3, 20, 20);
+        using (var brush = new SolidBrush(Checked ? palette.Rail : palette.Text)) g.FillEllipse(brush, knob);
+        g.SmoothingMode = SmoothingMode.None;
+        TextRenderer.DrawText(g, Checked ? "On" : "Off", Font, new Rectangle(track.Right + 10, 0, Width - track.Right - 10, Height),
+            !Enabled ? palette.Muted : Checked ? palette.Text : palette.Muted, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g, new Rectangle(0, 0, Math.Min(Width, track.Right + 46), Height));
+    }
+
+    private static GraphicsPath Pill(Rectangle bounds)
+    {
+        var path = new GraphicsPath();
+        var d = bounds.Height;
+        path.AddArc(bounds.Left, bounds.Top, d, d, 90, 180);
+        path.AddArc(bounds.Right - d, bounds.Top, d, d, 270, 180);
+        path.CloseFigure();
+        return path;
+    }
+}

@@ -42,15 +42,30 @@ internal static class Program
             form.Show();
             Application.DoEvents();
 
+            // 0.9.0: a switch saves the moment it changes; Undo takes it back; a refusal shows beside the option.
+            Require(Descendants(form).OfType<Label>().Any(label => label.Name == "launcher.version" && label.Text.StartsWith("Version ", StringComparison.Ordinal)), "The sidebar does not show the version.");
+            Require(!HasAction(form, "Apply settings") && !HasAction(form, "Revert") && !Action(form, "Undo last change").Enabled, "The footer still has Apply/Revert, or Undo is offered with nothing to undo.");
             Navigation(form, "Display").PerformClick();
             var input = Descendants(form).OfType<CheckBox>().Single(control => control.AccessibleName == "Integer scaling");
+            Require(input.GetType().Name == "OnOffSwitch", "A Boolean option is not an on/off switch.");
             input.Checked = false;
-            Require(controller.HasChanges, "The real checkbox did not create a draft.");
-            Action(form, "Apply settings").PerformClick();
-            Require(!controller.HasChanges && adapter.ApplyCalls == 1, "The real Apply button did not commit its draft.");
+            Require(!controller.HasChanges && adapter.ApplyCalls == 1, "The switch did not save at once.");
             var persisted = adapter.ReadSettings(controller.Profile);
-            Require(persisted.Values["display.integer"].ValueKind == JsonValueKind.False, "The applied option was not persisted.");
-            results.Add(new { name = "apply-button-persists", passed = true, applyCalls = adapter.ApplyCalls });
+            Require(persisted.Values["display.integer"].ValueKind == JsonValueKind.False, "The switched option was not persisted.");
+            Require(Action(form, "Undo last change").Enabled && VisibleStatus(form, "Saved: Integer scaling"), "Saving did not offer Undo or say it saved.");
+            Capture(form, Path.Combine(output, "settings-saved.png"));
+            Action(form, "Undo last change").PerformClick();
+            Require(adapter.ReadSettings(controller.Profile).Values["display.integer"].ValueKind == JsonValueKind.True && adapter.ApplyCalls == 2, "Undo did not save the previous value.");
+            Require(!Action(form, "Undo last change").Enabled && Descendants(form).OfType<CheckBox>().Single(control => control.AccessibleName == "Integer scaling").Checked, "Undo did not update the switch.");
+            adapter.RefuseWith = "Close the game before changing this.";
+            Descendants(form).OfType<CheckBox>().Single(control => control.AccessibleName == "Integer scaling").Checked = false;
+            PumpUntil(() => Descendants(form).OfType<Label>().Any(label => label.Name == "option-error:display.integer" && label.Visible && label.Text.Contains("Close the game")),
+                "A refused change did not explain itself beside the option.");
+            Require(Descendants(form).OfType<CheckBox>().Single(control => control.AccessibleName == "Integer scaling").Checked && controller.Snapshot.Values["display.integer"].ValueKind == JsonValueKind.True,
+                "A refused change did not return the switch to its saved value.");
+            Capture(form, Path.Combine(output, "settings-refused.png"));
+            adapter.RefuseWith = null;
+            results.Add(new { name = "settings-save-at-once-undo-and-refusal", passed = true, applyCalls = adapter.ApplyCalls });
 
             Navigation(form, "Play").PerformClick();
             var beforePlans = adapter.PlanCalls.Count;
@@ -98,7 +113,7 @@ internal static class Program
             Require(setupSettings.Values["display.integer"].ValueKind == JsonValueKind.True, "The synthetic setup did not supply its authoritative setting.");
             Require(controller.Snapshot.Values["display.integer"].ValueKind == JsonValueKind.True && controller.Snapshot.Revision == setupSettings.Revision,
                 "The launcher did not reload authoritative settings after setup.");
-            Require(!controller.HasChanges && adapter.ApplyCalls == 1, "Setup performed an extra UI Apply or retained a stale draft.");
+            Require(!controller.HasChanges && adapter.ApplyCalls == 2, "Setup performed an extra UI save or retained a stale draft.");
             results.Add(new { name = "setup-success-updates-readiness", passed = true, setupCalls = adapter.SetupStarted });
 
             Navigation(form, "Manual & extras").PerformClick();
@@ -118,6 +133,8 @@ internal static class Program
             results.Add(new { name = "library-page-lists-and-reads-documents", passed = true, pages = 3 });
 
             form.Hide();
+            results.Add(PathsAndSwitches(Path.Combine(data, "paths"), output));
+            results.Add(NoReleasesYet(Path.Combine(data, "no-releases"), output));
             results.Add(BackdropPage(Path.Combine(data, "backdrop"), output));
             results.Add(UpdatesPage(Path.Combine(data, "updates"), output));
             results.AddRange(KitPages(Path.Combine(data, "kit"), output));
@@ -132,6 +149,73 @@ internal static class Program
             Console.Error.WriteLine(error);
             return 1;
         }
+    }
+
+    /// <summary>Browse buttons pick a file or folder; a typed path saves on leaving the page; an On/Off choice is a switch.</summary>
+    private static object PathsAndSwitches(string root, string output)
+    {
+        Directory.CreateDirectory(root);
+        var rom = Path.Combine(root, "synthetic.sfc");
+        File.WriteAllBytes(rom, new byte[1024]);
+        var folder = Directory.CreateDirectory(Path.Combine(root, "msu")).FullName;
+        var adapter = new ProbeAdapter(root, Path.Combine(AppContext.BaseDirectory, "Engine", "SampleEngine.exe"),
+            OptionDefinition.FilePath("files.rom", "Files", "Game ROM", "", PathPicker.File("SNES ROMs", "sfc", "smc"), "The ROM the game reads."),
+            OptionDefinition.FolderPath("files.msu", "Files", "MSU-1 folder", "", "Where the music pack lives."),
+            new OptionDefinition("files.vsync", "Files", "VSync", OptionKind.Choice, OptionValue.From("on"), "Two choices labelled On and Off.", Choices: new[] { new ChoiceItem("on", "On"), new ChoiceItem("off", "Off") }));
+        var controller = new LauncherController(adapter);
+        using var form = new LauncherForm(controller) { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-32000, -32000) };
+        form.Show();
+        form.PickPath = kind => kind == "option:files.rom" ? rom : null;
+        Navigation(form, "Files").PerformClick();
+        Require(LauncherForm.FileFilterFor(PathPicker.File("SNES ROMs", "sfc", "smc")) == "SNES ROMs (*.sfc;*.smc)|*.sfc;*.smc|All files (*.*)|*.*", "The file picker filter is wrong.");
+        Descendants(form).OfType<Button>().Single(button => button.Name == "browse:files.rom").PerformClick();
+        Require(adapter.ReadSettings(controller.Profile).Values["files.rom"].GetString() == rom && Descendants(form).OfType<TextBox>().Single(box => box.Name == "option:files.rom").Text == rom,
+            "Browse did not fill in and save the chosen file.");
+        Descendants(form).OfType<Button>().Single(button => button.Name == "browse:files.msu").PerformClick();   // cancelled picker: nothing changes
+        Require(adapter.ReadSettings(controller.Profile).Values["files.msu"].GetString() == "", "A cancelled picker changed the setting.");
+        Descendants(form).OfType<TextBox>().Single(box => box.Name == "option:files.msu").Text = folder;
+        Require(adapter.ReadSettings(controller.Profile).Values["files.msu"].GetString() == "", "A path was saved while still being typed.");
+        var vsync = Descendants(form).OfType<CheckBox>().Single(box => box.AccessibleName == "VSync");
+        Require(vsync.GetType().Name == "OnOffSwitch" && vsync.Checked, "An On/Off choice is not a switch showing its saved value.");
+        vsync.Checked = false;
+        Require(adapter.ReadSettings(controller.Profile).Values["files.vsync"].GetString() == "off", "The On/Off switch did not save its choice value.");
+        Require(adapter.ReadSettings(controller.Profile).Values["files.msu"].GetString() == folder, "The typed path was not saved when another setting changed.");
+        Descendants(form).OfType<TextBox>().Single(box => box.Name == "option:files.msu").Text = folder + "2";
+        Navigation(form, "Play").PerformClick();
+        Require(adapter.ReadSettings(controller.Profile).Values["files.msu"].GetString() == folder + "2", "A typed path was not saved on leaving the page.");
+        // The picture uses made-up paths so it shows no real folder names.
+        controller.Commit("files.rom", OptionValue.From(@"D:\Games\Synthetic\synthetic.sfc"));
+        controller.Commit("files.msu", OptionValue.From(@"D:\Games\Synthetic\msu"));
+        Navigation(form, "Files").PerformClick();
+        Capture(form, Path.Combine(output, "settings-paths-switches.png"));
+        form.Hide();
+        return new { name = "path-browse-typed-path-and-on-off-choice", passed = true };
+    }
+
+    /// <summary>Before the first release: the Updates page exists, the sidebar button checks, and says so plainly.</summary>
+    private static object NoReleasesYet(string root, string output)
+    {
+        Directory.CreateDirectory(root);
+        var feed = Path.Combine(root, "feed.json");
+        File.WriteAllText(feed, "[]");
+        // Only another platform is declared, as in a project that has not published this one yet.
+        var source = new UpdateSource("owner", "probe", new Dictionary<string, string> { ["linux-x64"] = "probe-{version}-linux-x64.zip" }, "Probe.Companion.exe") { FeedOverride = new Uri(feed) };
+        var adapter = new UpdatableProbeAdapter(Path.Combine(root, "settings"), Path.Combine(AppContext.BaseDirectory, "Engine", "SampleEngine.exe"),
+            source, Path.Combine(root, "updates"), Path.Combine(root, "install"));
+        var platform = UpdatePlatform.Current ?? throw new InvalidOperationException("Unsupported test platform.");
+        using var service = new UpdateService(adapter, null, platform);
+        using var form = new LauncherForm(new LauncherController(adapter), service) { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-32000, -32000) };
+        form.Show();
+        Require(Descendants(form).OfType<Label>().Any(label => label.Name == "launcher.version" && label.Text == "Version 1.0.0"), "The sidebar does not show the game version.");
+        Navigation(form, "Check for updates").PerformClick();
+        PumpUntil(() => Descendants(form).OfType<Label>().Any(label => label.Name == "update.summary" && label.Text == "No releases published yet."), "Checking before the first release did not say so.");
+        Require(Descendants(form).OfType<Label>().Any(label => label.Name == "update.version" && label.Text == "This version: 1.0.0"), "The Updates page does not show this version.");
+        Capture(form, Path.Combine(output, "updates-no-releases.png"));
+        File.WriteAllText(feed, JsonSerializer.Serialize(new[] { new Dictionary<string, object> { ["tag_name"] = "v1.0.0", ["name"] = "Probe 1.0.0", ["draft"] = false, ["prerelease"] = false, ["body"] = "", ["assets"] = Array.Empty<object>() } }));
+        Action(form, "Check again").PerformClick();
+        PumpUntil(() => Descendants(form).OfType<Label>().Any(label => label.Name == "update.summary" && label.Text == "No release for this computer has been published yet."), "A release for other computers was not explained.");
+        form.Hide();
+        return new { name = "updates-before-first-release", passed = true };
     }
 
     /// <summary>A theme background picture shows faintly behind the page area and nowhere else; a missing file is ignored.</summary>
@@ -323,9 +407,7 @@ internal static class Program
         try { PumpUntil(() => session.Capturing is null && session.Profile.BindingsFor("snes.y")[0].Control == PhysicalControl.RightStickPress, "A captured press was not bound."); }
         catch (TimeoutException) { throw new TimeoutException($"capture={session.Capturing} y={string.Join(",", session.Profile.BindingsFor("snes.y"))} caps={session.Capabilities} pressed={string.Join(",", session.Pressed)} note={Descendants(form).OfType<Label>().LastOrDefault(l => l.Text.Contains("→") || l.Text.Contains("cannot") || l.Text.Contains("not"))?.Text}"); }
         pad.Buttons[(int)PhysicalControl.RightStickPress] = false;
-        Require(controller.HasChanges, "Controller edits did not count as unapplied changes.");
-        Action(form, "Apply settings").PerformClick();
-        PumpUntil(() => !controller.HasChanges, "Apply did not commit the controller draft.");
+        PumpUntil(() => !controller.HasChanges, "Controller edits were not saved at once.");
         var runtime = File.ReadAllText(Path.Combine(adapter.ProfileDirectory(controller.Profile), "companion-input.ini"));
         Require(runtime.Contains("device=045e:028e:xbox-360-controller") && runtime.Contains("action.snes.y=right-stick") && runtime.Contains("layout=8bitdo-sn30pro-usb"), "The runtime file was not written.");
         Require(File.ReadAllText(Path.Combine(adapter.ProfileDirectory(controller.Profile), "config.ini")).Contains("Controls = DpadUp, DpadDown, DpadLeft, DpadRight, Back, Start, B, A, Y, X, L1, R1"),
@@ -370,9 +452,9 @@ internal static class Program
         Require(adapter.ToolContinuationThread == uiThread && adapter.ToolStartedOnUi, "Tool work was not started from the UI thread.");
         Navigation(form, "Play").PerformClick();
         Descendants(form).OfType<Button>().Single(button => button.Name == "preset:soft").PerformClick();
-        Require(controller.HasOptionChanges && controller.Snapshot.Values["display.integer"].ValueKind == JsonValueKind.False, "The preset did not load into the draft.");
-        Action(form, "Revert").PerformClick();
-        Require(!controller.HasChanges, "Revert did not drop the preset.");
+        Require(!controller.HasChanges && controller.Snapshot.Values["display.integer"].ValueKind == JsonValueKind.False, "The preset did not save at once.");
+        Action(form, "Undo last change").PerformClick();
+        Require(controller.Snapshot.Values["display.integer"].ValueKind == JsonValueKind.True, "Undo did not take the preset back.");
         results.Add(new { name = "tools-and-presets", passed = true });
 
         // Music: the section's option moves to the page; a folder of silent tracks imports; the catalog opens a page.
@@ -524,8 +606,12 @@ internal class ProbeAdapter : JsonGameAdapterBase
 
     public string SettingsPath(ProfileDescriptor profile) => Path.Combine(ProfileDirectory(profile), "settings.json");
 
+    /// <summary>When set, saving is refused with this message (like a game that is running).</summary>
+    public string? RefuseWith { get; set; }
+
     public override void ApplySettings(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values, string expectedRevision)
     {
+        if (RefuseWith is not null) throw new IOException(RefuseWith);
         base.ApplySettings(profile, values, expectedRevision);
         ApplyCalls++;
     }

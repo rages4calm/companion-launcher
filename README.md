@@ -18,6 +18,14 @@ the controller is the kit's **simulated** test pad.
 | --- | --- |
 | ![Play page with quick-setup presets and RetroAchievements status](docs/screenshots/play.png) | ![Controller page: an 8BitDo SN30 Pro USB reporting the Xbox 360 ID, relabelled by a saved manual layout, with live stick, trigger and button highlights](docs/screenshots/controller.png) |
 
+| Settings save as you change them | A refused change, explained beside its option |
+| --- | --- |
+| ![Files page with Browse buttons for a ROM file and a music folder, and VSync as an on/off switch](docs/screenshots/settings.png) | ![Integer scaling switch back at its saved value with the game's reason shown under it](docs/screenshots/settings-refused.png) |
+
+| Updates before the first release | |
+| --- | --- |
+| ![Updates page saying no releases are published yet, with the version and Check for updates button in the sidebar](docs/screenshots/updates-no-releases.png) | |
+
 | RetroAchievements | Remap conflict (Avalonia, Linux/macOS/Android) |
 | --- | --- |
 | ![RetroAchievements page signed in against the synthetic test server](docs/screenshots/retroachievements.png) | ![Swap, Replace or Cancel prompt when a button is already used](docs/screenshots/controller-portable-conflict.png) |
@@ -41,7 +49,7 @@ Controller family diagrams, drawn for this kit:
 | macOS | Avalonia desktop shell | .NET 8; Intel or Apple Silicon |
 | Android | Avalonia single-view host + activity bridge | Android 8/API 26+; ARM64 or x64; .NET 10 Android workload to build |
 
-Version **0.8.2** shows the launcher exe's own icon in the Windows title bar and taskbar. Version 0.8.1 wrapped long notes on the Windows Language page. Version 0.8.0 added shared **Music** (MSU-1 pack import, track check, known-pack catalog) and **Language** pages (`Companion.Launcher.Music`, `Companion.Launcher.Languages`). Version 0.7.0 added RecompLauncher support: a shared windowless setup step, a generated and checked `recomplauncher.json`, and an updater that stays out of the way in copies RecompLauncher manages. Version 0.6.0 added an optional faint background picture to the theme (`LauncherTheme.BackgroundImage`). Version 0.5.0 added an optional "Manual & extras" page (`IGameAdapter.ReadLibrary`) for the documents a game shipped with. Version 0.4.1 made paths, setup tools and helper scripts independent of the folder the launcher was started from ([changelog](CHANGELOG.md)). Version 0.4.0 added three things:
+Version **0.9.0** saves each setting the moment it changes (with **Undo last change** instead of Apply/Revert), adds **Browse…** buttons for file and folder options, shows Boolean and On/Off options as one switch, and puts the launcher version and a **Check for updates** button on every page, which works before the first release too. Version 0.8.2 shows the launcher exe's own icon in the Windows title bar and taskbar. Version 0.8.1 wrapped long notes on the Windows Language page. Version 0.8.0 added shared **Music** (MSU-1 pack import, track check, known-pack catalog) and **Language** pages (`Companion.Launcher.Music`, `Companion.Launcher.Languages`). Version 0.7.0 added RecompLauncher support: a shared windowless setup step, a generated and checked `recomplauncher.json`, and an updater that stays out of the way in copies RecompLauncher manages. Version 0.6.0 added an optional faint background picture to the theme (`LauncherTheme.BackgroundImage`). Version 0.5.0 added an optional "Manual & extras" page (`IGameAdapter.ReadLibrary`) for the documents a game shipped with. Version 0.4.1 made paths, setup tools and helper scripts independent of the folder the launcher was started from ([changelog](CHANGELOG.md)). Version 0.4.0 added three things:
 
 - RetroAchievements sign-in and progress, replacing the Companion Achievements browser.
 - A universal controller manager ([controllers](CONTROLLERS.md)).

@@ -22,8 +22,30 @@ Avoid exposing a graphics/audio/input option merely because another game had it.
 
 `ReadSettings` returns a dictionary of cloned `JsonElement`s and a revision string.
 Defaults fill missing declared keys; unknown keys survive. `ValidateCustom` adds engine
-constraints to shared type/range/choice validation. Apply is explicit, and an unapplied
-draft cannot launch or switch profile. Revert reloads the authoritative source.
+constraints to shared type/range/choice validation.
+
+Since 0.9.0 a change saves the moment the player makes it: there is no Apply step. Each change
+goes through `LauncherController.Commit(id, value)`, which validates, calls `ApplySettings` with
+the revision it read, and on a `SettingsConflictException` reloads and tries once more. If the
+adapter refuses (it throws, or `ValidateCustom` objects), its message appears beside that option
+and the control returns to the saved value. **Undo last change** (`Controller.Undo()`) takes back
+saved changes one at a time, newest first. Presets save in one step (`CommitPreset`) and undo as
+one step. Typed text and paths save when the player leaves the box or presses Enter.
+
+Option kinds the shells render:
+
+- `Boolean`: one on/off switch with "On"/"Off" beside it. A two-choice `Choice` whose labels
+  are On/Off (or Enabled/Disabled, Yes/No) renders the same way (`IsOnOffChoice`) and saves
+  its choice value, so existing settings files stay the same.
+- `Path`: a text box plus a **Browse…** button. Declare a file with
+  `OptionDefinition.FilePath(id, section, label, default, PathPicker.File("SNES ROMs", "sfc", "smc"))`
+  or a folder with `OptionDefinition.FolderPath(...)`. Typed paths still work; the value is a
+  JSON string, like `Text`, so changing `Text` to `Path` does not change what is saved. Check that
+  the path exists in `ValidateCustom` or `CheckReady` if the game needs it.
+- `Integer`, `Choice`, `Text` as before.
+
+The draft API (`SetOption`, `Apply`, `Reload`, `HasChanges`) is still there for code that
+uses it.
 
 Use `JsonGameAdapterBase` for brand-new launcher-owned JSON. For an existing engine's
 INI/binary settings, implement `IGameAdapter` or override the read/apply methods together.
@@ -200,6 +222,13 @@ Shells construct `UpdateService` automatically. Tests or integrations can pass t
 (`new LauncherForm(controller, service)` / `new CompanionView(controller, launches, service)`),
 for example with a fake `HttpMessageHandler` or `InstallOptions` for shortcut folders.
 
+Every page shows the launcher version at the foot of the sidebar with a **Check for updates**
+button, and the Updates page is there for every game that implements `IUpdatableGame`, before
+its first release too. A check then says "You have the latest version (x.y.z)", "No releases
+published yet" (`UpdateCheck.PublishedReleases == 0`, also when GitHub answers 404), or that no
+release for this computer exists yet. `UpdateService.PlatformPublished` (the source names an asset for this computer) now only decides whether
+the quiet start-up check runs.
+
 A copy that RecompLauncher installed is updated by RecompLauncher. The updater detects it from
 `RECOMPLAUNCHER=1` or a `recompdata` folder in the install (`UpdateService.ManagedByRecompLauncher`).
 In such a copy it makes no start-up request and never installs. The Updates page shows
@@ -255,7 +284,11 @@ public ControllerRuntimeFeatures RuntimeFeatures => new(Vibration: false, StickS
 - `ImportExisting` runs once, when `controllers.json` does not exist, so players keep their
   current mapping. `samples/PortableDemo.Shared/TemplateFeatures.cs` reads and writes snesrecomp's
   `[GamepadMap]` with `SnesRecompGamepadMap` and also writes `companion-input.ini`.
-- `ExportToRuntime` throwing aborts Apply and leaves the saved document as it was.
+- `ExportToRuntime` throwing aborts the save and leaves the saved document as it was. Controller
+  edits save as soon as they are made, like every other setting.
+- Your own `IDraftExtension` pages save the same way: the shells call `Validate` and `Apply` as
+  soon as `HasChanges` turns true. Implement `IUndoableExtension` (`SavedState`, `RestoreDraft`)
+  so **Undo last change** can take an extension's change back too.
 - A runtime with per-device profiles, inversion, sensitivity or rumble reads
   `companion-input.ini` with `runtime/companion_input.h`: copy the header into the game
   source and call `ci_load` at start-up, then `ci_profile_for_gamepad` per SDL3 gamepad.
@@ -267,7 +300,7 @@ public ControllerRuntimeFeatures RuntimeFeatures => new(Vibration: false, StickS
   up and restores on demand. Restore first backs up what it replaces.
 - `IGameTools`: game-owned actions (soundtrack import, language packs, save copies, edition
   rebuilds) on a Tools page, so adapters never reach into a shell's controls.
-- `IGamePresets`: named option sets (Classic, Enhanced) loaded into the draft in one step.
+- `IGamePresets`: named option sets (Classic, Enhanced) saved in one step, undone in one step.
 - `IGameDiagnostics`: the folder with logs or crash reports. After a non-zero exit the Play
   page shows the exit code and that folder.
 - `RomIdentity.Compute/Verify`: copier-header handling, CRC32/MD5/SHA-1/SHA-256 and a
@@ -293,7 +326,7 @@ What they add on top of 0.2.0, and where it lands now:
 - **Settings.** Lagoon's native INI editor maps onto `IniDocument` plus `NativeFileStore`.
   Its edition chooser, X68000 setup and save-copy tools stay game code, exposed as tools.
 
-A migration should bump the pins to 0.7.0 in a branch of that game, build against copied
+A migration should bump the pins to 0.9.0 in a branch of that game, build against copied
 fixtures, prove that settings, save and token paths are unchanged, and replace the released
 launcher only when the owner asks.
 
@@ -305,7 +338,8 @@ Tools), the portable probe, renders the demo, proves two consumers use pinned pa
 exports source/packages. Controllers in those checks are simulated and RetroAchievements is an
 in-process synthetic server.
 The demo's `--smoke-test <fresh-dir>` renders every declared page, checks actual boolean
-edits, draft survival, disabled Play, blocked profile switches and Revert without applying.
-The Windows probe also tests Apply, actual Play/Resume processes, cancelled setup data
+edits and that the launcher version is shown, without saving anything.
+The Windows probe also tests saving on change, Undo, a refused change shown beside its option,
+Browse on file and folder options, "No releases published yet", actual Play/Resume processes, cancelled setup data
 preservation and successful setup's settings refresh/readiness. Synthetic checks are
 not a full-game or another-platform certification.

@@ -170,7 +170,7 @@ public sealed partial class LauncherForm
                 try
                 {
                     var match = LanguagePatches.Add(game, profile, path);
-                    Notify($"{match.Name} is ready. Choose it above and apply.");
+                    Notify($"{match.Name} is ready. Choose it above.");
                 }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException) { Notify(error.Message, true); }
                 ShowPage("language");

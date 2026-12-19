@@ -52,7 +52,7 @@ public static class OptionValidation
                                   (!option.Minimum.HasValue || number >= option.Minimum) && (!option.Maximum.HasValue || number <= option.Maximum),
             OptionKind.Choice => value.ValueKind == JsonValueKind.String && option.Choices is { Count: > 0 } &&
                                  option.Choices.Any(choice => choice.Value == value.GetString()),
-            OptionKind.Text => value.ValueKind == JsonValueKind.String && (value.GetString()?.Length ?? 0) <= 16384,
+            OptionKind.Text or OptionKind.Path => value.ValueKind == JsonValueKind.String && (value.GetString()?.Length ?? 0) <= 16384,
             _ => false
         };
         return valid ? null : $"{option.Label}: invalid {option.Kind.ToString().ToLowerInvariant()} value" +
@@ -72,6 +72,9 @@ public static class OptionValidation
                 throw new ArgumentException($"Invalid option definition: {option.Id}");
             if (option.Kind == OptionKind.Choice && (option.Choices is not { Count: > 0 } || option.Choices.Select(c => c.Value).Distinct(StringComparer.Ordinal).Count() != option.Choices.Count))
                 throw new ArgumentException($"Choices must be nonempty and unique: {option.Id}");
+            if (option.Picker is not null && option.Kind != OptionKind.Path) throw new ArgumentException($"Only a Path option can have a picker: {option.Id}");
+            if (option.Picker?.Extensions is { } extensions && extensions.Any(extension => !Regex.IsMatch(extension ?? "", "^[a-z0-9]{1,10}\\z")))
+                throw new ArgumentException($"Picker extensions must be lowercase letters or digits without the dot: {option.Id}");
             if (ValidateValue(option, option.DefaultValue) is { } error) throw new ArgumentException($"Invalid default. {error}");
         }
         ids.Clear();

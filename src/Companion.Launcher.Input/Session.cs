@@ -35,7 +35,7 @@ public enum ControllerMode { Test, Remap }
 /// Implements <see cref="IDraftExtension"/>, so Play, profile switches, Apply and Revert treat it like options.
 /// Changing the visual layout or prompts never changes bindings.
 /// </summary>
-public sealed class ControllerSession : IDraftExtension, IDisposable
+public sealed class ControllerSession : IUndoableExtension, IDisposable
 {
     private readonly IControllerAwareGame game;
     private ProfileDescriptor profile;
@@ -117,6 +117,15 @@ public sealed class ControllerSession : IDraftExtension, IDisposable
         saved = copy;
         savedJson = ControllerConfigurationJson.Serialize(saved);
         Migrated = false;
+        Changed?.Invoke();
+    }
+
+    public object SavedState() => saved.DeepCopy();
+
+    public void RestoreDraft(object state)
+    {
+        CancelCapture();
+        Draft = ((ControllerConfiguration)state).DeepCopy();
         Changed?.Invoke();
     }
 

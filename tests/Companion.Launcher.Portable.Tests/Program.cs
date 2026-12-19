@@ -35,25 +35,32 @@ internal static class Program
         void Click(string name) { Control<Button>(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump(); }
 
         Check(!Control<Button>("play").IsEnabled, "Play disabled before setup");
+        // 0.9.0: switches save at once, Undo takes a change back, a refusal explains itself beside the option.
+        Check(Control<TextBlock>("rail.version").Text!.StartsWith("Version ", StringComparison.Ordinal), "the rail shows the launcher version");
+        Check(!Control<Button>("undo").IsEnabled, "nothing to undo at first");
         view.Navigate("section:Display"); Pump();
-        Control<CheckBox>("option:display.integer").IsChecked = false; Pump();
-        view.Navigate("play"); Pump();
-        Check(controller.HasChanges && !Control<Button>("play").IsEnabled, "draft survives navigation and blocks Play");
+        Control<ToggleSwitch>("option:display.integer").IsChecked = false; Pump();
+        Check(!controller.HasChanges && !new LauncherController(adapter).Snapshot.Values["display.integer"].GetBoolean(), "a switch saves at once (read back by a new controller)");
+        Check(Control<Button>("undo").IsEnabled, "a saved change can be undone");
+        Click("undo");
+        Check(new LauncherController(adapter).Snapshot.Values["display.integer"].GetBoolean() && Control<ToggleSwitch>("option:display.integer").IsChecked == true, "Undo saves the previous value and shows it");
         Control<ComboBox>("profiles").SelectedIndex = 1; Pump();
-        Check(controller.Profile.Id == "original" && Control<ComboBox>("profiles").SelectedIndex == 0, "dirty profile switch rejected without draft loss");
-        Click("revert"); Check(!controller.HasChanges && controller.Snapshot.Values["display.integer"].GetBoolean(), "Revert restores saved/default values");
-        view.Navigate("section:Audio"); Pump(); Control<NumericUpDown>("option:volume").Value = null;
-        view.Navigate("section:Display"); Pump(); Control<CheckBox>("option:display.integer").IsChecked = false; Pump();
-        Check(!Control<Button>("apply").IsEnabled && !view.CanClose, "editing another field cannot hide invalid input"); Click("revert");
-        view.Navigate("section:Display"); Pump();
-        Control<CheckBox>("option:display.integer").IsChecked = false; Pump(); Click("apply");
-        Check(!controller.HasChanges && !new LauncherController(adapter).Snapshot.Values["display.integer"].GetBoolean(), "Apply persisted through a new controller");
+        Check(controller.Profile.Id == "challenge", "profiles switch freely: nothing is ever unsaved");
+        Control<ComboBox>("profiles").SelectedIndex = 0; Pump();
+        Check(controller.Profile.Id == "original", "and back");
+        view.Navigate("section:Audio"); Pump(); Control<NumericUpDown>("option:volume").Value = null; Pump();
+        Check(Control<TextBlock>("option-error:volume").IsVisible && controller.Snapshot.Values["volume"].GetInt32() == 80, "an invalid number explains itself and saves nothing");
         var other = new LauncherController(adapter);
-        Control<CheckBox>("option:display.integer").IsChecked = true;
-        other.SetOption("volume", OptionValue.From(22)); other.Apply();
-        Click("apply");
-        Check(controller.HasChanges && Control<TextBlock>("status").Text!.Contains("outside"), "external writer conflict preserves draft");
-        Click("revert"); Check(controller.Snapshot.Values["volume"].GetInt32() == 22, "Revert reloads external winner");
+        other.Commit("volume", OptionValue.From(22));
+        view.Navigate("section:Display"); Pump();
+        Control<ToggleSwitch>("option:display.integer").IsChecked = false; Pump();
+        Check(!controller.HasChanges && controller.Snapshot.Values["volume"].GetInt32() == 22 && !controller.Snapshot.Values["display.integer"].GetBoolean(), "a change after an outside edit keeps both");
+        adapter.RefuseWith = "Close the game first.";
+        Control<ToggleSwitch>("option:display.integer").IsChecked = true; Pump(); Pump();
+        Check(Control<TextBlock>("option-error:display.integer").IsVisible && Control<TextBlock>("option-error:display.integer").Text!.Contains("Close the game")
+            && Control<ToggleSwitch>("option:display.integer").IsChecked == false, "a refused change shows its reason beside the option and keeps the saved value");
+        using (var image = window.CaptureRenderedFrame()!) image.Save(Path.Combine(output, "desktop-refused.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+        adapter.RefuseWith = null;
 
         view.Navigate("setup"); Pump(); Click("setup-start");
         Check(view.IsBusy && !Control<ComboBox>("profiles").IsEnabled, "setup locks profiles");
@@ -75,8 +82,9 @@ internal static class Program
         Check(Control<ComboBox>("navigation").SelectedIndex == view.PageIds.ToList().IndexOf("section:Audio"), "compact navigation tracks the displayed page");
         view.Navigate("section:Display"); Pump();
         using (var image = window.CaptureRenderedFrame()!) image.Save(Path.Combine(output, "mobile-options.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
-        Control<CheckBox>("option:display.integer").IsChecked = true; Pump();
-        Check(!view.CanClose, "closing cannot silently lose a draft"); Click("revert"); Check(view.CanClose, "reverted view can close");
+        Check(Control<StackPanel>("footer").IsVisible && Control<TextBlock>("footer.version").Text!.StartsWith("Version ", StringComparison.Ordinal), "compact layout keeps the version in view");
+        Control<ToggleSwitch>("option:display.integer").IsChecked = true; Pump();
+        Check(view.CanClose && !controller.HasChanges, "changes are already saved, so the view can close");
         window.Close();
         checks += KitProbe(output);
         checks += UpdatesProbe(output);
@@ -120,7 +128,7 @@ internal static class Program
         Check(view.PageIds.Contains("updates"), "opted-in game shows the Updates page");
         view.Navigate("updates"); Pump();
         Check(Control<TextBlock>("update-notes").Text == "Synthetic portable notes", "release notes shown");
-        Control<CheckBox>("update-check-on-start").IsChecked = false; Pump();
+        Control<ToggleSwitch>("update-check-on-start").IsChecked = false; Pump();
         Check(!UpdatePreferences.Load(adapter.UpdateDataDirectory).CheckOnStart, "opt-out stored under the data root");
         Click("update-skip");
         Check(service.Preferences.SkippedVersion == "1.1.0" && !Has("update-skip"), "skip stored and the skip action withdrawn");
@@ -203,11 +211,9 @@ internal static class Program
         pad.Buttons[(int)PhysicalControl.RightStickPress] = true;
         Settle(() => session.Capturing is null && session.Profile.BindingsFor("snes.y")[0].Control == PhysicalControl.RightStickPress);
         pad.Buttons[(int)PhysicalControl.RightStickPress] = false;
-        Check(controller.HasChanges, "controller edits are a draft");
-        Click("apply");
         Settle(() => !controller.HasChanges);
         var runtime = File.ReadAllText(Path.Combine(adapter.ProfileDirectory(controller.Profile), "companion-input.ini"));
-        Check(runtime.Contains("device=045e:028e:xbox-360-controller") && runtime.Contains("action.snes.y=right-stick"), "Apply wrote companion-input.ini");
+        Check(runtime.Contains("device=045e:028e:xbox-360-controller") && runtime.Contains("action.snes.y=right-stick"), "the edit saved companion-input.ini at once");
 
         view.Navigate("retroachievements"); Pump();
         Check(Control<TextBox>("ra.password").PasswordChar == '•', "password is masked");
@@ -266,6 +272,13 @@ public sealed class ProbeApp : Application
 
 sealed class ProbeAdapter(string root) : JsonGameAdapterBase(Game, Profiles2, root)
 {
+    /// <summary>When set, saving is refused with this message (like a game that is running).</summary>
+    public string? RefuseWith { get; set; }
+    public override void ApplySettings(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values, string expectedRevision)
+    {
+        if (RefuseWith is not null) throw new IOException(RefuseWith);
+        base.ApplySettings(profile, values, expectedRevision);
+    }
     public static readonly GameDefinition Game = new("example-trail", "Companion Template", "Synthetic portable probe", new[] {
         new OptionDefinition("display.integer", "Display", "Integer scaling", OptionKind.Boolean, OptionValue.From(true)),
         new OptionDefinition("volume", "Audio", "Music volume", OptionKind.Integer, OptionValue.From(80), Minimum: 0, Maximum: 100) }, HasSetup: true, CanResume: true);

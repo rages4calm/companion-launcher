@@ -8,7 +8,7 @@ import json
 import re
 from pathlib import Path
 
-VERSION = "0.8.2"
+VERSION = "0.9.0"
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -142,8 +142,10 @@ public sealed class GameAdapter : JsonGameAdapterBase, IRetroAchievementsGame, I
     private static readonly GameDefinition Game = new(
         {qid}, {qtitle}, "Choose your native game executable to begin.",
         new[] {{
-            new OptionDefinition("engine.path", "Game", "Native executable", OptionKind.Text,
-                OptionValue.From(Path.Combine(AppContext.BaseDirectory, "Game", "Game.exe")),
+            // A path option: a text box plus a Browse button. Settings save the moment the player changes them.
+            OptionDefinition.FilePath("engine.path", "Game", "Native executable",
+                Path.Combine(AppContext.BaseDirectory, "Game", "Game.exe"),
+                OperatingSystem.IsWindows() ? PathPicker.File("Programs", "exe") : PathPicker.File("Programs"),
                 "An existing native executable. ROM conversion and engine settings belong in this adapter."),
             // Shown on the RetroAchievements page. The runtime (rcheevos rc_client) reads it and does the awarding.
             new OptionDefinition("retroachievements.enabled", "RetroAchievements", "Use RetroAchievements", OptionKind.Boolean,
@@ -157,7 +159,7 @@ public sealed class GameAdapter : JsonGameAdapterBase, IRetroAchievementsGame, I
     {{
         var executable = values["engine.path"].GetString() ?? "";
         return Path.IsPathFullyQualified(executable) && File.Exists(executable)
-            ? new(true, "Ready to play.") : new(false, "Enter the full path to your native executable, then Apply.");
+            ? new(true, "Ready to play.") : new(false, "Choose your native executable under Game (Browse…).");
     }}
 
     public override LaunchPlan BuildLaunchPlan(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values, bool resume)
@@ -231,7 +233,7 @@ Generated from Companion Launcher {VERSION}. Shared implementation lives in the 
 Build with `dotnet build -c Release`, then run the executable in `bin/Release/net8.0-windows`.
 Use `--smoke-test <fresh-folder>` to render the declared pages without starting a game.
 
-Set the native executable path under Game and Apply. This starter launches it with no arguments.
+Choose the native executable under Game with Browse (or type its path); settings save as soon as you change them. This starter launches it with no arguments.
 Before real integration, implement the engine's native settings translation, data/session arguments,
 asset readiness and optional setup. Do not add controls for features the engine does not implement.
 
@@ -247,7 +249,7 @@ RetroAchievements: the game links rcheevos (rc_client) and awards unlocks itself
 signs the player in (storing only the returned token), shows progress, and writes the
 `retroachievements.enabled` option. Return the verified ROM's hash from `GameFor` to enable it.
 
-Controllers: the Controller page edits `controllers.json`; Apply writes `companion-input.ini`
+Controllers: the Controller page edits `controllers.json` and writes `companion-input.ini` as soon as a change is made
 for the runtime (see `runtime/companion_input.h` in the Companion.Launcher.Input package).
 
 RecompLauncher: `recomplauncher.json` describes the game to RecompLauncher. Its setup step runs
@@ -361,7 +363,7 @@ the Android workload, Android SDK and JDK 21. SDK paths can be passed as MSBuild
 The local feed is in nuget.config; nuget.org supplies framework/Avalonia dependencies.
 Keep packages.lock.json and use locked restore in CI.
 
-Desktop: configure the native executable, then Apply. Add actual engine settings/session
+Desktop: choose the native executable (Browse…); settings save as soon as they change. Add actual engine settings/session
 arguments in GameAdapter.cs. Android: replace the placeholder Activity and validate
 app-private game assets; readiness deliberately stays disabled until that integration exists.
 Use Android's document picker for imports, not broad filesystem permissions.

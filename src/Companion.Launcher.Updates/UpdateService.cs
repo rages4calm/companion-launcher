@@ -79,7 +79,8 @@ public sealed class UpdateService : IDisposable
     public const string RecompLauncherNote =
         "RecompLauncher keeps this copy up to date. New releases arrive through RecompLauncher, which keeps your saves and settings.";
 
-    /// <summary>Whether this platform has published builds at all (shells hide the page otherwise).</summary>
+    /// <summary>Whether this platform has a declared release asset. The start-up check runs only then; the Updates page and
+    /// its Check button are always shown (0.9.0), answering "No releases published yet" before the first release.</summary>
     public bool PlatformPublished => Platform is not null && Source.AssetPatterns.ContainsKey(Platform);
 
     /// <summary>Null when this install can update itself; otherwise the reason to show.</summary>
@@ -89,8 +90,10 @@ public sealed class UpdateService : IDisposable
 
     public async Task<UpdateCheck> CheckAsync(CancellationToken cancel = default)
     {
-        if (Platform is null || !PlatformPublished) return new(CurrentVersion, null);
-        return new(CurrentVersion, await client.FetchLatestAsync(Platform, cancel).ConfigureAwait(false));
+        // Asked by the player even where this platform has no builds yet: the answer is then "nothing for this computer".
+        if (Platform is null) return new(CurrentVersion, null);
+        var (latest, published) = await client.FetchAsync(Platform, cancel).ConfigureAwait(false);
+        return new(CurrentVersion, latest) { PublishedReleases = published };
     }
 
     /// <summary>

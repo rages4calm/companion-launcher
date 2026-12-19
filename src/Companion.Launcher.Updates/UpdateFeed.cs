@@ -13,8 +13,12 @@ public static class UpdateFeed
     /// Pre-releases (GitHub's flag or a version suffix) count only when the source opts in.
     /// Tags that are not semantic versions are ignored.
     /// </summary>
-    public static UpdateRelease? PickLatest(string feedJson, UpdateSource source, string platform)
+    public static UpdateRelease? PickLatest(string feedJson, UpdateSource source, string platform) => PickLatest(feedJson, source, platform, out _);
+
+    /// <summary>As <see cref="PickLatest(string, UpdateSource, string)"/>; <paramref name="published"/> counts the non-draft releases of any platform.</summary>
+    public static UpdateRelease? PickLatest(string feedJson, UpdateSource source, string platform, out int published)
     {
+        published = 0;
         JsonDocument document;
         try { document = JsonDocument.Parse(feedJson, new JsonDocumentOptions { MaxDepth = 32 }); }
         catch (JsonException error) { throw new UpdateException("The release list could not be read. Try again later.", error); }
@@ -25,6 +29,7 @@ public static class UpdateFeed
             foreach (var release in document.RootElement.EnumerateArray())
             {
                 if (release.ValueKind != JsonValueKind.Object || Bool(release, "draft")) continue;
+                published++;
                 var tag = Text(release, "tag_name");
                 if (!SemanticVersion.TryParse(tag, out var version)) continue;
                 var prerelease = Bool(release, "prerelease") || version.IsPrerelease;

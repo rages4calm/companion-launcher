@@ -39,6 +39,7 @@ internal static class UpdaterTests
         await RollbackOnFailure(root);
         await SkipAndOptOut(root);
         await FileFeedOverride(root);
+        await NoReleasesYet(root);
         return checks;
     }
 
@@ -322,6 +323,35 @@ internal static class UpdaterTests
     }
 
     // ---------- file feed (shell tests use this) ----------
+
+    /// <summary>0.9.0: the Check button works before the first release and says so, instead of reporting an error.</summary>
+    private static async Task NoReleasesYet(string root)
+    {
+        var env = Scenario(root, "no-releases");
+        var source = new UpdateSource("owner", "repo", new Dictionary<string, string> { [Platform] = "game-{version}-windows-x64.zip" }, "Game.exe");
+        var missing = new FakeHandler();
+        using (var service = new UpdateService(new FakeGame(env.Install, env.UserDataUpdates, "1.0.0", source), missing, Platform))
+        {
+            var check = await service.CheckAsync();
+            Check(check.Latest is null && check.PublishedReleases == 0 && !check.IsNewer && missing.Requests.Count == 1, "a repository without a release list counts as no releases (GitHub 404)");
+        }
+        var empty = new FakeHandler();
+        empty.Add(source.FeedUri, "[]");
+        using (var service = new UpdateService(new FakeGame(env.Install, env.UserDataUpdates, "1.0.0", source), empty, Platform))
+            Check((await service.CheckAsync()).PublishedReleases == 0, "an empty release list is no releases");
+        var other = new FakeHandler();
+        other.Add(source.FeedUri, Feed(Release("v1.1.0", Asset("game-1.1.0-linux-x64.zip", new string('a', 64), new Uri("https://github.com/owner/repo/x")))));
+        var unpublished = new UpdateSource("owner", "repo", new Dictionary<string, string> { ["linux-x64"] = "game-{version}-linux-x64.zip" }, "Game.exe");
+        using (var service = new UpdateService(new FakeGame(env.Install, env.UserDataUpdates, "1.0.0", unpublished), other, Platform))
+        {
+            var check = await service.CheckAsync();
+            Check(!service.PlatformPublished && check.Latest is null && check.PublishedReleases == 1, "a platform without builds still checks and reports releases for other computers");
+            Check(await service.QuietCheckAsync() is null && other.Requests.Count == 1, "the start-up check stays off where this platform has no builds");
+        }
+        var broken = new FakeHandler { Offline = true };
+        using (var service = new UpdateService(new FakeGame(env.Install, env.UserDataUpdates, "1.0.0", source), broken, Platform))
+            await Refused(() => service.CheckAsync(), "offline is still an error, not \"no releases\"");
+    }
 
     private static async Task FileFeedOverride(string root)
     {

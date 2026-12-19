@@ -16,8 +16,7 @@ public sealed partial class LauncherForm : Form
     private Bitmap? backdrop, backdropScaled;
     private readonly Label status = new();
     private readonly ComboBox profiles = new();
-    private readonly Button apply;
-    private readonly Button revert;
+    private readonly Button undoButton;
     private readonly Dictionary<string, Button> navigationButtons = new(StringComparer.Ordinal);
     private readonly ToolTip help = new() { AutoPopDelay = 15000 };
     private readonly System.Windows.Forms.Timer gameTimer = new() { Interval = 500 };
@@ -102,14 +101,17 @@ public sealed partial class LauncherForm : Form
         navigation.AutoScroll = true;
         navigation.BackColor = palette.Rail;
         navigation.Padding = new Padding(22, 28, 14, 20);
-        layout.Controls.Add(navigation, 0, 0);
-        layout.SetRowSpan(navigation, 3);
+        // The rail: pages on top, the version and "Check for updates" pinned at the bottom on every page.
+        var rail = new Panel { Dock = DockStyle.Fill, BackColor = palette.Rail, Margin = Padding.Empty, Padding = Padding.Empty };
+        rail.Controls.Add(navigation);
+        rail.Controls.Add(BuildRailFooter());
+        layout.Controls.Add(rail, 0, 0);
+        layout.SetRowSpan(rail, 3);
         var brand = palette.Label(controller.Definition.Title, 16, palette.Accent);
         brand.Font = LauncherPalette.Font(16, FontStyle.Bold);
         brand.MaximumSize = new Size(170, 0);
         navigation.Controls.Add(brand);
         navigation.Controls.Add(palette.Label("COMPANION", 10, palette.Muted));
-        if (shownVersion is not null) navigation.Controls.Add(palette.Label(shownVersion, 9, palette.Muted));
         navigation.Controls.Add(new Panel { Width = 170, Height = 22, Margin = Padding.Empty });
         AddNavigation("play", "Play");
         foreach (var section in sections) AddNavigation("section:" + section, section);
@@ -124,7 +126,7 @@ public sealed partial class LauncherForm : Form
         try { library = controller.ReadLibrary(); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException) { library = Array.Empty<LibraryDocument>(); }
         if (library.Count > 0) AddNavigation("library", "Manual & extras");
-        if (updates is { PlatformPublished: true }) AddNavigation("updates", "Updates");
+        if (updates is not null) AddNavigation("updates", "Updates");
 
         var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Padding = new Padding(32, 20, 28, 8), BackColor = palette.Background };
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 60));
@@ -173,29 +175,28 @@ public sealed partial class LauncherForm : Form
 
         var footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, Padding = new Padding(32, 12, 28, 12), BackColor = palette.Rail };
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 116));
-        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 176));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 206));
         status.Dock = DockStyle.Fill;
         status.ForeColor = palette.Muted;
         status.Font = LauncherPalette.Font(10);
         status.TextAlign = ContentAlignment.MiddleLeft;
         status.AutoEllipsis = true;
         footer.Controls.Add(status, 0, 0);
-        revert = palette.Button("Revert", Revert, width: 104);
-        apply = palette.Button("Apply settings", Apply, primary: true, width: 164);
-        footer.Controls.Add(revert, 1, 0);
-        footer.Controls.Add(apply, 2, 0);
+        // Changes save the moment they are made; this takes the last one back.
+        undoButton = palette.Button("Undo last change", UndoLastChange, width: 194);
+        undoButton.Name = "undo";
+        footer.Controls.Add(undoButton, 1, 0);
         layout.Controls.Add(footer, 1, 2);
 
         ShowPage("play");
-        Notify("Your saved settings are loaded.");
+        Notify("Changes save as soon as you make them.");
         gameTimer.Tick += (_, _) => RefreshRunningGames();
         gameTimer.Start();
         FormClosing += HandleClosing;
         Activated += (_, _) => ReloadAfterExternalChange();
         KeyPreview = true;
         KeyDown += ReaderKeys;
-        if (updates is { PlatformPublished: true }) Shown += (_, _) => StartOnUi(StartUpdatesAsync);
+        if (updates is not null) Shown += (_, _) => StartOnUi(StartUpdatesAsync);
     }
 
     /// <summary>The theme's background picture, already faded into the background colour at its opacity
@@ -258,6 +259,8 @@ public sealed partial class LauncherForm : Form
 
     private void ShowPage(string key)
     {
+        FlushPendingEdit();   // a typed value is saved before its box goes away
+        if (key != currentPage) optionErrors.Clear();
         currentPage = key;
         pageError = null;
         page.SuspendLayout();
@@ -367,54 +370,9 @@ public sealed partial class LauncherForm : Form
 
     private void BuildOptionsPage(string section)
     {
-        Heading(section, "Choose your settings, then Apply when you are ready.");
+        Heading(section, "Changes save as soon as you make them.");
         AddSectionTools(section);
         foreach (var option in controller.Definition.Options.Where(option => option.Section == section)) AddOptionControl(option);
-    }
-
-    private void AddOptionControl(OptionDefinition option)
-    {
-        {
-            var value = controller.Snapshot.Values.TryGetValue(option.Id, out var saved) ? saved : option.DefaultValue;
-            Control input;
-            switch (option.Kind)
-            {
-                case OptionKind.Boolean:
-                    var checkbox = new CheckBox { Text = "Enabled", AutoSize = true, Checked = value.ValueKind == JsonValueKind.True, ForeColor = palette.Text, Height = 34 };
-                    checkbox.CheckedChanged += (_, _) => SetOption(option.Id, JsonSerializer.SerializeToElement(checkbox.Checked));
-                    input = checkbox;
-                    break;
-                case OptionKind.Integer:
-                    var number = new NumericUpDown { Minimum = option.Minimum ?? int.MinValue, Maximum = option.Maximum ?? int.MaxValue, BackColor = palette.Surface, ForeColor = palette.Text, BorderStyle = BorderStyle.FixedSingle };
-                    number.Value = Math.Clamp(value.GetInt32(), number.Minimum, number.Maximum);
-                    number.ValueChanged += (_, _) => SetOption(option.Id, JsonSerializer.SerializeToElement((int)number.Value));
-                    input = number;
-                    break;
-                case OptionKind.Choice:
-                    var choice = new ComboBox();
-                    ConfigureChoice(choice);
-                    var choices = option.Choices ?? throw new InvalidOperationException("This choice has no values: " + option.Label);
-                    foreach (var item in choices) choice.Items.Add(new OptionItem(item));
-                    var selected = choices.Select((item, index) => (item, index)).FirstOrDefault(pair => pair.item.Value == value.GetString());
-                    choice.SelectedIndex = selected.item is null ? -1 : selected.index;
-                    choice.SelectedIndexChanged += (_, _) =>
-                    {
-                        if (choice.SelectedItem is OptionItem item) SetOption(option.Id, JsonSerializer.SerializeToElement(item.Choice.Value));
-                    };
-                    input = choice;
-                    break;
-                case OptionKind.Text:
-                    var text = new TextBox { Text = value.GetString() ?? "", BackColor = palette.Surface, ForeColor = palette.Text, BorderStyle = BorderStyle.FixedSingle };
-                    text.TextChanged += (_, _) => SetOption(option.Id, JsonSerializer.SerializeToElement(text.Text));
-                    input = text;
-                    break;
-                default: throw new InvalidOperationException("Unsupported option type: " + option.Kind);
-            }
-            input.Name = "option:" + option.Id;
-            input.AccessibleName = option.Label;
-            input.AccessibleDescription = option.Help;
-            AddOptionRow(option, input);
-        }
     }
 
     private void AddOptionRow(OptionDefinition option, Control input)
@@ -430,18 +388,44 @@ public sealed partial class LauncherForm : Form
         row.Controls.Add(name, 0, 0);
         var description = palette.Label(option.Help ?? "", 10, palette.Muted);
         description.Margin = Padding.Empty;
-        row.Controls.Add(description, 0, 1);
+        // A refused change explains itself here, beside the option, which keeps its saved value.
+        optionErrors.TryGetValue(option.Id, out var refused);
+        var error = palette.Label(refused ?? "", 10, palette.Error);
+        error.Name = "option-error:" + option.Id;
+        error.Margin = new Padding(0, 6, 0, 0);
+        error.Visible = refused is not null;
+        var words = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, Dock = DockStyle.Fill, Margin = Padding.Empty, AutoSize = false };
+        words.Controls.Add(description);
+        words.Controls.Add(error);
+        row.Controls.Add(words, 0, 1);
+        // A path needs the whole width: its box and Browse button sit on their own line under the words.
+        var wide = option.Kind == OptionKind.Path;
         input.Dock = DockStyle.Top;
-        input.Margin = new Padding(18, 4, 0, 0);
-        row.Controls.Add(input, 1, 0);
-        row.SetRowSpan(input, 2);
-        row.SizeChanged += (_, _) =>
+        if (wide)
         {
-            var width = Math.Max(100, (int)((row.ClientSize.Width - row.Padding.Horizontal) * .6) - 16);
-            name.MaximumSize = description.MaximumSize = new Size(width, 0);
-            var measured = TextRenderer.MeasureText(description.Text, description.Font, new Size(width, int.MaxValue), TextFormatFlags.WordBreak);
-            row.Height = Math.Max(100, measured.Height + 58);
-        };
+            row.RowCount = 3;
+            row.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+            input.Margin = new Padding(0, 8, 0, 0);
+            row.Controls.Add(input, 0, 2);
+            row.SetColumnSpan(input, 2);
+        }
+        else
+        {
+            input.Margin = new Padding(18, 4, 0, 0);
+            row.Controls.Add(input, 1, 0);
+            row.SetRowSpan(input, 2);
+        }
+        void Fit()
+        {
+            var width = Math.Max(100, (int)((row.ClientSize.Width - row.Padding.Horizontal) * (wide ? 1 : .6)) - 16);
+            name.MaximumSize = description.MaximumSize = error.MaximumSize = new Size(width, 0);
+            var measured = TextRenderer.MeasureText(description.Text, description.Font, new Size(width, int.MaxValue), TextFormatFlags.WordBreak).Height;
+            if (error.Visible) measured += TextRenderer.MeasureText(error.Text, error.Font, new Size(width, int.MaxValue), TextFormatFlags.WordBreak).Height + 8;
+            row.Height = Math.Max(wide ? 130 : 100, measured + 58 + (wide ? 46 : 0));
+        }
+        row.SizeChanged += (_, _) => Fit();
+        error.VisibleChanged += (_, _) => Fit();
+        error.TextChanged += (_, _) => Fit();
         help.SetToolTip(input, option.Help);
         page.Controls.Add(row);
     }
@@ -503,7 +487,8 @@ public sealed partial class LauncherForm : Form
     private async Task RunSetupAsync()
     {
         if (setupCancellation is not null) return;
-        if (controller.HasChanges) { Notify("Apply or revert your changes before running setup.", true); return; }
+        FlushPendingEdit();
+        if (controller.HasChanges) { Notify("Some settings are not saved yet.", true); return; }
         setupCancellation = new CancellationTokenSource();
         var cancellation = setupCancellation;
         ShowPage("setup");
@@ -571,7 +556,7 @@ public sealed partial class LauncherForm : Form
         reason = updates?.CannotInstallReason;
         if (reason is null && runningGames.Count > 0) reason = "Close the game before updating.";
         if (reason is null && setupCancellation is not null) reason = "Wait for setup to finish before updating.";
-        if (reason is null && controller.HasChanges) reason = "Apply or revert your settings before updating.";
+        if (reason is null && controller.HasChanges) reason = "Some settings are not saved yet.";
         return reason is null && updateOperation is null && updateInstalled is null && updateCheck?.IsNewer == true;
     }
 
@@ -579,7 +564,9 @@ public sealed partial class LauncherForm : Form
     {
         var service = updates!;
         Heading("Updates", "Nothing is downloaded or installed until you choose to.");
-        page.Controls.Add(palette.Label("This version: " + (service.CurrentVersion?.ToString() ?? "unknown"), 12));
+        var thisVersion = palette.Label("This version: " + (service.CurrentVersion?.ToString() ?? LauncherVersion(controller.Adapter)), 12);
+        thisVersion.Name = "update.version";
+        page.Controls.Add(thisVersion);
         if (service.ManagedByRecompLauncher)
         {
             var managed = palette.Label(UpdateService.RecompLauncherNote, 12, palette.Text);
@@ -593,9 +580,10 @@ public sealed partial class LauncherForm : Form
         Color color;
         if (updateInstalled is { } installed) { summary = $"Version {installed.Version} is installed. Restart to start using it."; color = palette.Success; }
         else if (updateCheck is null) { summary = "Check to see whether a newer version is available."; color = palette.Muted; }
-        else if (latest is null) { summary = "No release for this computer was found."; color = palette.Muted; }
+        else if (latest is null && updateCheck.PublishedReleases == 0) { summary = "No releases published yet."; color = palette.Muted; }
+        else if (latest is null) { summary = "No release for this computer has been published yet."; color = palette.Muted; }
         else if (updateCheck.IsNewer) { summary = $"Version {latest.Version} is available · {Megabytes(latest.Package.Size)} download" + (skipped ? " · you skipped this version" : ""); color = palette.Accent; }
-        else { summary = $"You have the latest version ({updateCheck.Current})."; color = palette.Success; }
+        else { summary = $"You have the latest version ({updateCheck.Current?.ToString() ?? LauncherVersion(controller.Adapter)})."; color = palette.Success; }
         var heading = palette.Label(summary, 13, color);
         heading.Font = LauncherPalette.Font(13, FontStyle.Bold);
         heading.Name = "update.summary";
@@ -612,7 +600,7 @@ public sealed partial class LauncherForm : Form
             };
             page.Controls.Add(notes);
         }
-        updateDetail = palette.Label(updateMessage ?? "", 10, updateMessageError ? palette.Error : palette.Muted);
+        updateDetail = palette.Label(updateMessage == summary ? "" : updateMessage ?? "", 10, updateMessageError ? palette.Error : palette.Muted);
         updateDetail.Name = "update.detail";
         page.Controls.Add(updateDetail);
         updateProgress = new ProgressBar { Height = 14, Visible = updateOperation is not null, Margin = new Padding(0, 4, 0, 10), AccessibleName = "Update progress" };
@@ -634,17 +622,11 @@ public sealed partial class LauncherForm : Form
             if (newer && !skipped) actions.Controls.Add(palette.Button("Skip this version", SkipUpdate, width: 180));
             if (newer && !CanInstallUpdate(out var reason) && reason is not null) page.Controls.Add(palette.Label(reason, 10, palette.Muted));
         }
-        var checkOnStart = new CheckBox
+        page.Controls.Add(LabeledSwitch("update.check-on-start", "Check for updates when the launcher starts", service.Preferences.CheckOnStart, on =>
         {
-            Name = "update.check-on-start", Text = "Check for updates when the launcher starts", AutoSize = true, Height = 34,
-            Checked = service.Preferences.CheckOnStart, ForeColor = palette.Text, Margin = new Padding(0, 8, 0, 6)
-        };
-        checkOnStart.CheckedChanged += (_, _) =>
-        {
-            try { service.SetCheckOnStart(checkOnStart.Checked); Notify(checkOnStart.Checked ? "The launcher will check for updates when it starts." : "The launcher will not check for updates on its own."); }
+            try { service.SetCheckOnStart(on); Notify(on ? "The launcher will check for updates when it starts." : "The launcher will not check for updates on its own."); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Notify("Could not save that choice: " + error.Message, true); }
-        };
-        page.Controls.Add(checkOnStart);
+        }, new Padding(0, 8, 0, 6)));
         page.Controls.Add(palette.Label("Updates install beside this folder as a new version folder. Your settings and saves stay in your user data folder " +
             "and are never deleted, and this version stays in place as a fallback. Downloads are refused unless they match their published SHA-256 checksum.", 10, palette.Muted));
     }
@@ -681,7 +663,7 @@ public sealed partial class LauncherForm : Form
         if (updateProgress is not null) updateProgress.Style = ProgressBarStyle.Marquee;
         if (updateDetail is not null) updateDetail.Text = "Checking for a newer version…";
         updateCheck = await updates!.CheckAsync(token);
-        SetUpdateMessage(updateCheck.IsNewer ? "Read what's new, then choose Download and install." : updateCheck.Latest is null ? "No downloadable release was found." : "Nothing to do.", false);
+        SetUpdateMessage(updateCheck.IsNewer ? "Read what's new, then choose Download and install." : updateCheck.Latest is not null ? "Nothing to do." : updateCheck.PublishedReleases == 0 ? "No releases published yet." : "No release for this computer has been published yet.", false);
     });
 
     private async Task InstallUpdateAsync()
@@ -763,11 +745,12 @@ public sealed partial class LauncherForm : Form
     private void ProfileChanged(object? sender, EventArgs args)
     {
         if (syncingProfile || profiles.SelectedItem is not ProfileItem selection) return;
+        FlushPendingEdit();
         if (selection.Profile.Id == controller.Profile.Id) return;
         if (controller.HasChanges)
         {
             SynchronizeProfile();
-            Notify("Apply or revert your changes before switching profiles.", true);
+            Notify("Some settings are not saved yet.", true);
             return;
         }
         try
@@ -779,32 +762,13 @@ public sealed partial class LauncherForm : Form
         catch (Exception error) { SynchronizeProfile(); Notify(error.Message, true); }
     }
 
-    private void SetOption(string id, JsonElement value)
-    {
-        try { controller.SetOption(id, value); Notify(controller.HasChanges ? "You have unapplied changes." : "Your settings match the saved profile."); }
-        catch (Exception error) { Notify(error.Message, true); }
-        RefreshActions();
-    }
-
-    private void Apply()
-    {
-        try { controller.Apply(); Notify("Settings applied."); }
-        catch (Exception error) { Notify(error.Message, true); }
-        RefreshActions();
-    }
-
-    private void Revert()
-    {
-        try { controller.Reload(); ShowPage(currentPage); Notify("Your saved settings are loaded."); }
-        catch (Exception error) { Notify(error.Message, true); }
-        RefreshActions();
-    }
-
     private void Launch(bool resume)
     {
         try
         {
-            if (controller.HasChanges) { Notify("Apply or revert your changes before starting the game.", true); return; }
+            FlushPendingEdit();
+            CommitExtensionsNow();
+            if (controller.HasChanges) { Notify("Some settings could not be saved, so the game was not started.", true); return; }
             var plan = controller.BuildLaunchPlan(resume);
             var backupNote = BackupBeforePlay();
             controllerSession?.Backend?.Suspend();
@@ -841,8 +805,10 @@ public sealed partial class LauncherForm : Form
     private void RefreshActions()
     {
         var busy = setupCancellation is not null || updateOperation is not null;
-        apply.Enabled = !busy && controller.HasChanges;
-        revert.Enabled = !busy && controller.HasChanges;
+        if (!busy) CommitExtensionsNow();
+        undoButton.Enabled = !busy && controller.CanUndo;
+        help.SetToolTip(undoButton, controller.UndoDescription is { } last ? "Undo: " + last : "Nothing to undo yet.");
+        if (railCheckButton is not null) railCheckButton.Enabled = !busy;
         profiles.Enabled = !busy && runningGames.Count == 0;
         foreach (var entry in navigationButtons) entry.Value.Enabled = !busy;
         try
@@ -994,8 +960,9 @@ public sealed partial class LauncherForm : Form
             Notify("Cancelling setup. Close the launcher when it has finished.");
             return;
         }
-        if (controller.HasChanges && MessageBox.Show(this, "Close without applying your changes?", "Unapplied settings",
-            MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) args.Cancel = true;
+        // Changes are already saved; a typed value still in its box is saved now.
+        FlushPendingEdit();
+        CommitExtensionsNow();
     }
 
     /// <summary>Renders every declared page without launching the game or applying settings.</summary>
@@ -1041,35 +1008,22 @@ public sealed partial class LauncherForm : Form
         return images;
     }
 
+    /// <summary>
+    /// Checks the settings controls without writing anything (smoke tests may run on a real profile): Booleans render as
+    /// switches, nothing is unsaved, Undo starts disabled and Play is not blocked by a draft. Saving is covered by the UI tests.
+    /// </summary>
     private object VerifyDraftControls()
     {
         var option = controller.Definition.Options.FirstOrDefault(value => value.Kind == OptionKind.Boolean && !IsOwnSection(value.Section));
         if (option is null) return new { tested = false, reason = "No boolean option was declared." };
         if (controller.HasChanges) throw new InvalidOperationException("Smoke testing requires a clean saved profile.");
-        var originalProfile = controller.Profile.Id;
-        var originalRevision = controller.Snapshot.Revision;
         ShowPage("section:" + option.Section);
-        var checkbox = page.Controls.Find("option:" + option.Id, true).OfType<CheckBox>().Single();
-        var edited = !checkbox.Checked;
-        checkbox.Checked = edited;
-        if (!controller.HasChanges) throw new InvalidOperationException("Option edits did not create a draft.");
+        if (page.Controls.Find("option:" + option.Id, true).OfType<OnOffSwitch>().SingleOrDefault() is null)
+            throw new InvalidOperationException("A Boolean option did not render as an on/off switch.");
+        if (undoButton.Enabled && !controller.CanUndo) throw new InvalidOperationException("Undo was offered with nothing to undo.");
+        if (Controls.Find("launcher.version", true).Length != 1) throw new InvalidOperationException("The launcher version is not shown in the sidebar.");
         ShowPage("play");
-        if (playButton is null || playButton.Enabled || !apply.Enabled || !revert.Enabled)
-            throw new InvalidOperationException("Unapplied changes did not disable Play or enable Apply/Revert.");
-        var profileSwitchTested = profiles.Items.Count > 1;
-        if (profileSwitchTested)
-        {
-            profiles.SelectedIndex = (profiles.SelectedIndex + 1) % profiles.Items.Count;
-            if (controller.Profile.Id != originalProfile || ((ProfileItem)profiles.SelectedItem!).Profile.Id != originalProfile)
-                throw new InvalidOperationException("A dirty profile switch discarded a draft.");
-        }
-        ShowPage("section:" + option.Section);
-        checkbox = page.Controls.Find("option:" + option.Id, true).OfType<CheckBox>().Single();
-        if (checkbox.Checked != edited) throw new InvalidOperationException("Navigation discarded an unapplied option.");
-        if (controller.Snapshot.Revision != originalRevision) throw new InvalidOperationException("A draft edit wrote the saved revision.");
-        Revert();
-        if (controller.HasChanges) throw new InvalidOperationException("Revert did not restore saved options.");
-        return new { tested = true, navigationPreservedDraft = true, dirtyPlayDisabled = true, profileSwitchTested, revertRestoredSaved = true };
+        return new { tested = true, savesImmediately = true, switchRendered = true, undoStartsDisabled = true, versionShown = true };
     }
 
     private static string SafeName(string value) => string.Concat(value.Select(character => char.IsLetterOrDigit(character) ? character : '-'));

@@ -17,6 +17,17 @@ public interface IDraftExtension
     void ProfileChanged(ProfileDescriptor profile) { }
 }
 
+/// <summary>
+/// Optional for an extension: lets <see cref="LauncherController.Undo"/> take back its last saved change.
+/// </summary>
+public interface IUndoableExtension : IDraftExtension
+{
+    /// <summary>A copy of the saved state, taken just before a change is saved.</summary>
+    object SavedState();
+    /// <summary>Puts <paramref name="state"/> (from <see cref="SavedState"/>) into the draft; the controller then calls Apply.</summary>
+    void RestoreDraft(object state);
+}
+
 /// <summary>A named set of option values the player can load into the draft in one step (e.g. Classic, Enhanced).</summary>
 public sealed record OptionPreset(string Id, string Title, string Description, IReadOnlyDictionary<string, JsonElement> Values);
 
