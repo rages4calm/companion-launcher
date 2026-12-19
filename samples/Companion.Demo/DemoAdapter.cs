@@ -24,7 +24,20 @@ public sealed class DemoAdapter : JsonGameAdapterBase, IRetroAchievementsGame, I
             new("display.integer", "Display", "Integer scaling", OptionKind.Boolean, OptionValue.From(true), "Example setting passed to the synthetic engine."),
             new("audio.volume", "Audio", "Music volume", OptionKind.Integer, OptionValue.From(80), "Range 0-100.", 0, 100),
             new("player.label", "Game", "Player label", OptionKind.Text, OptionValue.From("Player"), "A harmless text option used by the process fixture."),
-            TemplateFeatures.RetroAchievementsOption, TemplateFeatures.MusicOption, TemplateFeatures.LanguageOption });
+            TemplateFeatures.RetroAchievementsOption, TemplateFeatures.MusicOption, TemplateFeatures.LanguageOption },
+        Branding: Theme);
+
+    /// <summary>
+    /// The demo's branding (0.10.0): its own palette and synthetic key art (scripts/make_demo_keyart.py), so the stage shows
+    /// what a game's art does. The display face is Windows' Bahnschrift when present; nothing is bundled.
+    /// </summary>
+    private static LauncherTheme Theme => new("#0B1316", "#16242A", "#F2B544", "#EEF2EE", "#93A7A6")
+    {
+        HeroImage = Path.Combine(AppContext.BaseDirectory, "Assets", "keyart.jpg"),
+        Kicker = "Synthetic demo · Recompiled",
+        TitleColor = "#FFF1D6",
+        DisplayFont = OperatingSystem.IsWindows() ? Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.Fonts), "bahnschrift.ttf") : null
+    };
 
     public DemoAdapter() : base(Game, new[] {
         new ProfileDescriptor("original", "Original example", "original"),

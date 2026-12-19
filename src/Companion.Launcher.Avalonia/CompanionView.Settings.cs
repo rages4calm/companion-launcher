@@ -94,33 +94,72 @@ public sealed partial class CompanionView
 
     async Task BrowseAsync(OptionDefinition option, TextBox box)
     {
-        string? chosen;
-        if (PickPath is not null) chosen = PickPath("option:" + option.Id);
-        else
-        {
-            var storage = TopLevel.GetTopLevel(this)?.StorageProvider;
-            if (storage is null) { Notify("This device has no file picker. Type the path instead."); return; }
-            if (option.Picker?.Target == PathTarget.Folder)
-            {
-                var folders = await storage.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = option.Label });
-                chosen = folders.Count > 0 ? folders[0].TryGetLocalPath() : null;
-                if (folders.Count > 0 && chosen is null) Notify("That location cannot be used as a folder on this device.");
-            }
-            else
-            {
-                var extensions = option.Picker?.Extensions;
-                var filter = extensions is { Count: > 0 }
-                    ? new[] { new FilePickerFileType(string.IsNullOrWhiteSpace(option.Picker!.FilterName) ? "Supported files" : option.Picker.FilterName) { Patterns = extensions.Select(extension => "*." + extension).ToArray() }, FilePickerFileTypes.All }
-                    : new[] { FilePickerFileTypes.All };
-                var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions { Title = option.Label, AllowMultiple = false, FileTypeFilter = filter });
-                chosen = files.Count > 0 ? files[0].TryGetLocalPath() : null;
-                if (files.Count > 0 && chosen is null) Notify("That location cannot be read as a file on this device. Copy the file to local storage first.");
-            }
-        }
-        if (chosen is null) return;
+        if (await PickForAsync(option) is not { } chosen) return;
         box.Text = chosen;
         FlushPendingEdit();
     }
+
+    /// <summary>Opens the system file or folder picker for a path option; null when cancelled or not a local path.</summary>
+    async Task<string?> PickForAsync(OptionDefinition option)
+    {
+        if (PickPath is not null) return PickPath("option:" + option.Id);
+        var storage = TopLevel.GetTopLevel(this)?.StorageProvider;
+        if (storage is null) { Notify("This device has no file picker. Type the path instead."); return null; }
+        if (option.Picker?.Target == PathTarget.Folder)
+        {
+            var folders = await storage.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = option.Label });
+            var folder = folders.Count > 0 ? folders[0].TryGetLocalPath() : null;
+            if (folders.Count > 0 && folder is null) Notify("That location cannot be used as a folder on this device.");
+            return folder;
+        }
+        var extensions = option.Picker?.Extensions;
+        var filter = extensions is { Count: > 0 }
+            ? new[] { new FilePickerFileType(string.IsNullOrWhiteSpace(option.Picker!.FilterName) ? "Supported files" : option.Picker.FilterName) { Patterns = extensions.Select(extension => "*." + extension).ToArray() }, FilePickerFileTypes.All }
+            : new[] { FilePickerFileTypes.All };
+        var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions { Title = option.Label, AllowMultiple = false, FileTypeFilter = filter });
+        var file = files.Count > 0 ? files[0].TryGetLocalPath() : null;
+        if (files.Count > 0 && file is null) Notify("That location cannot be read as a file on this device. Copy the file to local storage first.");
+        return file;
+    }
+
+    string playChooseKey = "";
+
+    /// <summary>The Play page's "before you play" list (0.9.1): Browse right there for each path the adapter names in Readiness.Choose.</summary>
+    void AddPlayChoices(Readiness readiness)
+    {
+        var wanted = readiness.Choose.Select(id => controller.Definition.Options.FirstOrDefault(option => option.Id == id)).OfType<OptionDefinition>().ToList();
+        playChooseKey = string.Join("|", wanted.Select(option => option.Id));
+        foreach (var option in wanted)
+        {
+            var value = controller.Snapshot.Values.TryGetValue(option.Id, out var saved) && saved.ValueKind == System.Text.Json.JsonValueKind.String ? saved.GetString() ?? "" : "";
+            var words = new StackPanel { Spacing = 4 };
+            words.Children.Add(Text("Choose " + LowerFirst(option.Label), 16, accent));
+            var detail = Text(editErrors.TryGetValue(option.Id, out var refused) ? refused : value.Length > 0 ? value : option.Help, 13, refused is null ? muted : errorBrush);
+            detail.Name = "option-error:" + option.Id;
+            detail.TextTrimming = global::Avalonia.Media.TextTrimming.CharacterEllipsis;
+            detail.TextWrapping = global::Avalonia.Media.TextWrapping.NoWrap;
+            words.Children.Add(detail);
+            Button action = option.Kind == OptionKind.Path
+                ? Button("Browse…", "play.browse:" + option.Id, async () =>
+                {
+                    if (await PickForAsync(option) is not { } chosen) return;
+                    CommitOption(option, OptionValue.From(chosen));
+                    Navigate(current);
+                })
+                : Button("Open " + option.Section, "play.open:" + option.Id, () => Navigate("section:" + option.Section));
+            if (option.Kind == OptionKind.Path) { action.Background = accent; action.Foreground = background; }
+            action.VerticalAlignment = VerticalAlignment.Center;
+            action.Margin = new Thickness(12, 0, 0, 0);
+            var row = new DockPanel();
+            DockPanel.SetDock(action, Dock.Right);
+            row.Children.Add(action);
+            row.Children.Add(words);
+            page.Children.Add(new Border { Name = "play.choose:" + option.Id, Background = surface, Padding = new Thickness(16), CornerRadius = new CornerRadius(4), Child = row });
+        }
+    }
+
+    static string LowerFirst(string text) =>
+        text.Length > 1 && char.IsUpper(text[0]) && !char.IsUpper(text[1]) ? char.ToLowerInvariant(text[0]) + text[1..] : text;
 
     /// <summary>Saves a typed path or text that is still waiting for Enter or focus loss.</summary>
     public void FlushPendingEdit()

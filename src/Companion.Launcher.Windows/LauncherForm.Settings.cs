@@ -96,29 +96,88 @@ public sealed partial class LauncherForm
 
     private void Browse(OptionDefinition option, TextBox box)
     {
-        string? chosen;
-        if (PickPath is not null) chosen = PickPath("option:" + option.Id);   // test hook (see the Music page)
-        else if (option.Picker?.Target == PathTarget.Folder)
-        {
-            using var dialog = new FolderBrowserDialog { Description = option.Label, UseDescriptionForTitle = true, ShowNewFolderButton = true };
-            if (Directory.Exists(box.Text)) dialog.InitialDirectory = box.Text;
-            chosen = dialog.ShowDialog(this) == DialogResult.OK ? dialog.SelectedPath : null;
-        }
-        else
-        {
-            using var dialog = new OpenFileDialog { Title = option.Label, CheckFileExists = true, Filter = FileFilterFor(option.Picker) };
-            try
-            {
-                var folder = Path.GetDirectoryName(box.Text);
-                if (!string.IsNullOrEmpty(folder) && Directory.Exists(folder)) dialog.InitialDirectory = folder;
-            }
-            catch (ArgumentException) { }
-            chosen = dialog.ShowDialog(this) == DialogResult.OK ? dialog.FileName : null;
-        }
-        if (chosen is null) return;
+        if (PickFor(option, box.Text) is not { } chosen) return;
         box.Text = chosen;
         FlushPendingEdit();
     }
+
+    /// <summary>Opens the native file or folder picker for a path option; null when the player cancels.</summary>
+    private string? PickFor(OptionDefinition option, string current)
+    {
+        if (PickPath is not null) return PickPath("option:" + option.Id);   // test hook (see the Music page)
+        if (option.Picker?.Target == PathTarget.Folder)
+        {
+            using var dialog = new FolderBrowserDialog { Description = option.Label, UseDescriptionForTitle = true, ShowNewFolderButton = true };
+            if (Directory.Exists(current)) dialog.InitialDirectory = current;
+            return dialog.ShowDialog(this) == DialogResult.OK ? dialog.SelectedPath : null;
+        }
+        using var files = new OpenFileDialog { Title = option.Label, CheckFileExists = true, Filter = FileFilterFor(option.Picker) };
+        try
+        {
+            var folder = Path.GetDirectoryName(current);
+            if (!string.IsNullOrEmpty(folder) && Directory.Exists(folder)) files.InitialDirectory = folder;
+        }
+        catch (ArgumentException) { }
+        return files.ShowDialog(this) == DialogResult.OK ? files.FileName : null;
+    }
+
+    private string playChooseKey = "";
+
+    /// <summary>
+    /// The Play page's "before you play" list (0.9.1): each option the adapter names in <see cref="Readiness.Choose"/>, with a
+    /// Browse button for a path and a way to its page for anything else, so setting up never sends the player hunting.
+    /// </summary>
+    private void AddPlayChoices(Readiness readiness)
+    {
+        var wanted = readiness.Choose.Select(id => controller.Definition.Options.FirstOrDefault(option => option.Id == id)).OfType<OptionDefinition>().ToList();
+        playChooseKey = string.Join("|", wanted.Select(option => option.Id));
+        foreach (var option in wanted)
+        {
+            var value = controller.Snapshot.Values.TryGetValue(option.Id, out var saved) && saved.ValueKind == JsonValueKind.String ? saved.GetString() ?? "" : "";
+            var card = new TableLayoutPanel { Name = "play.choose:" + option.Id, ColumnCount = 2, RowCount = 2, Height = 78, Margin = new Padding(0, 0, 0, 10), Padding = new Padding(18, 12, 18, 12), BackColor = palette.Surface };
+            card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            card.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
+            card.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+            card.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            var name = palette.Label("Choose " + LowerFirst(option.Label), 12, palette.Accent);
+            name.Font = LauncherPalette.Font(12, FontStyle.Bold);
+            name.Margin = Padding.Empty;
+            card.Controls.Add(name, 0, 0);
+            optionErrors.TryGetValue(option.Id, out var refused);
+            var detail = palette.Label(refused ?? (value.Length > 0 ? value : option.Help), 10, refused is null ? palette.Muted : palette.Error);
+            detail.Name = "option-error:" + option.Id;
+            detail.AutoSize = false;
+            detail.AutoEllipsis = true;
+            detail.Dock = DockStyle.Fill;
+            detail.Margin = Padding.Empty;
+            card.Controls.Add(detail, 0, 1);
+            Button action;
+            if (option.Kind == OptionKind.Path)
+            {
+                action = palette.Button("Browse…", () =>
+                {
+                    if (PickFor(option, value) is not { } chosen) return;
+                    CommitOption(option, JsonSerializer.SerializeToElement(chosen));
+                    if (IsHandleCreated) BeginInvoke(RebuildPage); else RebuildPage();
+                }, primary: true, width: 140);
+                action.Name = "play.browse:" + option.Id;
+                action.AccessibleName = "Browse for " + option.Label;
+            }
+            else
+            {
+                action = palette.Button("Open " + option.Section, () => ShowPage("section:" + option.Section), width: 140);
+                action.Name = "play.open:" + option.Id;
+            }
+            action.Dock = DockStyle.Fill;
+            action.Margin = new Padding(12, 6, 0, 6);
+            card.Controls.Add(action, 1, 0);
+            card.SetRowSpan(action, 2);
+            page.Controls.Add(card);
+        }
+    }
+
+    private static string LowerFirst(string text) =>
+        text.Length > 1 && char.IsUpper(text[0]) && !char.IsUpper(text[1]) ? char.ToLowerInvariant(text[0]) + text[1..] : text;
 
     internal static string FileFilterFor(PathPicker? picker)
     {

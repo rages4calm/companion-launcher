@@ -135,6 +135,7 @@ internal static class Program
             form.Hide();
             results.Add(PathsAndSwitches(Path.Combine(data, "paths"), output));
             results.Add(NoReleasesYet(Path.Combine(data, "no-releases"), output));
+            results.Add(PlayPageChoices(Path.Combine(data, "play-choices"), output));
             results.Add(BackdropPage(Path.Combine(data, "backdrop"), output));
             results.Add(UpdatesPage(Path.Combine(data, "updates"), output));
             results.AddRange(KitPages(Path.Combine(data, "kit"), output));
@@ -192,6 +193,33 @@ internal static class Program
         return new { name = "path-browse-typed-path-and-on-off-choice", passed = true };
     }
 
+    /// <summary>0.9.1: the Play page offers Browse for what the game still needs, and Play enables once it is chosen.</summary>
+    private static object PlayPageChoices(string root, string output)
+    {
+        Directory.CreateDirectory(root);
+        var rom = Path.Combine(root, "synthetic.sfc");
+        File.WriteAllBytes(rom, new byte[1024]);
+        var adapter = new ChoosingProbeAdapter(root, Path.Combine(AppContext.BaseDirectory, "Engine", "SampleEngine.exe"),
+            OptionDefinition.FilePath("files.rom", "Files", "Game ROM", "", PathPicker.File("SNES ROMs", "sfc"), "The ROM the game reads."),
+            new OptionDefinition("files.language", "Files", "Language", OptionKind.Text, OptionValue.From(""), "Which language to play in."));
+        var controller = new LauncherController(adapter);
+        using var form = new LauncherForm(controller) { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-32000, -32000) };
+        form.Show();
+        Require(!Action(form, "Play").Enabled, "Play was enabled before the ROM was chosen.");
+        Require(Descendants(form).OfType<Button>().Any(button => button.Name == "play.browse:files.rom" && button.Text == "Browse…"), "The Play page does not offer Browse for the ROM.");
+        Require(Descendants(form).OfType<Button>().Any(button => button.Name == "play.open:files.language" && button.Text == "Open Files"), "A non-path choice does not lead to its page.");
+        Capture(form, Path.Combine(output, "play-choose.png"));
+        form.PickPath = _ => null;
+        Descendants(form).OfType<Button>().Single(button => button.Name == "play.browse:files.rom").PerformClick();
+        Require(adapter.ApplyCalls == 0, "A cancelled picker on the Play page saved something.");
+        form.PickPath = kind => kind == "option:files.rom" ? rom : null;
+        Descendants(form).OfType<Button>().Single(button => button.Name == "play.browse:files.rom").PerformClick();
+        PumpUntil(() => !Descendants(form).OfType<Control>().Any(control => control.Name == "play.choose:files.rom"), "The ROM choice did not leave the Play page once chosen.");
+        Require(adapter.ReadSettings(controller.Profile).Values["files.rom"].GetString() == rom && Action(form, "Play").Enabled, "Choosing the ROM on the Play page did not save it and enable Play.");
+        form.Hide();
+        return new { name = "play-page-browse", passed = true };
+    }
+
     /// <summary>Before the first release: the Updates page exists, the sidebar button checks, and says so plainly.</summary>
     private static object NoReleasesYet(string root, string output)
     {
@@ -228,6 +256,7 @@ internal static class Program
         var adapter = new ProbeAdapter(root, Path.Combine(AppContext.BaseDirectory, "Engine", "SampleEngine.exe"), theme);
         using var form = new LauncherForm(new LauncherController(adapter)) { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-32000, -32000) };
         form.Show();
+        Navigation(form, "Display").PerformClick();   // the Play page is covered by its stage; settings pages show the backdrop
         var page = Descendants(form).OfType<FlowLayoutPanel>().Where(panel => panel.AutoScroll && panel.FlowDirection == FlowDirection.TopDown).OrderByDescending(panel => panel.Width * panel.Height).First();
         var path = Path.Combine(output, "backdrop.png");
         CaptureControl(page, path);
@@ -510,6 +539,7 @@ internal static class Program
 
     private static void Capture(Form form, string path)
     {
+        foreach (var played in Descendants(form).OfType<PlayStage>()) played.Settle();   // the finished frame, not mid-entrance
         form.PerformLayout();
         Application.DoEvents();
         using var bitmap = new Bitmap(form.Width, form.Height);
@@ -643,6 +673,15 @@ internal class ProbeAdapter : JsonGameAdapterBase
         }
         catch (OperationCanceledException) { SetupCancelled++; throw; }
     }
+}
+
+/// <summary>Ready once the chosen ROM exists; until then it asks for the ROM (Browse) and the language (its page).</summary>
+internal sealed class ChoosingProbeAdapter(string root, string engine, params OptionDefinition[] options) : ProbeAdapter(root, engine, options)
+{
+    public override Readiness CheckReady(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values) =>
+        File.Exists(values["files.rom"].GetString() ?? "")
+            ? new(true, "Ready to play.")
+            : new(false, "Choose your ROM to begin.") { Choose = ["files.rom", "files.language"] };
 }
 
 internal sealed class UpdatableProbeAdapter(string root, string engine, UpdateSource source, string updateData, string install)

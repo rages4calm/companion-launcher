@@ -3,7 +3,7 @@
     <TargetFramework>net8.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>0.9.0</Version>
+    <Version>0.10.0</Version>
     <PackageId>Companion.Launcher.Languages</PackageId>
     <Authors>Carl Prewitt Jr.</Authors>
     <Description>Language selection for Companion launchers: the game's languages, which are ready, and adding a translation patch the player owns. The game applies it.</Description>

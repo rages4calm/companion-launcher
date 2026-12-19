@@ -8,7 +8,7 @@ import json
 import re
 from pathlib import Path
 
-VERSION = "0.9.0"
+VERSION = "0.10.0"
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -159,7 +159,7 @@ public sealed class GameAdapter : JsonGameAdapterBase, IRetroAchievementsGame, I
     {{
         var executable = values["engine.path"].GetString() ?? "";
         return Path.IsPathFullyQualified(executable) && File.Exists(executable)
-            ? new(true, "Ready to play.") : new(false, "Choose your native executable under Game (Browse…).");
+            ? new(true, "Ready to play.") : new(false, "Choose your native executable to begin.") {{ Choose = new[] {{ "engine.path" }} }};
     }}
 
     public override LaunchPlan BuildLaunchPlan(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values, bool resume)

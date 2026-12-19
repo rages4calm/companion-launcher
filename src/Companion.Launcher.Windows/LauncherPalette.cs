@@ -11,6 +11,10 @@ internal sealed class LauncherPalette
     public Color Muted { get; }
     public Color Rail { get; }
     public Color Line { get; }
+    public Color Title { get; }
+    public Color Rule { get; }
+    /// <summary>The theme's display face (stage title, headings), or null for Segoe UI.</summary>
+    public FontFamily? DisplayFamily { get; }
     public Color Error { get; } = Color.FromArgb(255, 166, 162);
     public Color Success { get; } = Color.FromArgb(158, 219, 179);
 
@@ -23,6 +27,45 @@ internal sealed class LauncherPalette
         Muted = Parse(theme.Muted, "#C2B6D8");
         Rail = Blend(Background, Color.Black, .3f);
         Line = Blend(Surface, Muted, .25f);
+        Title = Parse(theme.TitleColor, ToHex(Text));
+        Rule = Parse(theme.RuleColor, ToHex(Accent));
+        DisplayFamily = LoadFamily(theme.DisplayFont);
+    }
+
+    private static string ToHex(Color color) => $"#{color.R:X2}{color.G:X2}{color.B:X2}";
+
+    // A private font collection must outlive every Font made from it, so loaded faces are kept for the process.
+    private static readonly Dictionary<string, FontFamily?> loadedFamilies = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly System.Drawing.Text.PrivateFontCollection fontFiles = new();
+
+    private static FontFamily? LoadFamily(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
+        lock (loadedFamilies)
+        {
+            if (loadedFamilies.TryGetValue(path, out var known)) return known;
+            FontFamily? family = null;
+            try
+            {
+                var before = fontFiles.Families.Length;
+                fontFiles.AddFontFile(path);
+                family = fontFiles.Families.Length > before ? fontFiles.Families[^1] : fontFiles.Families.FirstOrDefault();
+            }
+            catch (Exception error) when (error is FileNotFoundException or ArgumentException or System.Runtime.InteropServices.ExternalException) { family = null; }
+            loadedFamilies[path] = family;
+            return family;
+        }
+    }
+
+    /// <summary>The display face at a size, falling back to Segoe UI (bold) when the theme has none or lacks the style.</summary>
+    public Font Display(float size, FontStyle style = FontStyle.Bold)
+    {
+        if (DisplayFamily is { } family)
+        {
+            foreach (var candidate in new[] { style, FontStyle.Regular, FontStyle.Bold })
+                if (family.IsStyleAvailable(candidate)) return new Font(family, size, candidate);
+        }
+        return Font(size, style);
     }
 
     private static Color Parse(string? value, string fallback)
@@ -88,4 +131,63 @@ internal sealed class CompanionButton : Button
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         if (Focused) ControlPaint.DrawFocusRectangle(e.Graphics, new Rectangle(4, 4, Width - 8, Height - 8), ForeColor, BackColor);
     }
+}
+
+/// <summary>
+/// A sidebar page link (0.10.0): left-aligned, no box; the current page gets a lifted band and a bar in the rule colour.
+/// </summary>
+internal sealed class RailButton : Button
+{
+    private readonly LauncherPalette palette;
+    private bool selected;
+    private bool hover;
+
+    public RailButton(LauncherPalette palette, string text)
+    {
+        this.palette = palette;
+        Text = text;
+        AccessibleName = text;
+        FlatStyle = FlatStyle.Flat;
+        FlatAppearance.BorderSize = 0;
+        Cursor = Cursors.Hand;
+        UseMnemonic = false;
+        Font = LauncherPalette.Font(11, FontStyle.Bold);
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
+    }
+
+    public bool Selected
+    {
+        get => selected;
+        set { if (selected == value) return; selected = value; AccessibleDescription = value ? "Current page" : null; Invalidate(); }
+    }
+
+    protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(palette.Rail);
+        if (selected || hover)
+        {
+            using var band = new SolidBrush(Mix(palette.Rail, palette.Surface, selected ? .85f : .45f));
+            g.FillRectangle(band, 0, 0, Width, Height);
+        }
+        if (selected)
+        {
+            using var bar = new SolidBrush(palette.Rule);
+            g.FillRectangle(bar, 0, 8, 3, Height - 16);
+        }
+        var colour = !Enabled ? Mix(palette.Rail, palette.Muted, .5f) : selected ? palette.Title : hover ? palette.Text : palette.Muted;
+        TextRenderer.DrawText(g, Text, Font, new Rectangle(18, 0, Width - 24, Height), colour,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        if (Focused && ShowFocusCues)
+        {
+            using var pen = new Pen(Color.FromArgb(160, palette.Rule)) { DashStyle = System.Drawing.Drawing2D.DashStyle.Dot };
+            g.DrawRectangle(pen, 1, 1, Width - 3, Height - 3);
+        }
+    }
+
+    private static Color Mix(Color from, Color to, float amount) => Color.FromArgb(
+        (int)(from.R + (to.R - from.R) * amount), (int)(from.G + (to.G - from.G) * amount), (int)(from.B + (to.B - from.B) * amount));
 }

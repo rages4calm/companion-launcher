@@ -18,6 +18,29 @@ Change `GameDefinition.Branding` to a `LauncherTheme` with hex colors. The share
 keeps the familiar Companion layout. Each game may declare its own supported sections.
 Avoid exposing a graphics/audio/input option merely because another game had it.
 
+Since 0.10.0 the Play page opens on a **stage**: the game's key art on the right at full strength, fading into
+the background colour behind a title lockup. Give it the game's own look with these `LauncherTheme` init
+properties (all optional, all paths to files shipped beside the launcher, never in source control):
+
+```csharp
+Branding = new LauncherTheme("#0B1316", "#16242A", "#F2B544", "#EEF2EE", "#93A7A6")
+{
+    HeroImage = Path.Combine(AppContext.BaseDirectory, "Assets", "keyart.jpg"),  // wide art, subject on the right
+    Logo = Path.Combine(AppContext.BaseDirectory, "Assets", "logo.png"),         // replaces the title in type
+    Kicker = "Super Nintendo · Recompiled",                                       // the small line above the title
+    DisplayFont = Path.Combine(AppContext.BaseDirectory, "Assets", "title.ttf"),  // stage title, headings, sidebar name
+    TitleColor = "#FFF1D6", RuleColor = "#F2B544"
+}
+```
+
+- Without `HeroImage` the stage uses `BackgroundImage` (the faint page picture from 0.6.0) at full strength,
+  and without either it draws a soft glow in the accent colour.
+- The stage eases in once when the page opens. Windows skips it when animations are off;
+  Avalonia hosts can set `CompanionView.ReduceMotion`.
+- Pick a palette from the game's own materials (box, title screen, in-game menus) rather than the default
+  violet: the default is deliberately plain so a game that sets nothing still looks finished.
+- `samples/Companion.Demo` shows a full theme with synthetic art (`scripts/make_demo_keyart.py`).
+
 ## 2. Native settings
 
 `ReadSettings` returns a dictionary of cloned `JsonElement`s and a revision string.
@@ -59,6 +82,18 @@ back through `NativeFileStore.Write(bytes, revision)`, which is atomic and refus
 revision. Controller bindings are not options: implement `IControllerAwareGame` (section 6).
 
 ## 3. Launch and setup
+
+`CheckReady` returns a `Readiness`. When the game still needs something from the player (the game folder, the
+ROM), name those options in `Readiness.Choose` (0.10.0), in order:
+
+```csharp
+return File.Exists(rom) ? new(true, "Ready to play.")
+    : new(false, "Choose your ROM to begin.") { Choose = ["files.rom"] };
+```
+
+The Play page then offers each one right there: its main button becomes "Choose your ROM…" for the first path option,
+and every named option gets a row with **Browse…** (a path) or a way to its page (anything else). Play enables
+once `CheckReady` says ready.
 
 `CheckReady` checks the chosen profile's executable and validated content. `BuildLaunchPlan`
 returns an absolute executable, absolute working directory, argument list and optional
@@ -326,7 +361,7 @@ What they add on top of 0.2.0, and where it lands now:
 - **Settings.** Lagoon's native INI editor maps onto `IniDocument` plus `NativeFileStore`.
   Its edition chooser, X68000 setup and save-copy tools stay game code, exposed as tools.
 
-A migration should bump the pins to 0.9.0 in a branch of that game, build against copied
+A migration should bump the pins to 0.10.0 in a branch of that game, build against copied
 fixtures, prove that settings, save and token paths are unchanged, and replace the released
 launcher only when the owner asks.
 

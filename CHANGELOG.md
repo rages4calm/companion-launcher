@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.10.0
+
+The launcher stops looking like a stock settings window. The direction came from studying launchers that game
+projects built for themselves (Unleashed Recompiled's installer and options, Zelda 64: Recompiled's launcher,
+OpenMW, ES-DE themes, Battle.net and Riot game hubs); toolkit launchers were left out on purpose.
+
+- **The stage (both shells).** The Play page opens on the game's key art at full strength on the right, fading into
+  the background behind a title lockup: a letter-spaced kicker, the title in the game's display face (or its logo),
+  a short rule and the description. Play and Resume sit at its foot. It eases in once (Windows skips it with
+  animations off; Avalonia hosts can set `CompanionView.ReduceMotion`). Without art it draws a glow in the accent.
+- **More of the game in the theme.** New `LauncherTheme` init properties: `HeroImage`, `Logo`, `Kicker`,
+  `DisplayFont` (a .ttf/.otf file, used for the stage title, page headings and the sidebar name), `TitleColor` and
+  `RuleColor`. Games that already set `BackgroundImage` get it on the stage automatically.
+- **Browse on the Play page.** `Readiness.Choose` names the options the player still has to choose. The Play
+  page's main button becomes "Choose your ROM…" (it opens the picker and saves), and each named option gets a row
+  with Browse… or a way to its page. Play enables as soon as the game is ready. The generated starter uses it for
+  its executable.
+- **Sidebar.** Page links are left-aligned text with a lifted band and a bar in the rule colour for the current
+  page, in place of a column of boxed buttons. The header no longer repeats the game's name on the Play page.
+- The demo has its own theme and synthetic key art (`scripts/make_demo_keyart.py`, no game content).
+
 ## 0.9.0
 
 Settings behave like a settings screen: a change saves the moment it is made. Breath of Fire asked

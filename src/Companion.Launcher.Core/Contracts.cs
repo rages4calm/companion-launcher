@@ -25,6 +25,28 @@ public sealed record LauncherTheme(string Background, string Surface, string Acc
     string? BackgroundImage = null, double BackgroundOpacity = 0.12)
 {
     public static LauncherTheme Default { get; } = new("#10121A", "#1B1E2B", "#AD8DFF", "#F1F2F7", "#A3A8BB");
+
+    /// <summary>
+    /// 0.10.0: key art for the Play page's stage (PNG/JPEG). It fills the right of the page at full strength and fades into
+    /// <see cref="Background"/> behind the title. Wide art (16:9 or wider) with the subject on the right works best.
+    /// Without it the stage draws a glow in <see cref="Accent"/>. Ship game art only in the packaged build.
+    /// </summary>
+    public string? HeroImage { get; init; }
+
+    /// <summary>A title logo (PNG with transparency) shown on the stage instead of the title in type.</summary>
+    public string? Logo { get; init; }
+
+    /// <summary>The small line above the title on the stage, e.g. "Super Nintendo · Recompiled". Default "Companion".</summary>
+    public string? Kicker { get; init; }
+
+    /// <summary>A display font file (.ttf/.otf) for the stage title and page headings. Body text stays in the system face.</summary>
+    public string? DisplayFont { get; init; }
+
+    /// <summary>Colour of titles and headings (default <see cref="Text"/>).</summary>
+    public string? TitleColor { get; init; }
+
+    /// <summary>Colour of the short rule under the stage title and the selected page marker (default <see cref="Accent"/>).</summary>
+    public string? RuleColor { get; init; }
 }
 
 public sealed record OptionDefinition(
@@ -80,7 +102,15 @@ public interface IGameVersion
 
 public sealed record ProfileDescriptor(string Id, string Title, string EditionId, string? SeedId = null);
 public sealed record SettingsSnapshot(Dictionary<string, JsonElement> Values, string Revision);
-public sealed record Readiness(bool Ready, string Summary);
+public sealed record Readiness(bool Ready, string Summary)
+{
+    /// <summary>
+    /// Options the player has to choose before the game can start (e.g. the game folder or the ROM), in order. The Play page
+    /// offers each one right there: a Browse button for a <see cref="OptionKind.Path"/> option, a way to its page otherwise.
+    /// Unknown ids are ignored. Empty when nothing needs choosing.
+    /// </summary>
+    public IReadOnlyList<string> Choose { get; init; } = Array.Empty<string>();
+}
 public sealed record OperationProgress(string Detail, double? Fraction = null);
 
 public sealed record LaunchPlan(

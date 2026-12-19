@@ -5,6 +5,7 @@
     <ProjectReference Include="../../samples/PortableDemo.Shared/PortableDemo.Shared.csproj" />
     <ProjectReference Include="../../samples/SampleEngine/SampleEngine.csproj" ReferenceOutputAssembly="false" />
     <PackageReference Include="Avalonia.Headless" Version="12.1.4" />
+    <None Include="../../samples/Companion.Demo/Assets/keyart.jpg" Link="Assets/keyart.jpg" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="Avalonia.Skia" Version="12.1.4" />
   </ItemGroup>
   <Target Name="CopyFixture" AfterTargets="Build">

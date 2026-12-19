@@ -12,6 +12,9 @@
     <ProjectReference Include="../SampleEngine/SampleEngine.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../PortableDemo.Shared/PortableDemo.Shared.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <None Include="Assets/keyart.jpg" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
   <Target Name="CopySyntheticEngine" AfterTargets="Build">
     <ItemGroup><EngineFiles Include="../SampleEngine/bin/$(Configuration)/net8.0/SampleEngine*" /></ItemGroup>
     <Copy SourceFiles="@(EngineFiles)" DestinationFolder="$(TargetDir)Engine" />

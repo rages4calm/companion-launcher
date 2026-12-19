@@ -20,7 +20,8 @@ public sealed partial class CompanionView : UserControl
     readonly LauncherController controller;
     readonly IGameLaunchService launches;
     readonly StackPanel page = new() { Spacing = 12, Margin = new Thickness(20) };
-    readonly StackPanel rail = new() { Spacing = 10, Margin = new Thickness(16) };
+    readonly StackPanel rail = new() { Spacing = 2, Margin = new Thickness(0, 20, 0, 16) };
+    TextBlock? headerTitle;
     readonly StackPanel footer = new() { Spacing = 8, Margin = new Thickness(16) };
     readonly TextBlock status = new() { Name = "status", TextWrapping = TextWrapping.Wrap };
     readonly ComboBox profiles = new() { Name = "profiles", MinWidth = 160, HorizontalAlignment = HorizontalAlignment.Stretch };
@@ -86,6 +87,7 @@ public sealed partial class CompanionView : UserControl
         background = Brush(theme.Background, "#10121A"); surface = Brush(theme.Surface, "#1B1E2B");
         foreground = Brush(theme.Text, "#F1F2F7"); muted = Brush(theme.Muted, "#A3A8BB"); accent = Brush(theme.Accent, "#AD8DFF");
         Background = background;
+        LoadBranding();
         pages.Add("play", "Play");
         foreach (var section in controller.Definition.Options.Select(option => option.Section).Distinct().Where(section => !IsOwnSection(section))) pages.Add("section:" + section, section);
         AddExtensionPages();
@@ -97,9 +99,13 @@ public sealed partial class CompanionView : UserControl
         if (library.Count > 0) pages.Add("library", "Manual & extras");
         KeyDown += ReaderKeys;
 
-        rail.Children.Add(Text(controller.Definition.Title, 22, accent));
-        rail.Children.Add(Text("COMPANION", 12, muted));
-        foreach (var pair in pages) { var id = pair.Key; rail.Children.Add(Button(pair.Value, "nav:" + id, () => Navigate(id))); }
+        var brand = Display(controller.Definition.Title, 21, accent);
+        brand.Margin = new Thickness(20, 0, 16, 0);
+        rail.Children.Add(brand);
+        var companion = Text("C O M P A N I O N", 10, muted);
+        companion.Margin = new Thickness(21, 2, 16, 16);
+        rail.Children.Add(companion);
+        foreach (var pair in pages) { var id = pair.Key; rail.Children.Add(RailLink(pair.Value, "nav:" + id, () => Navigate(id))); }
         // The rail: pages on top, the version and "Check for updates" pinned at the bottom on every page.
         var railFooter = VersionBlock("rail");
         railFooter.Margin = new Thickness(16);
@@ -110,7 +116,8 @@ public sealed partial class CompanionView : UserControl
         railHost = host;
         Grid.SetRowSpan(host, 4); layout.Children.Add(host);
         var header = new StackPanel { Spacing = 8, Margin = new Thickness(20, 16) };
-        header.Children.Add(Text(controller.Definition.Title, 22));
+        headerTitle = Display(controller.Definition.Title, 22);
+        header.Children.Add(headerTitle);
         header.Children.Add(profiles);
         Place(header, 1, 0);
         profiles.ItemsSource = controller.Profiles.Select(profile => new ProfileItem(profile)).ToArray();
@@ -170,11 +177,8 @@ public sealed partial class CompanionView : UserControl
         LeavingPage(id);
         current = id;
         navigation.SelectedIndex = pages.Keys.ToList().IndexOf(id);
-        foreach (var button in rail.Children.OfType<Button>())
-        {
-            button.Background = button.Name == "nav:" + id ? accent : surface;
-            button.Foreground = button.Name == "nav:" + id ? background : foreground;
-        }
+        MarkRail(id);
+        if (headerTitle is not null) headerTitle.IsVisible = id != "play";   // the stage already names the game
         page.Children.Clear(); editControls.Clear(); play = resume = null; updateDetail = null; updateProgress = null;
         readerBitmap?.Dispose(); readerBitmap = null;
         if (id != "library") reading = null;
@@ -193,15 +197,34 @@ public sealed partial class CompanionView : UserControl
 
     void BuildPlay()
     {
-        page.Children.Add(Text("Ready to play", 28));
-        page.Children.Add(Text(controller.Definition.Description, 14, muted));
-        page.Children.Add(Text(controller.Profile.Title, 18, accent));
-        page.Children.Add(Text(controller.GetReadiness().Summary));
-        var actions = new WrapPanel();
-        play = Button("Play", "play", () => _ = LaunchAsync(false)); play.Background = accent; play.Foreground = background;
+        var readiness = controller.GetReadiness();
+        var foot = new StackPanel { Spacing = 6 };
+        var profile = Text(controller.Profile.Title, 17, accent);
+        profile.FontWeight = FontWeight.Bold;
+        foot.Children.Add(profile);
+        foot.Children.Add(Text(readiness.Summary));
+        var actions = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+        // One loud action that follows the state: until the game has what it needs it is "Choose …", then Play.
+        var first = readiness.Choose.Select(id => controller.Definition.Options.FirstOrDefault(option => option.Id == id)).OfType<OptionDefinition>().FirstOrDefault(option => option.Kind == OptionKind.Path);
+        if (!readiness.Ready && first is not null)
+        {
+            var choose = Button("Choose " + LowerFirst(first.Label) + "…", "play.primary-choose", async () =>
+            {
+                if (await PickForAsync(first) is not { } chosen) return;
+                CommitOption(first, OptionValue.From(chosen));
+                Navigate(current);
+            });
+            choose.Background = accent; choose.Foreground = background; choose.MinHeight = 50; choose.FontWeight = FontWeight.Bold;
+            actions.Children.Add(choose);
+        }
+        play = Button("Play", "play", () => _ = LaunchAsync(false)); play.MinHeight = 50; play.MinWidth = 180; play.FontSize = 17; play.FontWeight = FontWeight.Bold;
+        if (displayFamily is not null) play.FontFamily = displayFamily;
+        if (readiness.Ready || first is null) { play.Background = accent; play.Foreground = background; }
         actions.Children.Add(play);
-        if (controller.Definition.CanResume) { resume = Button("Resume quick save", "resume", () => _ = LaunchAsync(true)); actions.Children.Add(resume); }
-        page.Children.Add(actions);
+        if (controller.Definition.CanResume) { resume = Button("Resume quick save", "resume", () => _ = LaunchAsync(true)); resume.MinHeight = 50; actions.Children.Add(resume); }
+        foot.Children.Add(actions);
+        page.Children.Add(BuildStage(readiness, foot));
+        AddPlayChoices(readiness);
         AddPlayExtras();
         foreach (var pair in pages.Where(pair => pair.Key != "play"))
         {
@@ -212,7 +235,7 @@ public sealed partial class CompanionView : UserControl
 
     void BuildOptions(string section)
     {
-        page.Children.Add(Text(section, 26));
+        page.Children.Add(Display(section, 28));
         page.Children.Add(Text("Changes save as soon as you make them.", 14, muted));
         foreach (var option in controller.Definition.Options.Where(option => option.Section == section)) AddOptionCard(option);
     }
@@ -337,7 +360,11 @@ public sealed partial class CompanionView : UserControl
         foreach (var check in checkButtons) check.IsEnabled = !busy && updateOperation is null;
         try
         {
-            var ready = !busy && !controller.HasChanges && controller.GetReadiness().Ready;
+            var readiness = controller.GetReadiness();
+            // A choice made elsewhere (or a file that appeared) changes what the Play page asks for: redraw it.
+            if (current == "play" && string.Join("|", readiness.Choose.Where(id => controller.Definition.Options.Any(option => option.Id == id))) != playChooseKey)
+                Dispatcher.UIThread.Post(() => Navigate("play"));
+            var ready = !busy && !controller.HasChanges && readiness.Ready;
             if (play is not null) play.IsEnabled = ready;
             if (resume is not null) resume.IsEnabled = ready;
         }

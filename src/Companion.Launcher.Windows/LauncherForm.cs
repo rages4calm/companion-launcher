@@ -100,7 +100,7 @@ public sealed partial class LauncherForm : Form
         navigation.WrapContents = false;
         navigation.AutoScroll = true;
         navigation.BackColor = palette.Rail;
-        navigation.Padding = new Padding(22, 28, 14, 20);
+        navigation.Padding = new Padding(0, 28, 0, 20);   // page links run the full rail width; the brand keeps a gutter
         // The rail: pages on top, the version and "Check for updates" pinned at the bottom on every page.
         var rail = new Panel { Dock = DockStyle.Fill, BackColor = palette.Rail, Margin = Padding.Empty, Padding = Padding.Empty };
         rail.Controls.Add(navigation);
@@ -109,9 +109,13 @@ public sealed partial class LauncherForm : Form
         layout.SetRowSpan(rail, 3);
         var brand = palette.Label(controller.Definition.Title, 16, palette.Accent);
         brand.Font = LauncherPalette.Font(16, FontStyle.Bold);
-        brand.MaximumSize = new Size(170, 0);
+        brand.Font = palette.Display(16);
+        brand.MaximumSize = new Size(174, 0);
+        brand.Margin = new Padding(22, 0, 0, 4);
         navigation.Controls.Add(brand);
-        navigation.Controls.Add(palette.Label("COMPANION", 10, palette.Muted));
+        var companion = palette.Label("C O M P A N I O N", 8, palette.Muted);
+        companion.Margin = new Padding(23, 0, 0, 8);
+        navigation.Controls.Add(companion);
         navigation.Controls.Add(new Panel { Width = 170, Height = 22, Margin = Padding.Empty });
         AddNavigation("play", "Play");
         foreach (var section in sections) AddNavigation("section:" + section, section);
@@ -137,7 +141,9 @@ public sealed partial class LauncherForm : Form
         var label = palette.Label("YOUR GAME", 9, palette.Muted);
         label.Margin = Padding.Empty;
         header.Controls.Add(label, 0, 0);
+        headerTitle = label;
         var gameTitle = palette.Label(controller.Definition.Title, 14);
+        headerGame = gameTitle;
         gameTitle.Font = LauncherPalette.Font(14, FontStyle.Bold);
         gameTitle.AutoSize = false;
         gameTitle.Dock = DockStyle.Fill;
@@ -249,10 +255,8 @@ public sealed partial class LauncherForm : Form
 
     private void AddNavigation(string key, string title)
     {
-        var button = palette.Button(title, () => ShowPage(key), width: 172);
-        button.Height = 48;
-        button.Margin = new Padding(0, 0, 0, 6);
-        button.AccessibleName = title;
+        var button = new RailButton(palette, title) { Size = new Size(218, 42), Margin = new Padding(0, 0, 0, 2) };
+        button.Click += (_, _) => ShowPage(key);
         navigationButtons.Add(key, button);
         navigation.Controls.Add(button);
     }
@@ -267,6 +271,7 @@ public sealed partial class LauncherForm : Form
         foreach (var control in page.Controls.Cast<Control>().ToArray()) control.Dispose();
         page.Controls.Clear();
         playButton = resumeButton = null;
+        stage = null;
         readinessLabel = null;
         LeavingPage();
         updateDetail = null;
@@ -279,9 +284,7 @@ public sealed partial class LauncherForm : Form
         var selected = key.StartsWith("document:", StringComparison.Ordinal) ? "library" : key;
         foreach (var entry in navigationButtons)
         {
-            entry.Value.BackColor = entry.Key == selected ? palette.Surface : palette.Rail;
-            entry.Value.ForeColor = entry.Key == selected ? palette.Accent : palette.Muted;
-            entry.Value.FlatAppearance.BorderColor = entry.Key == selected ? palette.Line : palette.Rail;
+            if (entry.Value is RailButton link) link.Selected = entry.Key == selected;
         }
         try
         {
@@ -301,6 +304,14 @@ public sealed partial class LauncherForm : Form
         }
         catch (Exception error) { ShowPageError(error); }
         if (backdrop is not null) ClearBackdropBoxes(page);
+        // The Play page's stage runs edge to edge; everything under it keeps the usual gutter.
+        page.Padding = key == "play" ? new Padding(0, 0, 0, 20) : new Padding(32, 14, 28, 20);
+        // The stage already says which game this is; other pages keep the name in the header.
+        if (headerTitle is not null) headerTitle.Visible = key != "play";
+        if (headerGame is not null) headerGame.Visible = key != "play";
+        if (key == "play")
+            foreach (Control control in page.Controls)
+                if (control is not PlayStage) control.Margin = new Padding(control.Margin.Left + 32, control.Margin.Top, control.Margin.Right + 28, control.Margin.Bottom);
         ResizePage();
         page.ResumeLayout(true);
         if (reader is null) page.AutoScroll = true;
@@ -310,41 +321,86 @@ public sealed partial class LauncherForm : Form
 
     private void Heading(string title, string description)
     {
-        var heading = palette.Label(title, 25);
-        heading.Font = LauncherPalette.Font(25, FontStyle.Bold);
+        var heading = palette.Label(title, 25, palette.Title);
+        heading.Font = palette.Display(25);
         heading.Margin = new Padding(0, 0, 0, 10);
         page.Controls.Add(heading);
         if (!string.IsNullOrWhiteSpace(description)) page.Controls.Add(palette.Label(description, 11, palette.Muted));
         page.Controls.Add(new Panel { Height = 14, Margin = Padding.Empty });
     }
 
+    private Label? headerTitle, headerGame;
+    private Image? heroArt;
+    private bool heroArtLoaded;
+    private PlayStage? stage;
+
     private void BuildPlayPage()
     {
-        Heading("Ready for another adventure?", controller.Definition.Description);
-        var profileTitle = palette.Label(controller.Profile.Title, 14, palette.Accent);
-        profileTitle.Font = LauncherPalette.Font(14, FontStyle.Bold);
-        page.Controls.Add(profileTitle);
-        readinessLabel = palette.Label("", 12);
-        page.Controls.Add(readinessLabel);
-        var actions = Actions();
-        playButton = palette.Button("Play", () => Launch(false), primary: true);
+        if (!heroArtLoaded)
+        {
+            heroArtLoaded = true;
+            // Key art, or else the faint background picture games set before 0.10.0, shown at full strength here.
+            var path = controller.Definition.Theme.HeroImage ?? controller.Definition.Theme.BackgroundImage;
+            if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
+            {
+                try { using var stream = new MemoryStream(File.ReadAllBytes(path)); using var source = Image.FromStream(stream); heroArt = new Bitmap(source); }
+                catch (Exception error) when (error is OutOfMemoryException or IOException or ArgumentException or UnauthorizedAccessException) { heroArt = null; }
+            }
+        }
+        Readiness? readiness = null;
+        try { readiness = controller.GetReadiness(); } catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException) { }
+        stage = new PlayStage(palette, controller.Definition.Theme, controller.Definition.Title, controller.Definition.Description, heroArt);
+        page.Controls.Add(stage);
+        var profileTitle = palette.Label(controller.Profile.Title, 13, palette.Accent);
+        profileTitle.Font = LauncherPalette.Font(13, FontStyle.Bold);
+        profileTitle.BackColor = Color.Transparent;
+        profileTitle.Margin = new Padding(0, 0, 0, 2);
+        stage.Foot.Controls.Add(profileTitle);
+        readinessLabel = palette.Label("", 11);
+        readinessLabel.BackColor = Color.Transparent;
+        readinessLabel.Margin = new Padding(0, 0, 0, 12);
+        stage.Foot.Controls.Add(readinessLabel);
+        var actions = new FlowLayoutPanel { WrapContents = true, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, BackColor = Color.Transparent, Margin = Padding.Empty };
+        stage.Foot.Controls.Add(actions);
+        // One loud action that follows the state: until the game has what it needs it is "Choose …", then Play.
+        var first = readiness?.Choose.Select(id => controller.Definition.Options.FirstOrDefault(option => option.Id == id)).OfType<OptionDefinition>().FirstOrDefault(option => option.Kind == OptionKind.Path);
+        if (readiness is { Ready: false } && first is not null)
+        {
+            var choose = palette.Button("Choose " + LowerFirst(first.Label) + "…", () =>
+            {
+                var current = controller.Snapshot.Values.TryGetValue(first.Id, out var saved) && saved.ValueKind == System.Text.Json.JsonValueKind.String ? saved.GetString() ?? "" : "";
+                if (PickFor(first, current) is not { } chosen) return;
+                CommitOption(first, System.Text.Json.JsonSerializer.SerializeToElement(chosen));
+                if (IsHandleCreated) BeginInvoke(RebuildPage); else RebuildPage();
+            }, primary: true, width: 240);
+            choose.Name = "play.primary-choose";
+            choose.Height = 52;
+            actions.Controls.Add(choose);
+        }
+        playButton = palette.Button("Play", () => Launch(false), primary: readiness is not { Ready: false } || first is null, width: 200);
+        playButton.Height = 52;
+        playButton.Font = palette.Display(13);
         actions.Controls.Add(playButton);
         if (controller.Definition.CanResume)
         {
             resumeButton = palette.Button("Resume quick save", () => Launch(true), width: 208);
+            resumeButton.Height = 52;
             actions.Controls.Add(resumeButton);
         }
+        if (readiness is not null) AddPlayChoices(readiness);
         var profileDetails = new[]
         {
             string.IsNullOrWhiteSpace(controller.Profile.EditionId) ? null : "Edition: " + controller.Profile.EditionId,
             string.IsNullOrWhiteSpace(controller.Profile.SeedId) ? null : "Seed: " + controller.Profile.SeedId
         }.Where(value => value is not null);
-        page.Controls.Add(palette.Label(string.Join("  ·  ", profileDetails), 10, palette.Muted));
+        if (profileDetails.Any()) page.Controls.Add(palette.Label(string.Join("  ·  ", profileDetails), 10, palette.Muted));
         AddPlayExtras();
         if (sections.Count > 0)
         {
             page.Controls.Add(new Panel { Height = 20, Margin = Padding.Empty });
-            page.Controls.Add(palette.Label("Make it yours", 14));
+            var more = palette.Label("Make it yours", 15, palette.Title);
+            more.Font = palette.Display(15);
+            page.Controls.Add(more);
             foreach (var section in sections)
             {
                 var options = controller.Definition.Options.Where(option => option.Section == section).ToList();
@@ -819,6 +875,9 @@ public sealed partial class LauncherForm : Form
                 readinessLabel.Text = readiness.Summary;
                 readinessLabel.ForeColor = readiness.Ready ? palette.Success : palette.Muted;
             }
+            // A choice made elsewhere (or a file that appeared) changes what the Play page asks for: redraw it.
+            if (currentPage == "play" && string.Join("|", readiness.Choose.Where(id => controller.Definition.Options.Any(option => option.Id == id))) != playChooseKey && IsHandleCreated)
+                BeginInvoke(RebuildPage);
             var launchable = readiness.Ready && !busy && !controller.HasChanges && runningGames.Count == 0;
             if (playButton is not null) playButton.Enabled = launchable;
             if (resumeButton is not null) resumeButton.Enabled = launchable;
@@ -859,8 +918,10 @@ public sealed partial class LauncherForm : Form
         var width = Math.Max(300, page.ClientSize.Width - page.Padding.Horizontal - SystemInformation.VerticalScrollBarWidth - 2);
         foreach (Control control in page.Controls)
         {
-            if (control is Label label) label.MaximumSize = new Size(width, 0);
-            else control.Width = width;
+            var inner = currentPage == "play" && control is not PlayStage ? width - 60 : width;
+            if (control is PlayStage played) { played.Width = page.ClientSize.Width - SystemInformation.VerticalScrollBarWidth; played.Height = played.PreferredHeight(page.ClientSize.Height); }
+            else if (control is Label label) label.MaximumSize = new Size(inner, 0);
+            else control.Width = inner;
         }
         if (reader is not null) reader.Height = Math.Max(240, page.ClientSize.Height - reader.Top - page.Padding.Bottom - 4);
     }
@@ -984,6 +1045,7 @@ public sealed partial class LauncherForm : Form
             {
                 ShowPage(key);
                 if (pageError is not null) throw new InvalidOperationException("Could not render " + key + ".", pageError);
+                stage?.Settle();   // render the finished stage, not a frame of its entrance
                 PerformLayout();
                 Application.DoEvents();
                 using var bitmap = new Bitmap(Width, Height);

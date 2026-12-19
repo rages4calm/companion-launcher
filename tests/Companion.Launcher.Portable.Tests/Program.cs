@@ -1,3 +1,4 @@
+using Avalonia.Media;
 using System.Diagnostics;
 using System.Text.Json;
 using Avalonia;
@@ -23,6 +24,7 @@ internal static class Program
         AppBuilder.Configure<ProbeApp>().UseSkia().WithInterFont().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
         var output = Path.GetFullPath(args.Length == 2 && args[0] == "--output" ? args[1] : Path.Combine("build", "portable-smoke", Guid.NewGuid().ToString("N")));
         if (Directory.Exists(output)) throw new IOException("Use a fresh output directory.");
+        CompanionView.ReduceMotion = true;   // headless time does not run transitions; capture the settled stage
         Directory.CreateDirectory(output);
         var adapter = new ProbeAdapter(Path.Combine(output, "data"));
         var controller = new LauncherController(adapter);
@@ -86,12 +88,50 @@ internal static class Program
         Control<ToggleSwitch>("option:display.integer").IsChecked = true; Pump();
         Check(view.CanClose && !controller.HasChanges, "changes are already saved, so the view can close");
         window.Close();
+        checks += PlayChoicesProbe(output);
         checks += KitProbe(output);
         checks += UpdatesProbe(output);
         var result = new { passed = true, checks, platform = System.Runtime.InteropServices.RuntimeInformation.OSDescription, output, syntheticOnly = true };
         File.WriteAllText(Path.Combine(output, "verification.json"), JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true }));
         Console.WriteLine(JsonSerializer.Serialize(result)); return 0;
     }
+    /// <summary>0.9.1: the portable Play page offers Browse for what the game still needs.</summary>
+    static int PlayChoicesProbe(string output)
+    {
+        var count = 0;
+        void Check(bool condition, string name) { if (!condition) throw new Exception("FAIL: " + name); count++; }
+        var root = Path.Combine(output, "play-choices");
+        Directory.CreateDirectory(root);
+        var rom = Path.Combine(root, "synthetic.sfc");
+        File.WriteAllBytes(rom, new byte[512]);
+        // The display face is read from a font file at run time: check Avalonia really resolves it (a different width than Inter).
+        var fontFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Fonts), "bahnschrift.ttf");
+        if (File.Exists(fontFile))
+        {
+            Check(CompanionView.FontFamilyName(File.ReadAllBytes(fontFile)) == "Bahnschrift", "the family name is read from the font file");
+            var family = CompanionView.LoadFamily(fontFile) ?? throw new Exception("FAIL: font file not loaded");
+            var custom = new TextBlock { Text = "Companion Launcher WWW", FontSize = 40, FontFamily = family };
+            var plain = new TextBlock { Text = "Companion Launcher WWW", FontSize = 40 };
+            custom.Measure(Size.Infinity); plain.Measure(Size.Infinity);
+            var resolved = FontManager.Current.TryGetGlyphTypeface(new Typeface(family), out var face) ? face.FamilyName : "(none)";
+            Check(resolved == "Bahnschrift" && custom.DesiredSize.Width > 0, "the display face from a file resolves to that face, not a fallback");
+        }
+        var adapter = new ChoosingAdapter(Path.Combine(root, "data"), File.Exists(fontFile) ? fontFile : null);
+        var controller = new LauncherController(adapter);
+        var view = new CompanionView(controller, new DesktopLaunchService()) { PickPath = _ => rom };
+        var window = new Window { Width = 1120, Height = 800, Content = view };
+        window.Show(); Pump();
+        T Control<T>(string name) where T : Avalonia.Controls.Control => window.GetVisualDescendants().OfType<T>().Single(control => control.Name == name);
+        bool Has(string name) => window.GetVisualDescendants().OfType<Avalonia.Controls.Control>().Any(control => control.Name == name);
+        Check(Has("play.browse:game.rom") && !Control<Button>("play").IsEnabled, "Play page offers Browse and Play waits");
+        using (var image = window.CaptureRenderedFrame()!) image.Save(Path.Combine(output, "desktop-play-choose.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+        Control<Button>("play.browse:game.rom").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Until(() => !Has("play.browse:game.rom"));
+        Check(controller.Snapshot.Values["game.rom"].GetString() == rom && Control<Button>("play").IsEnabled, "Browse on the Play page saved the ROM and enabled Play");
+        window.Close();
+        return count;
+    }
+
     /// <summary>The portable Updates page against a local file feed: announce, notes, opt-out, install, restart offer, data untouched.</summary>
     static int UpdatesProbe(string output)
     {
@@ -298,6 +338,19 @@ sealed class ProbeAdapter(string root) : JsonGameAdapterBase(Game, Profiles2, ro
         ApplySettings(profile, state.Values, state.Revision);
         File.WriteAllText(Marker, "synthetic-ready");
     }
+}
+
+sealed class ChoosingAdapter(string root, string? font) : JsonGameAdapterBase(new GameDefinition("choosing", "Choosing Probe", "Synthetic Play-page choices with the demo's synthetic key art.", new[] {
+    OptionDefinition.FilePath("game.rom", "Game", "Game ROM", "", PathPicker.File("SNES ROMs", "sfc"), "The ROM the game reads.") },
+    Branding: new LauncherTheme("#0B1316", "#16242A", "#F2B544", "#EEF2EE", "#93A7A6")
+    {
+        HeroImage = Path.Combine(AppContext.BaseDirectory, "Assets", "keyart.jpg"), Kicker = "Synthetic demo · Recompiled", TitleColor = "#FFF1D6", DisplayFont = font
+    }), new[] { new ProfileDescriptor("original", "Original", "original") }, root)
+{
+    public override Readiness CheckReady(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values) =>
+        File.Exists(values["game.rom"].GetString() ?? "") ? new(true, "Ready.") : new(false, "Choose your ROM.") { Choose = ["game.rom"] };
+    public override LaunchPlan BuildLaunchPlan(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values, bool resume) =>
+        new(Path.Combine(AppContext.BaseDirectory, "Engine", OperatingSystem.IsWindows() ? "SampleEngine.exe" : "SampleEngine"), ProfileDirectory(profile), Array.Empty<string>());
 }
 
 sealed class UpdatableProbe(string root, UpdateSource source, string updateData, string install) : JsonGameAdapterBase(ProbeAdapter.Game, ProbeAdapter.Profiles2, root), IUpdatableGame
