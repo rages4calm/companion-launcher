@@ -120,7 +120,13 @@ public sealed partial class CompanionView
     TextBox TypedText(OptionDefinition option, string text)
     {
         var box = new TextBox { Text = text, MaxLength = 16384 };
-        box.TextChanged += (_, _) => pendingEdit = (option.Id, () => CommitOption(option, OptionValue.From(box.Text ?? "")));
+        // Only a real change is pending: the box also reports a change when it is first shown, and saving that
+        // "edit" on the next redraw printed "Saved: …" over the status line (e.g. over a tool's result).
+        box.TextChanged += (_, _) =>
+        {
+            if ((box.Text ?? "") == text) { if (pendingEdit?.Id == option.Id) pendingEdit = null; }
+            else pendingEdit = (option.Id, () => CommitOption(option, OptionValue.From(box.Text ?? "")));
+        };
         box.LostFocus += (_, _) => FlushPendingEdit();
         box.KeyDown += (_, args) => { if (args.Key == Key.Enter) { args.Handled = true; FlushPendingEdit(); } };
         return box;

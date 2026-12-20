@@ -679,35 +679,62 @@ public sealed partial class LauncherForm
     private void BuildToolsPage()
     {
         Heading("Tools", "Extra tasks this game provides.");
-        var sections = controller.Definition.Options.Select(option => option.Section).ToHashSet(StringComparer.Ordinal);
-        foreach (var tool in ((IGameTools)controller.Adapter).Tools.Where(tool => tool.Section is null || !sections.Contains(tool.Section))) AddToolCard(tool);
+        foreach (var tool in LauncherToolLayout.ForToolsPage((IGameTools)controller.Adapter, sections)) AddToolCard(tool);
         if (controller.HasChanges) page.Controls.Add(palette.Label("Some changes are not saved yet. Use tools that change game files once they are.", 10, palette.Muted));
     }
 
-    /// <summary>The tools an adapter placed on an option section's page (<see cref="LauncherTool.Section"/>).</summary>
+    /// <summary>The tools at the top of an option section's page (<see cref="LauncherTool.Section"/> without <see cref="LauncherTool.After"/>).</summary>
     private void AddSectionTools(string section)
     {
         if (controller.Adapter is not IGameTools tools) return;
-        var placed = tools.Tools.Where(tool => tool.Section == section).ToArray();
-        if (placed.Length == 0) return;
+        var placed = LauncherToolLayout.AtTop(controller.Definition, tools, section);
+        if (placed.Count == 0) return;
         foreach (var tool in placed) AddToolCard(tool);
         page.Controls.Add(new Panel { Height = 8, Margin = Padding.Empty });   /* the page's tools come first, then its settings */
     }
 
+    /// <summary>The last result of each tool, shown on its card until the launcher closes (0.15.0).</summary>
+    private readonly Dictionary<string, LauncherToolResult> toolResults = new(StringComparer.Ordinal);
+
     private void AddToolCard(LauncherTool tool)
     {
+        // The card grows to fit its title, description and last result (0.15.0; it was a fixed 92 pixels).
+        var card = new TableLayoutPanel { Name = "tool:" + tool.Id, Height = 92, ColumnCount = 2, RowCount = 3, BackColor = palette.Surface, Margin = new Padding(0, 0, 0, 10), Padding = new Padding(16, 12, 12, 12) };
+        card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        card.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
+        for (var i = 0; i < 3; i++) card.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var title = palette.Label(tool.Title, 11);
+        title.Font = LauncherPalette.Font(11, FontStyle.Bold);
+        title.Margin = new Padding(0, 0, 0, 4);
+        var description = palette.Label(tool.Description, 10, palette.Muted);
+        description.Margin = Padding.Empty;
+        toolResults.TryGetValue(tool.Id, out var result);
+        var outcome = palette.Label(result?.Message ?? "", 10, result is { Succeeded: false } ? palette.Error : palette.Success);
+        outcome.Name = "tool-result:" + tool.Id;
+        outcome.Margin = new Padding(0, 8, 0, 0);
+        outcome.Visible = result is not null;
+        card.Controls.Add(title, 0, 0);
+        card.Controls.Add(description, 0, 1);
+        card.Controls.Add(outcome, 0, 2);
+        var run = palette.Button("Open", () => StartOnUi(() => RunToolAsync(tool)), width: 130);
+        run.Name = "tool-run:" + tool.Id;
+        run.AccessibleName = tool.Title;
+        run.Enabled = toolOperation is null && runningGames.Count == 0 && !(tool.RequiresCleanDraft && controller.HasChanges);
+        run.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        card.Controls.Add(run, 1, 0);
+        card.SetRowSpan(run, 3);
+        void Fit()
         {
-            var card = new TableLayoutPanel { Name = "tool:" + tool.Id, Height = 92, ColumnCount = 2, BackColor = palette.Surface, Margin = new Padding(0, 0, 0, 10), Padding = new Padding(16, 12, 12, 12) };
-            card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            card.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
-            var words = palette.Label(tool.Title + "\n" + tool.Description, 10);
-            card.Controls.Add(words, 0, 0);
-            var run = palette.Button("Open", () => StartOnUi(() => RunToolAsync(tool)), width: 130);
-            run.Name = "tool-run:" + tool.Id;
-            run.Enabled = toolOperation is null && runningGames.Count == 0 && !(tool.RequiresCleanDraft && controller.HasChanges);
-            card.Controls.Add(run, 1, 0);
-            page.Controls.Add(card);
+            var width = Math.Max(100, card.ClientSize.Width - card.Padding.Horizontal - 150 - 8);
+            title.MaximumSize = description.MaximumSize = outcome.MaximumSize = new Size(width, 0);
+            // The label's own wrapped size: it also breaks a long path that has no spaces, which a word-break measure misses.
+            int Measure(Label label) => label.GetPreferredSize(new Size(width, 0)).Height + label.Margin.Vertical;
+            var words = Measure(title) + Measure(description) + (outcome.Visible ? Measure(outcome) : 0);
+            card.Height = Math.Max(92, Math.Max(words, run.Height) + card.Padding.Vertical + 6);
         }
+        card.SizeChanged += (_, _) => Fit();
+        Fit();
+        page.Controls.Add(card);
     }
 
     private async Task RunToolAsync(LauncherTool tool)
@@ -720,13 +747,18 @@ public sealed partial class LauncherForm
         var progress = new Progress<OperationProgress>(gate.Report);
         try
         {
-            await tool.RunAsync(new LauncherToolContext(controller.Profile, controller.Snapshot.Values, this, progress, toolOperation.Token));
+            var result = await tool.RunForResultAsync(new LauncherToolContext(controller.Profile, controller.Snapshot.Values, this, progress, toolOperation.Token));
             gate.Close();
             if (!controller.HasChanges) controller.Reload();
-            Notify(tool.Title + " finished.");
+            if (result is not null && !string.IsNullOrWhiteSpace(result.Message))
+            {
+                toolResults[tool.Id] = result;
+                Notify(result.Message, !result.Succeeded);
+            }
+            else { toolResults.Remove(tool.Id); Notify(tool.Title + " finished."); }
         }
-        catch (OperationCanceledException) { gate.Close(); Notify(tool.Title + " was cancelled."); }
-        catch (Exception error) { gate.Close(); Notify(error.Message, true); }
+        catch (OperationCanceledException) { gate.Close(); toolResults.Remove(tool.Id); Notify(tool.Title + " was cancelled."); }
+        catch (Exception error) { gate.Close(); toolResults[tool.Id] = LauncherToolResult.Failure(error.Message); Notify(error.Message, true); }
         finally
         {
             gate.Close();

@@ -52,9 +52,12 @@ public sealed partial class CompanionView
         if (controllerSession is not null) pages.Add("controller", "Controller");
         if (retro is not null) pages.Add("retroachievements", "RetroAchievements");
         if (controller.Adapter is IGameSaves) pages.Add("saves", "Saves");
-        if (controller.Adapter is IGameTools { Tools.Count: > 0 }) pages.Add("tools", "Tools");
+        if (controller.Adapter is IGameTools tools && LauncherToolLayout.ForToolsPage(tools, SectionPages()).Count > 0) pages.Add("tools", "Tools");
         AddMediaPages();
     }
+
+    /// <summary>The sections shown as a plain settings page (where placed tools appear).</summary>
+    IEnumerable<string> SectionPages() => controller.Definition.Options.Select(option => option.Section).Distinct(StringComparer.Ordinal).Where(section => !IsOwnSection(section));
 
     bool IsOwnSection(string section) => (retro is not null && section == "RetroAchievements") || IsMediaSection(section);
 
@@ -553,17 +556,31 @@ public sealed partial class CompanionView
     void BuildTools()
     {
         page.Children.Add(Text("Tools", 26));
-        foreach (var tool in ((IGameTools)controller.Adapter).Tools)
-        {
-            var words = new StackPanel { Spacing = 6 };
-            words.Children.Add(Text(tool.Title, 16));
-            words.Children.Add(Text(tool.Description, 13, muted));
-            var run = Button("Open", "tool-run:" + tool.Id, () => _ = RunToolAsync(tool));
-            run.IsEnabled = toolOperation is null && !busy && !(tool.RequiresCleanDraft && controller.HasChanges);
-            words.Children.Add(run);
-            page.Children.Add(Card(words));
-        }
+        foreach (var tool in LauncherToolLayout.ForToolsPage((IGameTools)controller.Adapter, SectionPages())) AddToolCard(tool);
         if (controller.HasChanges) page.Children.Add(Text("Some changes are not saved yet. Use tools that change game files once they are.", 12, muted));
+    }
+
+    /// <summary>The last result of each tool, shown on its card until the launcher closes (0.15.0).</summary>
+    readonly Dictionary<string, LauncherToolResult> toolResults = new(StringComparer.Ordinal);
+
+    void AddToolCard(LauncherTool tool)
+    {
+        var words = new StackPanel { Spacing = 6 };
+        words.Children.Add(Text(tool.Title, 16));
+        words.Children.Add(Text(tool.Description, 13, muted));
+        if (toolResults.TryGetValue(tool.Id, out var result))
+        {
+            var outcome = Text(result.Message, 13, result.Succeeded ? successBrush : errorBrush);
+            outcome.Name = "tool-result:" + tool.Id;
+            words.Children.Add(outcome);
+        }
+        var run = Button("Open", "tool-run:" + tool.Id, () => _ = RunToolAsync(tool));
+        run.IsEnabled = toolOperation is null && !busy && !(tool.RequiresCleanDraft && controller.HasChanges);
+        global::Avalonia.Automation.AutomationProperties.SetName(run, tool.Title);
+        words.Children.Add(run);
+        var card = Card(words);
+        card.Name = "tool:" + tool.Id;
+        page.Children.Add(card);
     }
 
     async Task RunToolAsync(LauncherTool tool)
@@ -573,13 +590,18 @@ public sealed partial class CompanionView
         var gate = new ProgressGate<OperationProgress>(value => Notify(value.Detail));
         try
         {
-            await tool.RunAsync(new LauncherToolContext(controller.Profile, controller.Snapshot.Values, TopLevel.GetTopLevel(this), new Progress<OperationProgress>(value => Dispatcher.UIThread.Post(() => gate.Report(value))), toolOperation.Token));
+            var result = await tool.RunForResultAsync(new LauncherToolContext(controller.Profile, controller.Snapshot.Values, TopLevel.GetTopLevel(this), new Progress<OperationProgress>(value => Dispatcher.UIThread.Post(() => gate.Report(value))), toolOperation.Token));
             gate.Close();
             if (!controller.HasChanges) controller.Reload();
-            Notify(tool.Title + " finished.");
+            if (result is not null && !string.IsNullOrWhiteSpace(result.Message))
+            {
+                toolResults[tool.Id] = result;
+                Notify(result.Message, !result.Succeeded);
+            }
+            else { toolResults.Remove(tool.Id); Notify(tool.Title + " finished."); }
         }
-        catch (OperationCanceledException) { gate.Close(); Notify(tool.Title + " was cancelled."); }
-        catch (Exception error) { gate.Close(); Notify(error.Message); }
+        catch (OperationCanceledException) { gate.Close(); toolResults.Remove(tool.Id); Notify(tool.Title + " was cancelled."); }
+        catch (Exception error) { gate.Close(); toolResults[tool.Id] = LauncherToolResult.Failure(error.Message); Notify(error.Message, true); }
         finally { gate.Close(); toolOperation.Dispose(); toolOperation = null; Navigate(current); }
     }
 

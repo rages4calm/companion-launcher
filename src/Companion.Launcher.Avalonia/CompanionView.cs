@@ -30,6 +30,7 @@ public sealed partial class CompanionView : UserControl
     readonly Grid layout = new() { ColumnDefinitions = new ColumnDefinitions("220,*"), RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto") };
     readonly IBrush background, surface, foreground, muted, accent;
     readonly IBrush errorBrush = new SolidColorBrush(Color.Parse("#FFA6A2"));
+    readonly IBrush successBrush = new SolidColorBrush(Color.Parse("#9EDBB3"));
     Control? railHost, compactVersion;
     readonly List<Control> editControls = new();
     Button? play, resume;
@@ -253,7 +254,20 @@ public sealed partial class CompanionView : UserControl
     {
         page.Children.Add(Display(section, 28));
         page.Children.Add(Text("Changes save as soon as you make them.", 14, muted));
-        foreach (var option in controller.Definition.Options.Where(option => option.Section == section)) AddOptionCard(option);
+        if (controller.Definition.SectionIntro(section) is { } intro)
+        {
+            var words = Text(intro, 15);
+            words.Name = "section-intro";
+            words.Margin = new Thickness(0, 4, 0, 8);
+            page.Children.Add(words);
+        }
+        var tools = controller.Adapter as IGameTools;
+        if (tools is not null) foreach (var tool in LauncherToolLayout.AtTop(controller.Definition, tools, section)) AddToolCard(tool);
+        foreach (var option in controller.Definition.Options.Where(option => option.Section == section))
+        {
+            AddOptionCard(option);
+            if (tools is not null) foreach (var tool in LauncherToolLayout.After(tools, section, option.Id)) AddToolCard(tool);
+        }
         RefreshKeyConflicts();
     }
 

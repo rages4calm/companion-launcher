@@ -32,9 +32,67 @@ public interface IUndoableExtension : IDraftExtension
 public sealed record OptionPreset(string Id, string Title, string Description, IReadOnlyDictionary<string, JsonElement> Values);
 
 /// <summary>A game-owned action shown on the Tools page, so adapters never need to reach into a shell's controls.
-/// With <paramref name="Section"/> set to an option section (e.g. "Mods"), the shell shows it at the top of that section's page, above its settings,
-/// instead of on the Tools page; a shell without section pages keeps it on Tools.</summary>
-public sealed record LauncherTool(string Id, string Title, string Description, Func<LauncherToolContext, Task> RunAsync, bool RequiresCleanDraft = true, string? Section = null);
+/// With <paramref name="Section"/> set to an option section (e.g. "Mods"), the shell shows it on that section's page
+/// instead of on the Tools page: at the top, above its settings, or right after the option named by <see cref="After"/>.
+/// A shell without section pages keeps it on Tools.
+/// <para>A tool that returns a <see cref="LauncherToolResult"/> (the second constructor) has its message shown to the
+/// player on its card and in the status line, instead of "&lt;Title&gt; finished.". Throwing still reports a failure.</para></summary>
+public sealed record LauncherTool(string Id, string Title, string Description, Func<LauncherToolContext, Task> RunAsync, bool RequiresCleanDraft = true, string? Section = null)
+{
+    /// <summary>A tool that says how it went: its result's message is shown to the player (0.15.0).</summary>
+    public LauncherTool(string Id, string Title, string Description, Func<LauncherToolContext, Task<LauncherToolResult>> RunAsync, bool RequiresCleanDraft = true, string? Section = null)
+        : this(Id, Title, Description, (Func<LauncherToolContext, Task>)RunAsync, RequiresCleanDraft, Section) { }
+
+    /// <summary>
+    /// With <see cref="Section"/> set: the id of an option in that section; the tool's card goes right after that option
+    /// (several tools after one option keep their order). Null, or an id not on that page, puts it at the top (0.15.0).
+    /// </summary>
+    public string? After { get; init; }
+
+    /// <summary>Runs the tool and returns its result, or null when it returns none (a plain <c>Task</c>).</summary>
+    public async Task<LauncherToolResult?> RunForResultAsync(LauncherToolContext context)
+    {
+        var task = RunAsync(context);
+        await task.ConfigureAwait(true);
+        return task is Task<LauncherToolResult> typed ? typed.Result : null;
+    }
+}
+
+/// <summary>How a tool went, in words for the player, e.g. "Installed to C:\ProgramData\Archipelago\custom_worlds".</summary>
+public sealed record LauncherToolResult(bool Succeeded, string Message)
+{
+    public static LauncherToolResult Success(string message) => new(true, message);
+    public static LauncherToolResult Failure(string message) => new(false, message);
+}
+
+/// <summary>
+/// Which tools go where: those placed on a section page (<see cref="LauncherTool.Section"/> naming one of the game's
+/// option sections) and those left for the Tools page. Both shells use it, so they always agree.
+/// </summary>
+public static class LauncherToolLayout
+{
+    /// <summary>
+    /// The tools for the Tools page: those with no section, or whose section has no settings page in this shell
+    /// (<paramref name="sectionPages"/>: the sections shown as a plain settings page, not the Music, Language or
+    /// RetroAchievements pages, which have their own layout).
+    /// </summary>
+    public static IReadOnlyList<LauncherTool> ForToolsPage(IGameTools tools, IEnumerable<string> sectionPages)
+    {
+        var pages = sectionPages.ToHashSet(StringComparer.Ordinal);
+        return tools.Tools.Where(tool => tool.Section is null || !pages.Contains(tool.Section)).ToArray();
+    }
+
+    /// <summary>The tools at the top of <paramref name="section"/>'s page: no <see cref="LauncherTool.After"/>, or one not on the page.</summary>
+    public static IReadOnlyList<LauncherTool> AtTop(GameDefinition definition, IGameTools tools, string section)
+    {
+        var here = definition.Options.Where(option => option.Section == section).Select(option => option.Id).ToHashSet(StringComparer.Ordinal);
+        return tools.Tools.Where(tool => tool.Section == section && (tool.After is null || !here.Contains(tool.After))).ToArray();
+    }
+
+    /// <summary>The tools right after option <paramref name="optionId"/> on <paramref name="section"/>'s page.</summary>
+    public static IReadOnlyList<LauncherTool> After(IGameTools tools, string section, string optionId) =>
+        tools.Tools.Where(tool => tool.Section == section && tool.After == optionId).ToArray();
+}
 
 /// <summary>What a tool receives. <see cref="Owner"/> is the host window handle object (a Form or an Avalonia TopLevel) or null.</summary>
 public sealed record LauncherToolContext(ProfileDescriptor Profile, IReadOnlyDictionary<string, JsonElement> Values, object? Owner, IProgress<OperationProgress>? Progress, CancellationToken CancellationToken);

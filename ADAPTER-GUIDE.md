@@ -516,13 +516,59 @@ public ControllerRuntimeFeatures RuntimeFeatures => new(Vibration: false, StickS
   before each Play (keeping `KeepBackups` automatic snapshots), and the Saves page backs
   up and restores on demand. Restore first backs up what it replaces.
 - `IGameTools`: game-owned actions (soundtrack import, language packs, save copies, edition
-  rebuilds) on a Tools page, so adapters never reach into a shell's controls.
+  rebuilds) on a Tools page, so adapters never reach into a shell's controls. See 8a for results,
+  placing tools on a section's page, and section intros.
 - `IGamePresets`: named option sets (Classic, Enhanced) saved in one step, undone in one step.
 - `IGameDiagnostics`: the folder with logs or crash reports. After a non-zero exit the Play
   page shows the exit code and that folder.
 - `RomIdentity.Compute/Verify`: copier-header handling, CRC32/MD5/SHA-1/SHA-256 and a
   refusal of zip, 7-Zip, RAR and gzip archives before hashing. Use it for setup validation and for
   `RaGameReference.Hash`.
+
+## 8a. Tool results, placement and section intros (0.15.0)
+
+A section's page can explain itself, hold its own tools where they belong, and show what each tool did:
+
+```csharp
+// The game definition: a paragraph at the top of the "Archipelago" page (line breaks are kept).
+Definition = new GameDefinition(id, title, description, options)
+{
+    SectionIntros = new Dictionary<string, string>
+    {
+        ["Archipelago"] = "1. Install the world into Archipelago.\n2. Save your player file and generate a room.\n3. Fill in the room below, test it, then press Play.",
+    },
+};
+
+public IReadOnlyList<LauncherTool> Tools => new[]
+{
+    // Top of the section page (no After):
+    new LauncherTool("ap-install", "Install into Archipelago", "Adds this game to your Archipelago install.", InstallAsync, RequiresCleanDraft: false, Section: "Archipelago"),
+    // Right after the "ap.password" option's row:
+    new LauncherTool("ap-test", "Test the connection", "Tries the room now.", TestAsync, RequiresCleanDraft: false, Section: "Archipelago") { After = "ap.password" },
+};
+
+private async Task<LauncherToolResult> InstallAsync(LauncherToolContext context)
+{
+    var target = await Task.Run(() => Install(...), context.CancellationToken);
+    return LauncherToolResult.Success("Installed to " + target);
+}
+
+private async Task<LauncherToolResult> TestAsync(LauncherToolContext context) =>
+    await Connect(...) is { } problem ? LauncherToolResult.Failure("Could not connect: " + problem) : LauncherToolResult.Success("Connected to the room.");
+```
+
+- **Results:** a tool that returns `Task<LauncherToolResult>` (the second `LauncherTool` constructor; method
+  groups and async lambdas both pick it) has its message shown **on its card**, green for success and red for
+  failure, and in the status line, instead of "<Title> finished.". Each card keeps its last result while the launcher
+  is open. A tool returning a plain `Task` still says "finished."; a thrown exception still shows as a failure (and
+  now on the card too); cancelling clears the card. No message box is needed.
+- **Placement:** `Section` puts a tool on that section's page; `After = "<option id>"` puts it right after that
+  option's row (several tools after one option keep their order). Without `After`, or with an option that is not on
+  that page, it goes at the top, under the intro. A tool whose section has no settings page (Music, Language,
+  RetroAchievements, or a name with no options) stays on the Tools page, and the Tools page only appears when it has
+  tools to show.
+- **Cards fit their text:** a long description or result makes the card taller; nothing is cut off.
+- `LauncherToolLayout` (Core) decides all of this for both shells, so the Windows and Avalonia pages always agree.
 
 ## Existing projects: deliberate migration later
 
@@ -543,7 +589,7 @@ What they add on top of 0.2.0, and where it lands now:
 - **Settings.** Lagoon's native INI editor maps onto `IniDocument` plus `NativeFileStore`.
   Its edition chooser, X68000 setup and save-copy tools stay game code, exposed as tools.
 
-A migration should bump the pins to 0.14.0 in a branch of that game, build against copied
+A migration should bump the pins to 0.15.0 in a branch of that game, build against copied
 fixtures, prove that settings, save and token paths are unchanged, and replace the released
 launcher only when the owner asks.
 

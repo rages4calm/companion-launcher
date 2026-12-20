@@ -95,6 +95,7 @@ internal static class Program
         checks += PlayChoicesProbe(output);
         checks += PadProbe(output);
         checks += AndroidInputProbe(output);
+        checks += SectionToolsProbe(output);
         checks += KeyProbe(output);
         checks += JukeboxProbe(output);
         checks += KitProbe(output);
@@ -275,6 +276,71 @@ internal static class Program
         window.Close();
         view.Shutdown();
         return count;
+    }
+
+    /// <summary>0.15.0: a section's intro, tools placed within it, and tools that report their own result.</summary>
+    static int SectionToolsProbe(string output)
+    {
+        var count = 0;
+        void Check(bool condition, string name) { if (!condition) throw new Exception("FAIL: " + name); count++; }
+        var adapter = new SectionToolsAdapter(Path.Combine(output, "section-tools"));
+        var view = new CompanionView(new LauncherController(adapter), new DesktopLaunchService(), null, new SimulatedControllerBackend());
+        var window = new Window { Width = 1120, Height = 900, Content = view };
+        window.Show(); Pump();
+        T Find<T>(string name) where T : Control => view.GetVisualDescendants().OfType<T>().Single(control => control.Name == name);
+        bool Has(string name) => view.GetVisualDescendants().OfType<Control>().Any(control => control.Name == name);
+        view.Navigate("tools"); Pump();
+        Check(Has("tool:loose") && !Has("tool:install") && !Has("tool:test"), "the Tools page lists only the tools not placed in a section");
+        view.Navigate("section:Multiworld"); Pump();
+        var intro = Find<TextBlock>("section-intro");
+        var children = ((Panel)intro.Parent!).Children.ToList();
+        int At(string name) => children.FindIndex(child => child.Name == name || child.GetVisualDescendants().OfType<Control>().Any(inner => inner.Name == name));
+        Check(intro.Text!.StartsWith("1. Install", StringComparison.Ordinal) && At("section-intro") < At("tool:install") && At("tool:install") < At("tool:long"),
+            "the intro comes first, then the top tools in order");
+        Check(At("tool:test") == At("option:mw.host") + 1, "\"Test the connection\" is right after the Server option");
+        Check(Find<Control>("tool:long").Bounds.Height > Find<Control>("tool:install").Bounds.Height, "a long description makes its card taller");
+        Find<Button>("tool-run:install").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        for (var i = 0; i < 1000 && !Has("tool-result:install"); i++) { Thread.Sleep(10); Pump(); }
+        Check(Has("tool-result:install") && Find<TextBlock>("tool-result:install").Text == "Installed to " + adapter.InstallTarget, "the tool's own result is on its card");
+        Find<Button>("tool-run:test").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        for (var i = 0; i < 1000 && !Has("tool-result:test"); i++) { Thread.Sleep(10); Pump(); }
+        Check(Has("tool-result:test") && Find<TextBlock>("tool-result:test").Text == "Could not connect: wrong password"
+            && !Equals(Find<TextBlock>("tool-result:test").Foreground, Find<TextBlock>("tool-result:install").Foreground), "a failure shows, in its own colour, and the earlier result stays");
+        Check(view.GetVisualDescendants().OfType<TextBlock>().Any(block => block.Text == "Could not connect: wrong password" && block.Name != "tool-result:test"),
+            "the status line keeps the result (a text box that nobody edited is not \"saved\" over it)");
+        using (var image = window.CaptureRenderedFrame()!) image.Save(Path.Combine(output, "section-tools.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+        window.Close();
+        view.Shutdown();
+        return count;
+    }
+
+    /// <summary>0.15.0 fixture: a "Multiworld" section with an intro and placed tools that report results. Synthetic only.</summary>
+    sealed class SectionToolsAdapter(string dataRoot) : JsonGameAdapterBase(
+        new GameDefinition("section-tools", "Section Tools Probe", "Synthetic.", new[]
+        {
+            new OptionDefinition("mw.slot", "Multiworld", "Slot name", OptionKind.Text, OptionValue.From("Player"), "Your name in the room."),
+            new OptionDefinition("mw.host", "Multiworld", "Server", OptionKind.Text, OptionValue.From("localhost"), "The room's address."),
+            new OptionDefinition("mw.password", "Multiworld", "Password", OptionKind.Text, OptionValue.From(""), "Leave empty if the room has none."),
+        }) { SectionIntros = new Dictionary<string, string> { ["Multiworld"] = "1. Install the world.\n2. Save your player file.\n3. Test the connection, then press Play." } },
+        new[] { new ProfileDescriptor("original", "Original", "original") }, dataRoot), IGameTools
+    {
+        public string InstallTarget => Path.Combine(DataRoot, "custom_worlds");
+        public IReadOnlyList<LauncherTool> Tools => new[]
+        {
+            new LauncherTool("install", "Install the world", "Copies the world file.", Install, RequiresCleanDraft: false, Section: "Multiworld"),
+            new LauncherTool("long", "Explain everything", "This tool has a long description. " + string.Concat(Enumerable.Repeat("It keeps going, so the card has to grow to show every word of it. ", 8)),
+                _ => Task.FromResult(LauncherToolResult.Success("Explained.")), RequiresCleanDraft: false, Section: "Multiworld"),
+            new LauncherTool("test", "Test the connection", "Tries the room now.", async _ => { await Task.Yield(); return LauncherToolResult.Failure("Could not connect: wrong password"); },
+                RequiresCleanDraft: false, Section: "Multiworld") { After = "mw.host" },
+            new LauncherTool("loose", "Loose tool", "No section, no result.", _ => Task.CompletedTask),
+        };
+        async Task<LauncherToolResult> Install(LauncherToolContext context)
+        {
+            await Task.Run(() => { Directory.CreateDirectory(InstallTarget); File.WriteAllText(Path.Combine(InstallTarget, "synthetic.world"), "synthetic"); }, context.CancellationToken);
+            return LauncherToolResult.Success("Installed to " + InstallTarget);
+        }
+        public override Readiness CheckReady(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values) => new(false, "Synthetic probe.");
+        public override LaunchPlan BuildLaunchPlan(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values, bool resume) => new("none", ProfileDirectory(profile), Array.Empty<string>());
     }
 
     sealed class RecordingSounds : IUiSoundOutput

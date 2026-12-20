@@ -114,6 +114,15 @@ public sealed record GameDefinition(
     bool HasSetup = false, bool HasAchievements = false, bool CanResume = false, LauncherTheme? Branding = null)
 {
     public LauncherTheme Theme => Branding ?? LauncherTheme.Default;
+
+    /// <summary>
+    /// A short paragraph shown at the top of a section's page, above its tools and settings, keyed by section name
+    /// (e.g. ["Archipelago"] = "1. Install … 2. Save your player file …"). Line breaks are kept (0.15.0).
+    /// </summary>
+    public IReadOnlyDictionary<string, string> SectionIntros { get; init; } = new Dictionary<string, string>(StringComparer.Ordinal);
+
+    /// <summary>The intro for <paramref name="section"/>, or null.</summary>
+    public string? SectionIntro(string section) => SectionIntros.TryGetValue(section, out var intro) && !string.IsNullOrWhiteSpace(intro) ? intro.Trim() : null;
 }
 
 /// <summary>Optional: the version the launcher shows at all times (sidebar and window title), so

@@ -141,6 +141,7 @@ internal static class Program
             results.Add(KeyBindings(Path.Combine(data, "keys"), output));
             results.Add(ManyPages(Path.Combine(data, "many"), output));
             results.Add(JukeboxPage(Path.Combine(data, "jukebox"), output));
+            results.Add(SectionToolsPage(Path.Combine(data, "section-tools"), output));
             results.Add(BackdropPage(Path.Combine(data, "backdrop"), output));
             results.Add(UpdatesPage(Path.Combine(data, "updates"), output));
             results.AddRange(KitPages(Path.Combine(data, "kit"), output));
@@ -348,6 +349,54 @@ internal static class Program
         Capture(form, Path.Combine(output, "many-pages.png"));
         form.Hide();
         return new { name = "many-pages", passed = true };
+    }
+
+    /// <summary>0.15.0: a section's intro, tools placed within it, cards that fit their text, and tools that report results.</summary>
+    private static object SectionToolsPage(string root, string output)
+    {
+        Directory.CreateDirectory(root);
+        var adapter = new SectionToolsAdapter(root);
+        using var form = new LauncherForm(new LauncherController(adapter)) { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-32000, -32000), Width = 1100, Height = 900 };
+        form.Show();
+        Application.DoEvents();
+        Navigation(form, "Tools").PerformClick();
+        Application.DoEvents();
+        Require(Descendants(form).Any(control => control.Name == "tool:loose") && !Descendants(form).Any(control => control.Name is "tool:install" or "tool:test"),
+            "The Tools page should list only the tools that are not placed in a section.");
+        Navigation(form, "Multiworld").PerformClick();
+        Application.DoEvents();
+        var shown = Descendants(form).Where(control => control.Parent?.Name == "page" || control.Parent is FlowLayoutPanel).Select(control => control.Name).Where(name => name.Length > 0).ToList();
+        int At(string name) { var index = shown.IndexOf(name); Require(index >= 0, $"\"{name}\" is not on the Multiworld page."); return index; }
+        Require(At("section-intro") < At("tool:install") && At("tool:install") < At("tool:long"), "The intro and the top tools do not come first, in order.");
+        var intro = Descendants(form).OfType<Label>().Single(label => label.Name == "section-intro");
+        Require(intro.Text.StartsWith("1. Install", StringComparison.Ordinal) && intro.Text.Contains('\n'), "The section intro lost its text or line breaks.");
+        var testCard = Descendants(form).Single(control => control.Name == "tool:test");
+        Control hostRow = Descendants(form).Single(control => control.Name == "option:mw.host");
+        while (hostRow.Parent is { } up && up != testCard.Parent) hostRow = up;
+        var rows = testCard.Parent!.Controls.Cast<Control>().ToList();
+        Require(rows.IndexOf(testCard) == rows.IndexOf(hostRow) + 1, "\"Test the connection\" is not right after the Server option.");
+        var longCard = Descendants(form).Single(control => control.Name == "tool:long");
+        var longText = Descendants(longCard).OfType<Label>().Single(label => label.Text.StartsWith("This tool", StringComparison.Ordinal));
+        Require(longCard.Height >= 92 && longText.Bottom <= longCard.ClientSize.Height - 4 && longCard.Height > Descendants(form).Single(control => control.Name == "tool:install").Height,
+            "The tool card with a long description does not grow to fit it.");
+        Descendants(form).OfType<Button>().Single(button => button.Name == "tool-run:install").PerformClick();
+        PumpUntil(() => VisibleStatus(form, "Installed to"), "The install tool's own result is not shown.");
+        var installed = Descendants(form).OfType<Label>().Single(label => label.Name == "tool-result:install");
+        Require(installed.Visible && installed.Text == "Installed to " + adapter.InstallTarget && !VisibleStatus(form, "finished."), "The result is not on the tool's card (or \"finished.\" replaced it).");
+        Descendants(form).OfType<Button>().Single(button => button.Name == "tool-run:test").PerformClick();
+        PumpUntil(() => VisibleStatus(form, "wrong password"), "A failed result is not shown.");
+        var failed = Descendants(form).OfType<Label>().Single(label => label.Name == "tool-result:test");
+        Require(failed.Visible && failed.ForeColor != installed.ForeColor && Descendants(form).OfType<Label>().Single(label => label.Name == "tool-result:install").Visible,
+            "A failure is not shown as one, or the earlier result was lost.");
+        foreach (var card in Descendants(form).Where(control => control.Name.StartsWith("tool:", StringComparison.Ordinal)))
+            foreach (var label in Descendants(card).OfType<Label>().Where(label => label.Visible))
+                Require(label.Bottom <= card.ClientSize.Height - card.Padding.Bottom + 2 && label.Right <= card.ClientSize.Width, $"\"{label.Text[..Math.Min(30, label.Text.Length)]}\" is cut off on {card.Name}.");
+        Capture(form, Path.Combine(output, "section-tools.png"));
+        Navigation(form, "Tools").PerformClick();
+        Descendants(form).OfType<Button>().Single(button => button.Name == "tool-run:loose").PerformClick();
+        PumpUntil(() => VisibleStatus(form, "Loose tool finished."), "A tool without a result no longer says it finished.");
+        form.Hide();
+        return new { name = "section-tools", passed = true };
     }
 
     /// <summary>0.13.0: the Jukebox page plays the synthetic engine's tone stream (no music, no SDL: a test output).</summary>
@@ -1075,4 +1124,33 @@ internal sealed class TestPcmOutput : IPcmStreamOutput
     public void Put(ReadOnlySpan<byte> pcm) { lock (gate) { Hear(); queued += pcm.Length; total += pcm.Length; } }
     public void Clear() { lock (gate) { Hear(); queued = 0; } }
     public void Dispose() { }
+}
+
+/// <summary>0.15.0 fixture: a "Multiworld" section with an intro and placed tools that report results. Synthetic only.</summary>
+internal sealed class SectionToolsAdapter(string dataRoot) : JsonGameAdapterBase(
+    new GameDefinition("section-tools", "Section Tools Probe", "Synthetic.", new[]
+    {
+        new OptionDefinition("mw.slot", "Multiworld", "Slot name", OptionKind.Text, OptionValue.From("Player"), "Your name in the room."),
+        new OptionDefinition("mw.host", "Multiworld", "Server", OptionKind.Text, OptionValue.From("localhost"), "The room's address."),
+        new OptionDefinition("mw.password", "Multiworld", "Password", OptionKind.Text, OptionValue.From(""), "Leave empty if the room has none."),
+    }) { SectionIntros = new Dictionary<string, string> { ["Multiworld"] = "1. Install the world.\n2. Save your player file.\n3. Test the connection, then press Play." } },
+    new[] { new ProfileDescriptor("original", "Original", "original") }, dataRoot), IGameTools
+{
+    public string InstallTarget => Path.Combine(DataRoot, "custom_worlds");
+    public IReadOnlyList<LauncherTool> Tools => new[]
+    {
+        new LauncherTool("install", "Install the world", "Copies the world file.", Install, RequiresCleanDraft: false, Section: "Multiworld"),
+        new LauncherTool("long", "Explain everything", "This tool has a long description. " + string.Concat(Enumerable.Repeat("It keeps going, so the card has to grow to show every word of it. ", 8)),
+            _ => Task.FromResult(LauncherToolResult.Success("Explained.")), RequiresCleanDraft: false, Section: "Multiworld"),
+        new LauncherTool("test", "Test the connection", "Tries the room now.", async _ => { await Task.Yield(); return LauncherToolResult.Failure("Could not connect: wrong password"); },
+            RequiresCleanDraft: false, Section: "Multiworld") { After = "mw.host" },
+        new LauncherTool("loose", "Loose tool", "No section, no result.", _ => Task.CompletedTask),
+    };
+    private async Task<LauncherToolResult> Install(LauncherToolContext context)
+    {
+        await Task.Run(() => { Directory.CreateDirectory(InstallTarget); File.WriteAllText(Path.Combine(InstallTarget, "synthetic.world"), "synthetic"); }, context.CancellationToken);
+        return LauncherToolResult.Success("Installed to " + InstallTarget);
+    }
+    public override Readiness CheckReady(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values) => new(false, "Synthetic probe.");
+    public override LaunchPlan BuildLaunchPlan(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values, bool resume) => new("none", ProfileDirectory(profile), Array.Empty<string>());
 }

@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.15.0
+
+Asked for by the Breath of Fire Archipelago page: tools that say how they went, and section pages that explain
+themselves.
+- **Tool results.** A tool can return a `LauncherToolResult` (`Success(message)` / `Failure(message)`), through a new
+  `LauncherTool` constructor taking `Func<LauncherToolContext, Task<LauncherToolResult>>`. Its message is shown on the
+  tool's card (green or red) and in the status line, instead of "<Title> finished.". The card keeps its last result
+  while the launcher is open; an exception is now shown on the card too. Existing tools are unchanged.
+- **Section intros.** `GameDefinition.SectionIntros` puts a paragraph (line breaks kept) at the top of a section's
+  page, above its tools and settings.
+- **Tool placement.** `LauncherTool.After = "<option id>"` puts a section tool right after that option's row instead
+  of at the top. `LauncherToolLayout` (Core) decides placement for both shells.
+- **Cards fit their text** in the Windows shell (they were a fixed height, so a long description or path was cut off).
+- **Fixes:**
+  - The Avalonia shell now shows section tools on their section's page; it listed them all on the Tools page.
+  - A tool placed in the Music, Language or RetroAchievements section was shown nowhere; it now stays on the Tools
+    page, and the Tools page only appears when it has something to show.
+  - Avalonia: a text box nobody edited no longer "saves" itself when the page redraws, which printed
+    "Saved: <option>." over the status line (for example over a tool's result).
+
 ## 0.14.0
 
 - **Android: controllers and interface sounds.** The Android host has no SDL3, so it now uses Android's own APIs:

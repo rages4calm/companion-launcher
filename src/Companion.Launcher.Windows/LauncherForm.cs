@@ -124,7 +124,7 @@ public sealed partial class LauncherForm : Form
         if (controller.Adapter is Companion.Launcher.Languages.ILanguageGame) AddNavigation("language", "Language");
         if (controller.Definition.HasAchievements) AddNavigation("achievements", "Achievements");
         if (controller.Adapter is IGameSaves) AddNavigation("saves", "Saves");
-        if (controller.Adapter is IGameTools { Tools.Count: > 0 }) AddNavigation("tools", "Tools");
+        if (controller.Adapter is IGameTools gameTools && LauncherToolLayout.ForToolsPage(gameTools, sections).Count > 0) AddNavigation("tools", "Tools");
         if (controller.Definition.HasSetup) AddNavigation("setup", "Game setup");
         try { library = controller.ReadLibrary(); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException) { library = Array.Empty<LibraryDocument>(); }
@@ -441,8 +441,19 @@ public sealed partial class LauncherForm : Form
     private void BuildOptionsPage(string section)
     {
         Heading(section, "Changes save as soon as you make them.");
+        if (controller.Definition.SectionIntro(section) is { } intro)
+        {
+            var words = palette.Label(intro, 11);
+            words.Name = "section-intro";
+            words.Margin = new Padding(0, 0, 0, 16);
+            page.Controls.Add(words);
+        }
         AddSectionTools(section);
-        foreach (var option in controller.Definition.Options.Where(option => option.Section == section)) AddOptionControl(option);
+        foreach (var option in controller.Definition.Options.Where(option => option.Section == section))
+        {
+            AddOptionControl(option);
+            if (controller.Adapter is IGameTools tools) foreach (var tool in LauncherToolLayout.After(tools, section, option.Id)) AddToolCard(tool);
+        }
         RefreshKeyConflicts();
     }
 
