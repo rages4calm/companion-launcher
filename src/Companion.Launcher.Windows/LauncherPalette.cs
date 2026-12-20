@@ -142,9 +142,11 @@ internal sealed class CompanionButton : Button
         e.Graphics.Clear(!Enabled ? DisabledBackground : hover ? FlatAppearance.MouseOverBackColor : BackColor);
         using var pen = new Pen(Enabled ? FlatAppearance.BorderColor : DisabledBorder);
         e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
-        TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle,
+        var left = TextAlign is ContentAlignment.MiddleLeft or ContentAlignment.TopLeft or ContentAlignment.BottomLeft;
+        var area = new Rectangle(Padding.Left, 0, Math.Max(0, Width - Padding.Horizontal), Height);
+        TextRenderer.DrawText(e.Graphics, Text, Font, left ? area : ClientRectangle,
             Enabled ? ForeColor : DisabledText,
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            (left ? TextFormatFlags.Left : TextFormatFlags.HorizontalCenter) | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         if (Focused) ControlPaint.DrawFocusRectangle(e.Graphics, new Rectangle(4, 4, Width - 8, Height - 8), ForeColor, BackColor);
     }
 }

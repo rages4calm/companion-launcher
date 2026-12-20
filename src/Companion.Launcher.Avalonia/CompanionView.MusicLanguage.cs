@@ -25,6 +25,7 @@ public sealed partial class CompanionView
     void AddMediaPages()
     {
         if (controller.Adapter is IMusicPackGame) pages.Add("music", "Music");
+        if (JukeboxGame is not null) pages.Add("jukebox", "Jukebox");
         if (controller.Adapter is ILanguageGame) pages.Add("language", "Language");
     }
 

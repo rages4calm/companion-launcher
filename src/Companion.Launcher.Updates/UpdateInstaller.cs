@@ -44,10 +44,54 @@ public sealed class UpdateMigrationContext
         if (package.Contains(relative) && !replacePackaged) return false;
         step?.Invoke("carry:" + relative);
         Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-        File.Copy(source, destination, overwrite: package.Contains(relative));
-        carried.Add(relative);
+        File.Copy(source, destination, overwrite: true);   // the new folder holds only the package and what was carried
+        if (!carried.Contains(relative, StringComparer.OrdinalIgnoreCase)) carried.Add(relative);
         return true;
     }
+
+    /// <summary>
+    /// Carries every file of the old install that its package did not ship: the player's own files and folders (a
+    /// diagnostics folder, screenshots, a portable settings file), whatever they are called (0.13.0). The old install's
+    /// package list (<c>.companion-package.json</c>) says which files were shipped. A folder unzipped by hand has no
+    /// list, so there program files (.exe, .dll, .pdb, .so, .dylib, .deps.json, .runtimeconfig.json) are left behind
+    /// as the old version's. Files the new package ships are never replaced here. Returns the number of files carried.
+    /// </summary>
+    public int CarryPlayerFiles()
+    {
+        var shipped = ReadPackageList(PreviousInstall);
+        var count = 0;
+        void Visit(DirectoryInfo directory, string path)
+        {
+            foreach (var entry in directory.EnumerateFileSystemInfos())
+            {
+                if ((entry.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                var child = path.Length == 0 ? entry.Name : path + "/" + entry.Name;
+                if (entry is DirectoryInfo sub) { Visit(sub, child); continue; }
+                if (path.Length == 0 && (entry.Name.StartsWith(".companion-", StringComparison.OrdinalIgnoreCase) || entry.Name == UpdateInstaller.PointerName)) continue;
+                if (package.Contains(child)) continue;
+                if (shipped is not null ? shipped.Contains(child) : LooksLikeProgramFile(entry.Name)) continue;
+                if (CarryFile(child)) count++;
+            }
+        }
+        Visit(new DirectoryInfo(PreviousInstall), "");
+        return count;
+    }
+
+    private static HashSet<string>? ReadPackageList(string install)
+    {
+        try
+        {
+            var list = JsonSerializer.Deserialize<UpdateInstaller.PackageManifest>(File.ReadAllText(Path.Combine(install, UpdateInstaller.ManifestName)),
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            return list?.Files is { Count: > 0 } files ? new HashSet<string>(files, OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal) : null;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { return null; }
+    }
+
+    private static bool LooksLikeProgramFile(string name) =>
+        Path.GetExtension(name).ToLowerInvariant() is ".exe" or ".dll" or ".pdb" or ".so" or ".dylib"
+        || name.EndsWith(".deps.json", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".runtimeconfig.json", StringComparison.OrdinalIgnoreCase)
+        || name.Contains(".so.", StringComparison.Ordinal);
 
     /// <summary>Copies a folder tree (links are skipped, never followed). Returns the number of files copied.</summary>
     public int CarryDirectory(string relative, bool replacePackaged = false)
@@ -173,7 +217,26 @@ public static class UpdateInstaller
     }
 
     /// <summary>
-    /// Installs a verified package beside the current install as <c>v&lt;version&gt;</c>, runs the game's migration
+    /// The new version's folder, named after the current one (0.13.0): its version swapped for the new one when the name
+    /// holds it ("v1.0.0" → "v1.2.0", "game-1.0.0-windows-x64" → "game-1.2.0-windows-x64"), otherwise the name with the
+    /// new version added ("My Game" → "My Game v1.2.0"), so the player still recognises it beside the old one.
+    /// </summary>
+    public static string FolderNameFor(string installDirectory, SemanticVersion? current, SemanticVersion next)
+    {
+        var name = Path.GetFileName(Path.GetFullPath(installDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        if (current is not null)
+        {
+            var old = current.ToString();
+            var at = name.LastIndexOf(old, StringComparison.OrdinalIgnoreCase);
+            var digitBefore = at > 0 && char.IsDigit(name[at - 1]);
+            var digitAfter = at >= 0 && at + old.Length < name.Length && char.IsDigit(name[at + old.Length]);
+            if (at >= 0 && !digitBefore && !digitAfter) return name[..at] + next + name[(at + old.Length)..];
+        }
+        return name.Length == 0 ? "v" + next : name + " v" + next;
+    }
+
+    /// <summary>
+    /// Installs a verified package beside the current install (named by <see cref="FolderNameFor"/>), runs the game's migration
     /// hook, then switches the pointer. Any failure before the switch completes removes the new folder and restores
     /// the pointer, leaving the current install exactly as it was. The user data folder is never written.
     /// </summary>
@@ -184,13 +247,14 @@ public static class UpdateInstaller
         var source = game.UpdateSource;
         var oldDir = Path.GetFullPath(game.InstallDirectory).TrimEnd(Path.DirectorySeparatorChar);
         var parent = Path.GetDirectoryName(oldDir) ?? throw new UpdateException("The launcher cannot update itself from a drive's root folder.");
-        var target = Path.Combine(parent, release.FolderName);
+        var previousVersion = SemanticVersion.TryParse(game.CurrentVersion, out var parsed) ? parsed : null;
+        var folderName = FolderNameFor(oldDir, previousVersion, release.Version);
+        var target = Path.Combine(parent, folderName);
         if (string.Equals(target, oldDir, PathComparison)) throw new UpdateException("This version is already installed here.");
         if (Directory.Exists(target) || File.Exists(target))
-            throw new UpdateException($"A folder named {release.FolderName} already exists next to this install. Rename or remove it, then try again.");
+            throw new UpdateException($"A folder named {folderName} already exists next to this install. Rename or remove it, then try again.");
         if (!UpdatePaths.IsInside(workDirectory, parent)) throw new UpdateException("Internal error: the update work folder must sit beside the install.");
         if (UpdatePaths.IsInside(game.UpdateDataDirectory, oldDir)) throw new UpdateException("Updates need a user data folder outside the install.");
-        var previousVersion = SemanticVersion.TryParse(game.CurrentVersion, out var parsed) ? parsed : null;
 
         progress?.Report(new("Unpacking", 0, 1));
         options.Step?.Invoke("unpack");
@@ -210,13 +274,14 @@ public static class UpdateInstaller
             created = true;
             progress?.Report(new("Carrying your files", 0, 1));
             context = new UpdateMigrationContext(oldDir, target, previousVersion, release.Version, Path.GetFullPath(game.UpdateDataDirectory), files, options.Step);
+            if (game.CarryPlayerFiles) context.CarryPlayerFiles();
             game.MigrateInstall(context);
             cancel.ThrowIfCancellationRequested();
             options.Step?.Invoke("marker");
             File.WriteAllText(Path.Combine(target, MarkerName),
                 JsonSerializer.Serialize(new Marker(oldDir, previousVersion?.ToString() ?? "", release.Version.ToString()), Json), new UTF8Encoding(false));
             options.Step?.Invoke("pointer");
-            var pointer = new Pointer(release.Version.ToString(), release.FolderName, release.FolderName + "/" + source.LauncherPath);
+            var pointer = new Pointer(release.Version.ToString(), folderName, folderName + "/" + source.LauncherPath);
             var temporary = pointerPath + "." + Guid.NewGuid().ToString("N")[..8] + ".tmp";
             File.WriteAllText(temporary, JsonSerializer.Serialize(pointer, Json), new UTF8Encoding(false));
             pointerWritten = true;

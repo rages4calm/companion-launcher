@@ -10,8 +10,13 @@ internal static class Shortcuts
     public static IReadOnlyList<string> DefaultDirectories()
     {
         if (!OperatingSystem.IsWindows()) return Array.Empty<string>();
-        return new[] { Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), Environment.GetFolderPath(Environment.SpecialFolder.Programs) }
-            .Where(directory => directory.Length > 0).ToArray();
+        // The player's desktop and Start menu, the shared ones (written only where Windows allows), and taskbar pins.
+        var pins = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Microsoft", "Internet Explorer", "Quick Launch", "User Pinned");
+        return new[]
+        {
+            Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), Environment.GetFolderPath(Environment.SpecialFolder.Programs),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory), Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), pins,
+        }.Where(directory => directory.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
     public static IReadOnlyList<string> Retarget(string oldDir, string newDir, IEnumerable<string> directories)

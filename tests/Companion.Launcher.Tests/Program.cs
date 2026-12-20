@@ -152,7 +152,9 @@ var musicLanguageChecks = await MusicLanguageTests.RunAsync(temporary);
 checks += musicLanguageChecks;
 var padSoundChecks = PadSoundTests.Run(temporary);
 checks += padSoundChecks;
-Console.WriteLine(JsonSerializer.Serialize(new { passed = true, checks, updaterChecks, musicLanguageChecks, padSoundChecks, coreHelperChecks = kitChecks.Core, retroAchievementsChecks = kitChecks.RetroAchievements, controllerChecks = kitChecks.Controllers, data = temporary }));
+var jukeboxChecks = JukeboxTests.Run(exe);
+checks += jukeboxChecks;
+Console.WriteLine(JsonSerializer.Serialize(new { passed = true, checks, updaterChecks, musicLanguageChecks, padSoundChecks, jukeboxChecks, coreHelperChecks = kitChecks.Core, retroAchievementsChecks = kitChecks.RetroAchievements, controllerChecks = kitChecks.Controllers, data = temporary }));
 return 0;
 
 class TestAdapter : JsonGameAdapterBase

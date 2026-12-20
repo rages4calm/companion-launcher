@@ -32,6 +32,13 @@ public interface IUpdatableGame
     /// shared by both versions and need nothing. Throwing rolls the whole update back.
     /// </summary>
     void MigrateInstall(UpdateMigrationContext context) { }
+
+    /// <summary>
+    /// Before <see cref="MigrateInstall"/>, carry every file and folder of the old install its package did not ship
+    /// (<see cref="UpdateMigrationContext.CarryPlayerFiles"/>). On by default since 0.13.0; a game that keeps large
+    /// throwaway files in its install folder can turn it off and carry by name instead.
+    /// </summary>
+    bool CarryPlayerFiles => true;
 }
 
 /// <summary>A GitHub repository whose releases carry one zip per platform.</summary>
@@ -149,7 +156,8 @@ public sealed record UpdateAsset(string Name, Uri Url, long Size, string? Sha256
 public sealed record UpdateRelease(
     SemanticVersion Version, string Tag, string Title, string Notes, UpdateAsset Package, UpdateAsset? ChecksumFile, Uri? Page, bool IsPrerelease)
 {
-    /// <summary>The side-by-side folder name, e.g. <c>v1.4.0</c>.</summary>
+    /// <summary>The side-by-side folder name for an install named <c>v&lt;old version&gt;</c>, e.g. <c>v1.4.0</c>.
+    /// Installs use <see cref="UpdateInstaller.FolderNameFor"/>, which follows the current folder's own name.</summary>
     public string FolderName => "v" + Version;
 }
 

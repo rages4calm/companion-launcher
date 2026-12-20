@@ -13,6 +13,7 @@ using Avalonia.VisualTree;
 using Companion.Launcher.Avalonia;
 using Companion.Launcher.Core;
 using Companion.Launcher.Input;
+using Companion.Launcher.Music;
 using Companion.Launcher.RetroAchievements;
 using Companion.Launcher.Updates;
 using System.IO.Compression;
@@ -94,6 +95,7 @@ internal static class Program
         checks += PlayChoicesProbe(output);
         checks += PadProbe(output);
         checks += KeyProbe(output);
+        checks += JukeboxProbe(output);
         checks += KitProbe(output);
         checks += UpdatesProbe(output);
         var result = new { passed = true, checks, platform = System.Runtime.InteropServices.RuntimeInformation.OSDescription, output, syntheticOnly = true };
@@ -410,6 +412,39 @@ internal static class Program
         return count;
     }
 
+    /// <summary>0.13.0: the Jukebox page streams the synthetic engine's tone through a test output (no SDL, no music).</summary>
+    static int JukeboxProbe(string output)
+    {
+        var count = 0;
+        void Check(bool condition, string name) { if (!condition) throw new Exception("FAIL: " + name); count++; }
+        var adapter = new JukeboxAdapter(Path.Combine(output, "jukebox", "data"));
+        var view = new CompanionView(new LauncherController(adapter), new DesktopLaunchService());
+        var sound = new PortablePcmOutput();
+        view.UseMusicOutput(sound);
+        var window = new Window { Width = 1120, Height = 800, Content = view };
+        window.Show(); Pump();
+        Check(view.PageIds.Contains("jukebox"), "a jukebox game gets a Jukebox page");
+        view.Navigate("jukebox"); Pump();
+        T Named<T>(string name) where T : Control => window.GetLogicalDescendants().OfType<T>().Single(control => control.Name == name);
+        Check(Named<TextBlock>("jukebox.title").Text == "Nothing playing", "the jukebox starts idle");
+        var row = Named<Button>("jukebox.track:2");
+        row.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, row));
+        var clock = Stopwatch.StartNew();
+        while (clock.ElapsedMilliseconds < 1200) { Pump(); Thread.Sleep(15); }
+        Check(view.Jukebox?.State == JukeboxState.Playing && view.Jukebox.Current?.Number == 2 && sound.Total > 32000 * 4 / 2, "clicking a track streams it");
+        Check(Named<TextBlock>("jukebox.title").Text == "Town at dusk" && Named<TextBlock>("jukebox.detail").Text!.StartsWith("Track 2 · 0:0", StringComparison.Ordinal), "now playing shows the track and its time");
+        Check(Named<Button>("jukebox.play").Content as string == "Stop" && row.Background is not null, "Play offers Stop and the row is marked");
+        using (var image = window.CaptureRenderedFrame()!) image.Save(Path.Combine(output, "portable-jukebox.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+        var play = Named<Button>("jukebox.play");
+        play.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, play)); Pump();
+        Check(view.Jukebox.State == JukeboxState.Stopped && Named<Button>("jukebox.play").Content as string == "Play", "Stop stops it");
+        Named<ComboBox>("jukebox.mode").SelectedIndex = 3; Pump();
+        Check(view.Jukebox.Mode == JukeboxMode.Shuffle, "the play order reaches the player");
+        window.Close();
+        view.Shutdown();
+        return count;
+    }
+
     static void Pump() => Dispatcher.UIThread.RunJobs();
     static void Until(Func<bool> condition)
     {
@@ -464,6 +499,34 @@ sealed class KeysAdapter(string root) : JsonGameAdapterBase(new GameDefinition("
     public override Readiness CheckReady(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values) => new(true, "Ready.");
     public override LaunchPlan BuildLaunchPlan(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values, bool resume) =>
         new(Path.Combine(AppContext.BaseDirectory, "Engine", OperatingSystem.IsWindows() ? "SampleEngine.exe" : "SampleEngine"), ProfileDirectory(profile), Array.Empty<string>());
+}
+
+sealed class JukeboxAdapter(string root) : JsonGameAdapterBase(new GameDefinition("jukebox", "Jukebox Probe", "Synthetic jukebox tracks.", Array.Empty<OptionDefinition>()),
+    new[] { new ProfileDescriptor("original", "Original", "original") }, root), Companion.Launcher.Music.IJukeboxGame
+{
+    static string Engine => Path.Combine(AppContext.BaseDirectory, "Engine", OperatingSystem.IsWindows() ? "SampleEngine.exe" : "SampleEngine");
+    public IReadOnlyList<Companion.Launcher.Music.MusicTrack> JukeboxTracks { get; } = [new(1, "Opening theme", "Title"), new(2, "Town at dusk", "Towns"), new(3, "Ending")];
+    public ProcessStartInfo? JukeboxProcess(ProfileDescriptor profile) => new(Engine) { ArgumentList = { "--jukebox" } };
+    public int JukeboxLoops => 100;
+    public override Readiness CheckReady(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values) => new(true, "Ready.");
+    public override LaunchPlan BuildLaunchPlan(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values, bool resume) => new(Engine, ProfileDirectory(profile), Array.Empty<string>());
+}
+
+/// <summary>A sound device that hears what it is given in real time.</summary>
+sealed class PortablePcmOutput : IPcmStreamOutput
+{
+    readonly object gate = new();
+    readonly Stopwatch clock = Stopwatch.StartNew();
+    long queued, total;
+    double heardAt;
+    int bytesPerSecond = 128000;
+    public long Total { get { lock (gate) return total; } }
+    public bool Open(int sampleRate, int channels) { bytesPerSecond = sampleRate * channels * 2; return true; }
+    void Hear() { var now = clock.Elapsed.TotalSeconds; queued = Math.Max(0, queued - (long)((now - heardAt) * bytesPerSecond)); heardAt = now; }
+    public int QueuedBytes { get { lock (gate) { Hear(); return (int)queued; } } }
+    public void Put(ReadOnlySpan<byte> pcm) { lock (gate) { Hear(); queued += pcm.Length; total += pcm.Length; } }
+    public void Clear() { lock (gate) { Hear(); queued = 0; } }
+    public void Dispose() { }
 }
 
 sealed class ChoosingAdapter(string root, string? font) : JsonGameAdapterBase(new GameDefinition("choosing", "Choosing Probe", "Synthetic Play-page choices with the demo's synthetic key art.", new[] {

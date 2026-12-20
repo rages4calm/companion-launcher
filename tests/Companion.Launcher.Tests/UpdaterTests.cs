@@ -36,6 +36,7 @@ internal static class UpdaterTests
         await NewestVersionSelected(root);
         await RefusalsBeforeInstall(root);
         await SuccessfulInstallKeepsPlayerData(root);
+        await PlayerFilesFollowTheUpdate(root);
         await RollbackOnFailure(root);
         await SkipAndOptOut(root);
         await FileFeedOverride(root);
@@ -233,6 +234,65 @@ internal static class UpdaterTests
         Check(Directory.Exists(env.Install) && SameTree(userBefore, Snapshot(env.UserData)), "first start deletes neither the previous version nor player data");
     }
 
+    // ---------- 0.13.0: every player file is carried; the new folder is named after the old one ----------
+
+    private static async Task PlayerFilesFollowTheUpdate(string root)
+    {
+        Check(UpdateInstaller.FolderNameFor(@"C:\Games\v1.0.0", SemanticVersion.Parse("1.0.0"), SemanticVersion.Parse("1.2.0")) == "v1.2.0", "a v<version> folder becomes the new version's");
+        Check(UpdateInstaller.FolderNameFor("/games/game-1.0.0-windows-x64", SemanticVersion.Parse("1.0.0"), SemanticVersion.Parse("1.2.0")) == "game-1.2.0-windows-x64", "a release zip's folder name keeps its shape");
+        Check(UpdateInstaller.FolderNameFor("/games/My Game Playtest", SemanticVersion.Parse("1.0.0"), SemanticVersion.Parse("1.2.0")) == "My Game Playtest v1.2.0", "a folder the player named keeps its name, with the version added");
+        Check(UpdateInstaller.FolderNameFor("/games/Game 11.0.0", SemanticVersion.Parse("1.0.0"), SemanticVersion.Parse("1.2.0")) == "Game 11.0.0 v1.2.0", "a longer number that merely contains the version is not rewritten");
+        Check(UpdateInstaller.FolderNameFor("/games/Game", null, SemanticVersion.Parse("1.2.0")) == "Game v1.2.0", "an unknown current version adds the new one");
+
+        // A folder unzipped by hand under the player's own name: no package list.
+        var env = Scenario(root, "player-files");
+        var named = Path.Combine(env.Games, "My Game Playtest");
+        Directory.Move(env.Install, named);
+        env = env with { Install = named };
+        Directory.CreateDirectory(Path.Combine(named, "diagnostics"));
+        File.WriteAllText(Path.Combine(named, "diagnostics", "on.txt"), "1");
+        File.WriteAllText(Path.Combine(named, "diagnostics", "flags.csv"), "flag,value\n");
+        File.WriteAllText(Path.Combine(named, "keybinds.txt"), "jump=Z");
+        File.WriteAllText(Path.Combine(named, "old-engine.dll"), "old program file");
+        File.WriteAllText(Path.Combine(named, "Game.runtimeconfig.json"), "{}");
+        var zip = Zip(Path.Combine(env.Root, "pkg.zip"), "game-1.2.0", ("Game.exe", "new launcher"), ("portable.ini", "packaged default"), ("diagnostics/README.txt", "shipped"));
+        var oldBefore = Snapshot(named);
+        var run = Install(env, zip, digest: Sha(zip));
+        var result = await run.Service.DownloadAndInstallAsync(run.Release);
+        var target = Path.Combine(env.Games, "My Game Playtest v1.2.0");
+        Check(result.NewDirectory == target, "the new version is installed beside the old one under the player's folder name");
+        Check(File.ReadAllText(Path.Combine(target, "diagnostics", "on.txt")) == "1" && File.Exists(Path.Combine(target, "diagnostics", "flags.csv")) && File.Exists(Path.Combine(target, "diagnostics", "README.txt")),
+            "a player folder the game never named (diagnostics) follows the update, beside the package's own files in it");
+        Check(File.ReadAllText(Path.Combine(target, "keybinds.txt")) == "jump=Z" && File.ReadAllText(Path.Combine(target, "screenshots", "b", "two.png")) == "2", "every other player file follows too");
+        Check(!File.Exists(Path.Combine(target, "old-engine.dll")) && !File.Exists(Path.Combine(target, "Game.runtimeconfig.json")), "the old version's program files stay behind when it has no package list");
+        Check(File.ReadAllText(Path.Combine(target, "Game.exe")) == "new launcher" && File.ReadAllText(Path.Combine(target, "portable.ini")) == "packaged default", "nothing the new package ships is replaced without the game asking");
+        Check(SameTree(oldBefore, Snapshot(named)), "the old folder is kept exactly as it was");
+        using (var pointer = JsonDocument.Parse(File.ReadAllText(Path.Combine(env.Games, UpdateInstaller.PointerName))))
+            Check(pointer.RootElement.GetProperty("launcher").GetString() == "My Game Playtest v1.2.0/Game.exe", "the pointer names the new folder");
+
+        // The next update reads the package list the updater wrote: whatever it did not ship is the player's, even a .dll.
+        var second = Path.Combine(env.Games, "My Game Playtest v1.2.0");
+        File.WriteAllText(Path.Combine(second, "mod-loader.dll"), "the player's own");
+        File.WriteAllText(Path.Combine(second, "diagnostics", "README.txt"), "edited");
+        var env2 = env with { Install = second };
+        var zip3 = Zip(Path.Combine(env.Root, "pkg3.zip"), "game-1.3.0", ("Game.exe", "newer launcher"));
+        var run3 = Install(env2, zip3, digest: Sha(zip3), current: "1.2.0", version: "1.3.0");
+        var result3 = await run3.Service.DownloadAndInstallAsync(run3.Release);
+        var third = Path.Combine(env.Games, "My Game Playtest v1.3.0");
+        Check(result3.NewDirectory == third && File.ReadAllText(Path.Combine(third, "mod-loader.dll")) == "the player's own", "with a package list, a player's own .dll is carried");
+        Check(!File.Exists(Path.Combine(third, "portable.ini")) && !File.Exists(Path.Combine(third, "diagnostics", "README.txt")), "files the old package shipped stay behind");
+        Check(File.Exists(Path.Combine(third, "diagnostics", "on.txt")) && File.Exists(Path.Combine(third, "keybinds.txt")), "player files are carried again");
+        Check(File.ReadAllText(Path.Combine(third, UpdateInstaller.ManifestName)).Contains("1.3.0"), "the new package list is the new version's, not a carried copy");
+
+        // A game that opts out carries only what it names.
+        var optOut = Scenario(root, "player-files-off");
+        File.WriteAllText(Path.Combine(optOut.Install, "keybinds.txt"), "jump=Z");
+        var zip4 = Zip(Path.Combine(optOut.Root, "pkg.zip"), null, ("Game.exe", "new launcher"));
+        var run4 = Install(optOut, zip4, digest: Sha(zip4), carryPlayerFiles: false);
+        var result4 = await run4.Service.DownloadAndInstallAsync(run4.Release);
+        Check(result4.Carried.Count == 0 && !File.Exists(Path.Combine(result4.NewDirectory, "keybinds.txt")), "CarryPlayerFiles off carries nothing by itself");
+    }
+
     // ---------- rollback ----------
 
     private static async Task RollbackOnFailure(string root)
@@ -397,21 +457,21 @@ internal static class UpdaterTests
 
     private static Run Install(Env env, string zip, string? digest, string? sidecar = null, Uri? assetUrl = null, Uri? redirectTo = null,
         long? maxBytes = null, long? declaredSize = null, string current = "1.0.0", Action<string>? step = null,
-        Action<UpdateMigrationContext>? migrate = null, IReadOnlyList<string>? shortcutDirectories = null)
+        Action<UpdateMigrationContext>? migrate = null, IReadOnlyList<string>? shortcutDirectories = null, string version = "1.2.0", bool carryPlayerFiles = true)
     {
         var source = new UpdateSource("owner", "repo", new Dictionary<string, string> { [Platform] = "game-{version}-windows-x64.zip" }, "Game.exe")
         { MaxDownloadBytes = maxBytes ?? (64L << 20) };
-        var name = "game-1.2.0-windows-x64.zip";
-        var url = assetUrl ?? new Uri("https://github.com/owner/repo/releases/download/v1.2.0/" + name);
+        var name = $"game-{version}-windows-x64.zip";
+        var url = assetUrl ?? new Uri($"https://github.com/owner/repo/releases/download/v{version}/" + name);
         var assets = new List<object> { Asset(name, digest, url, declaredSize ?? new FileInfo(zip).Length) };
         var sidecarUrl = new Uri(url + ".sha256");
         if (sidecar is not null) assets.Add(Asset(name + ".sha256", null, sidecarUrl, sidecar.Length));
         var handler = new FakeHandler();
-        handler.Add(source.FeedUri, Feed(Release("v1.2.0", assets.ToArray())));
+        handler.Add(source.FeedUri, Feed(Release("v" + version, assets.ToArray())));
         if (redirectTo is not null) handler.Redirect(url, redirectTo, File.ReadAllBytes(zip));
         else handler.Add(url, File.ReadAllBytes(zip));
         if (sidecar is not null) handler.Add(sidecarUrl, sidecar);
-        var game = new FakeGame(env.Install, env.UserDataUpdates, current, source) { Migrate = migrate };
+        var game = new FakeGame(env.Install, env.UserDataUpdates, current, source) { Migrate = migrate, CarryPlayerFiles = carryPlayerFiles };
         var service = new UpdateService(game, handler, Platform) { InstallOptions = new() { Step = step, ShortcutDirectories = shortcutDirectories ?? Array.Empty<string>() } };
         var release = UpdateFeed.PickLatest(handler.Text(source.FeedUri), source, Platform) ?? throw new Exception("FAIL: fixture release");
         return new(service, release, handler, game);
@@ -420,6 +480,7 @@ internal static class UpdaterTests
     internal sealed class FakeGame(string install, string data, string version, UpdateSource source) : IUpdatableGame
     {
         public Action<UpdateMigrationContext>? Migrate { get; init; }
+        public bool CarryPlayerFiles { get; init; } = true;
         public UpdateSource UpdateSource => source;
         public string UpdateDataDirectory => data;
         public string? CurrentVersion => version;

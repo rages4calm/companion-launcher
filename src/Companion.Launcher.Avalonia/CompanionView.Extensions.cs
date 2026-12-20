@@ -77,6 +77,7 @@ public sealed partial class CompanionView
             case "saves": BuildSaves(); return true;
             case "tools": BuildTools(); return true;
             case "music": BuildMusic(); return true;
+            case "jukebox": BuildJukebox(); return true;
             case "language": BuildLanguage(); return true;
             default: return false;
         }
@@ -583,7 +584,7 @@ public sealed partial class CompanionView
     }
 
     /// <summary>Releases the controller backend and cancels network work. Hosts call this when the window closes.</summary>
-    public void Shutdown() { DisposeExtensions(); DisposePad(); }
+    public void Shutdown() { DisposeExtensions(); DisposePad(); DisposeJukebox(); }
 
     void DisposeExtensions()
     {

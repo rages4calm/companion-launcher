@@ -183,6 +183,9 @@ public interface IUiSoundOutput : IDisposable
 public sealed record LauncherPreferences
 {
     public bool Sounds { get; init; } = true;
+    /// <summary>The jukebox's mode by name (One, InOrder, Repeat, Shuffle) and its volume, 0 to 1 (0.13.0).</summary>
+    public string JukeboxMode { get; init; } = "InOrder";
+    public double JukeboxVolume { get; init; } = 0.8;
 
     public const string FileName = "launcher-preferences.json";
 

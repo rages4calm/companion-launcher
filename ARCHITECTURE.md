@@ -3,7 +3,7 @@
 ```
 Each game's small adapter + branding + optional capabilities
                               |
-      Companion.Launcher.Windows / .Avalonia 0.12.1 (declared pages)
+      Companion.Launcher.Windows / .Avalonia 0.13.0 (declared pages)
                               |
    Core (contracts, drafts, INI/JSON, ROM identity, save backups, processes)
    Input (controller model, identification, diagrams, profiles, runtime export)
@@ -76,8 +76,10 @@ The zip must match the asset's `digest` or a `.sha256` sidecar (both must agree 
 
 Installation is side by side: the verified zip is unpacked in a work folder beside the install,
 checked (no absolute/`..` paths, no duplicates, bounded size, launcher present), renamed into
-place as `v<version>`, then the adapter's `MigrateInstall` hook copies install-local files
-(it reads the old folder and writes only the new one). A marker records the source and
+place under a name that follows the current folder's (`v1.4.0` → `v1.5.0`, `My Game` → `My Game v1.5.0`).
+Every install-local file the old package did not ship is carried (the package list is `.companion-package.json`),
+then the adapter's `MigrateInstall` hook copies anything else it needs (it reads the old folder and writes only the
+new one). A marker records the source and
 `companion-current.json` beside the version folders is replaced atomically. Any failure up to
 and including that switch deletes the new folder and restores the pointer. The user data root
 is never written or deleted; the previous version remains as a fallback until the player removes
@@ -86,7 +88,7 @@ it. The new version's first start consumes the marker and reports the result. Pr
 
 ## Versions
 
-Shared packages are pinned to 0.12.1. Consumers include exact-version
+Shared packages are pinned to 0.13.0. Consumers include exact-version
 NuGet references and a restore lock file. Fixes are implemented here, tested with consumers,
 packed as a new version and deliberately adopted. Do not silently overwrite an installed
 game's launcher merely because a shared package changed.

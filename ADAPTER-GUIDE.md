@@ -194,6 +194,41 @@ public IReadOnlyList<KnownMusicPack> KnownPacks { get; } = new[] { new KnownMusi
 - The catalog button only opens the pack's page in the browser. Pin each pack's size and SHA-256 so
   an import can say which pack it was. Never ship pack audio.
 
+## 4a-ii. Jukebox: the game's own music, live (optional, 0.13.0)
+
+The launcher plays the game's own soundtrack, rendered by the game from the player's own files as it plays.
+Nothing is cached on disk or shipped. Implement `IJukeboxGame` (package `Companion.Launcher.Music`) and a
+**Jukebox** page appears in both shells. It has a track list, Play/Stop, Previous/Next, Play one / In order /
+Repeat / Shuffle, a volume slider, and a "Now playing" card with the time and a live loudness meter. Mode and
+volume are remembered (`LauncherPreferences`).
+
+```csharp
+public IReadOnlyList<MusicTrack> JukeboxTracks => MusicTracks.All;          // numbers are what `play` takes
+public ProcessStartInfo? JukeboxProcess(ProfileDescriptor profile) =>
+    RomPath(profile) is { } rom
+        ? new ProcessStartInfo(GameExe) { ArgumentList = { "--jukebox", "--rom", rom, "--data-dir", DataRoot } }
+        : null;                                                              // null: the page says why
+public string? JukeboxUnavailableReason(ProfileDescriptor profile) => "Choose your ROM on the Play page first.";
+// Optional: JukeboxSampleRate (32000), JukeboxChannels (2), JukeboxLoops (2 before In order moves on).
+```
+
+The game's side of the protocol (the kit redirects all three standard streams):
+
+- **Commands on standard input,** one per line: `rate <hz>`, then `play <track>`. `quit` or end of input ends
+  the process. Each track is a new process, so no old music is ever left in the pipe.
+- **Standard output:** raw signed 16-bit little-endian PCM, interleaved, at that rate. Render ahead freely: the
+  kit reads only while less than about 150 ms is queued, so the full pipe paces the game at real time.
+- **Standard error:** JSON event lines. `{"loop":16,"n":1}` is sent each time the track loops; after
+  `JukeboxLoops` loops, In order and Shuffle fade the track out over 2 s and move on. `{"ended":16}` means a track
+  with no loop has finished; then exit with 0.
+- **A refusal:** exit with code 2, and make the last line on standard error a reason a player can read ("This is
+  not the USA ROM."). The page shows it.
+
+The music plays through SDL3 (`Sdl3PcmStreamOutput`, a second stream beside the interface sounds, so a click never
+cuts it). SDL3 is found next to the game's executable, as for controllers. Music keeps playing while the player
+browses other pages; Play (the game) and closing the launcher stop it. Hosts and tests can pass their own output with
+`UseMusicOutput(IPcmStreamOutput)` on either shell.
+
 ## 4b. Languages (optional)
 
 Declare the language as a Choice option in a section named `Language` (it moves to the Language page
@@ -252,11 +287,12 @@ public sealed class GameAdapter : JsonGameAdapterBase, IUpdatableGame
     // Outside the install folder: update preferences (opt-out, skipped version) live here.
     public string UpdateDataDirectory => Path.Combine(DataRoot, Definition.Id);
 
-    // Only for files the game keeps inside its install folder. Data in the user data root needs nothing.
+    // Every install-local file the old package did not ship (a diagnostics folder, keybinds, screenshots)
+    // is carried automatically since 0.13.0. The hook is only for files the package ships and the player
+    // edits, or files that need rewriting. Data in the user data root needs nothing.
     public void MigrateInstall(UpdateMigrationContext context)
     {
         context.CarryFile("portable.ini", replacePackaged: true);
-        context.CarryDirectory("screenshots");
     }
 }
 ```
@@ -270,6 +306,19 @@ the next version is created beside the running one; `companion-current.json` in 
 the current version for stubs or scripts. The hook may only read the old install and write the new
 one; throwing from it rolls the update back. Never put saves or settings in a place the hook must
 move: keep them in the user data root, which every version shares.
+
+**What follows the player (0.13.0).** Before the hook runs, every file of the old install that its package did
+not ship is carried, whatever it is called. The package list is `.companion-package.json`, which the updater
+writes into every folder it installs. A folder the player unzipped by hand has no list; there, program files
+(`.exe`, `.dll`, `.pdb`, `.so`, `.dylib`, `*.deps.json`, `*.runtimeconfig.json`) count as the old version's and
+stay behind. A file the new package ships is never replaced unless the hook asks (`replacePackaged: true`). A game
+that keeps large throwaway files in its install folder can set `CarryPlayerFiles => false` and carry by name.
+
+**The new folder's name (0.13.0)** follows the current one (`UpdateInstaller.FolderNameFor`). A `v1.4.0` folder
+becomes `v1.5.0`, `my-game-1.4.0-windows-x64` becomes `my-game-1.5.0-windows-x64`, and a name the player chose
+gets the version added (`My Game Playtest` becomes `My Game Playtest v1.5.0`). Shortcuts into the old folder are
+repointed on the player's Desktop and Start menu, the shared Desktop and Start menu where Windows allows it, and
+taskbar pins.
 
 Shells construct `UpdateService` automatically. Tests or integrations can pass their own
 (`new LauncherForm(controller, service)` / `new CompanionView(controller, launches, service)`),
@@ -459,7 +508,7 @@ What they add on top of 0.2.0, and where it lands now:
 - **Settings.** Lagoon's native INI editor maps onto `IniDocument` plus `NativeFileStore`.
   Its edition chooser, X68000 setup and save-copy tools stay game code, exposed as tools.
 
-A migration should bump the pins to 0.12.1 in a branch of that game, build against copied
+A migration should bump the pins to 0.13.0 in a branch of that game, build against copied
 fixtures, prove that settings, save and token paths are unchanged, and replace the released
 launcher only when the owner asks.
 

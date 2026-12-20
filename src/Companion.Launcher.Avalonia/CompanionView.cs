@@ -126,7 +126,7 @@ public sealed partial class CompanionView : UserControl
         profiles.SelectionChanged += (_, _) =>
         {
             if (changingProfile || profiles.SelectedItem is not ProfileItem item) return;
-            Try(() => { FlushPendingEdit(); editErrors.Clear(); controller.SelectProfile(item.Profile.Id); Navigate(current); });
+            Try(() => { FlushPendingEdit(); editErrors.Clear(); controller.SelectProfile(item.Profile.Id); jukebox?.Dispose(); jukebox = null; Navigate(current); });
             changingProfile = true;
             profiles.SelectedIndex = controller.Profiles.ToList().FindIndex(profile => profile.Id == controller.Profile.Id);
             changingProfile = false;
@@ -348,6 +348,7 @@ public sealed partial class CompanionView : UserControl
             var backupNote = BackupBeforePlay();
             inputTimer.Stop();
             controllerSession?.Backend?.Suspend();
+            StopJukebox();   // the game's own sound takes over
             busy = true; Refresh(); Notify("Game running." + backupNote);
             sounds.Play(UiSound.Launch);
             lastRunError = null;

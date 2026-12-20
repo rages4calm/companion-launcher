@@ -120,6 +120,7 @@ public sealed partial class LauncherForm : Form
         if (controllerSession is not null) AddNavigation("controller", "Controller");
         if (retro is not null) AddNavigation("retroachievements", "RetroAchievements");
         if (controller.Adapter is Companion.Launcher.Music.IMusicPackGame) AddNavigation("music", "Music");
+        if (JukeboxGame is not null) AddNavigation("jukebox", "Jukebox");
         if (controller.Adapter is Companion.Launcher.Languages.ILanguageGame) AddNavigation("language", "Language");
         if (controller.Definition.HasAchievements) AddNavigation("achievements", "Achievements");
         if (controller.Adapter is IGameSaves) AddNavigation("saves", "Saves");
@@ -277,6 +278,7 @@ public sealed partial class LauncherForm : Form
         if (key != currentPage) optionErrors.Clear();
         currentPage = key;
         pageError = null;
+        jukeboxDeck = null;
         page.SuspendLayout();
         foreach (var control in page.Controls.Cast<Control>().ToArray()) control.Dispose();
         page.Controls.Clear();
@@ -308,6 +310,7 @@ public sealed partial class LauncherForm : Form
             else if (key == "saves") BuildSavesPage();
             else if (key == "tools") BuildToolsPage();
             else if (key == "music") BuildMusicPage();
+            else if (key == "jukebox") BuildJukeboxPage();
             else if (key == "language") BuildLanguagePage();
             else if (key == "library") BuildLibraryPage();
             else if (key.StartsWith("document:", StringComparison.Ordinal)) BuildDocumentPage(key[9..]);
@@ -833,6 +836,8 @@ public sealed partial class LauncherForm : Form
         try
         {
             controller.SelectProfile(selection.Profile.Id);
+            jukebox?.Dispose();   // the jukebox plays a profile's own game data: a new profile gets a new player
+            jukebox = null;
             ShowPage(currentPage);
             Notify("Loaded " + controller.Profile.Title + ".");
         }
@@ -850,6 +855,7 @@ public sealed partial class LauncherForm : Form
             var backupNote = BackupBeforePlay();
             controllerSession?.Backend?.Suspend();
             if (ownsPadBackend) padBackend?.Suspend();
+            StopJukebox();   // the game's own sound takes over
             var running = ProcessGameRuntime.Start(plan);
             runningGames.Add(running);
             sounds.Play(UiSound.Launch);
@@ -1128,6 +1134,7 @@ public sealed partial class LauncherForm : Form
             if (ownsUpdates) updates?.Dispose();
             DisposeExtensions();
             DisposePad();
+            DisposeJukebox();
             foreach (var running in runningGames) running.Dispose();
             runningGames.Clear();
         }

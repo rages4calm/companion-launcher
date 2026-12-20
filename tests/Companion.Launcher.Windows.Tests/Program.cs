@@ -140,6 +140,7 @@ internal static class Program
             results.Add(ControllerNavigation(Path.Combine(data, "pad"), output));
             results.Add(KeyBindings(Path.Combine(data, "keys"), output));
             results.Add(ManyPages(Path.Combine(data, "many"), output));
+            results.Add(JukeboxPage(Path.Combine(data, "jukebox"), output));
             results.Add(BackdropPage(Path.Combine(data, "backdrop"), output));
             results.Add(UpdatesPage(Path.Combine(data, "updates"), output));
             results.AddRange(KitPages(Path.Combine(data, "kit"), output));
@@ -347,6 +348,67 @@ internal static class Program
         Capture(form, Path.Combine(output, "many-pages.png"));
         form.Hide();
         return new { name = "many-pages", passed = true };
+    }
+
+    /// <summary>0.13.0: the Jukebox page plays the synthetic engine's tone stream (no music, no SDL: a test output).</summary>
+    private static object JukeboxPage(string root, string output)
+    {
+        Directory.CreateDirectory(root);
+        var engine = Path.Combine(AppContext.BaseDirectory, "Engine", "SampleEngine.exe");
+        var adapter = new JukeboxProbeAdapter(root, engine);
+        var sound = new TestPcmOutput();
+        var enginesBefore = System.Diagnostics.Process.GetProcessesByName("SampleEngine").Length;
+        using (var form = new LauncherForm(new LauncherController(adapter)) { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-32000, -32000) })
+        {
+            form.UseMusicOutput(sound);
+            form.Show();
+            Application.DoEvents();
+            Navigation(form, "Jukebox").PerformClick();
+            Application.DoEvents();
+            var deck = Descendants(form).OfType<JukeboxDeck>().Single();
+            Require(deck.Title == "Nothing playing", "The jukebox does not start idle.");
+            var rows = Descendants(form).OfType<Button>().Where(button => button.Name.StartsWith("jukebox.track:", StringComparison.Ordinal)).ToList();
+            Require(rows.Count == 4 && rows[1].Text.Contains("Town at dusk"), "The track list does not show the adapter's tracks.");
+            Require(rows.All(row => row.Width > 600), "Track rows do not fill the page width.");
+            rows[1].PerformClick();
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (clock.ElapsedMilliseconds < 1500) { Application.DoEvents(); Thread.Sleep(15); }
+            Require(form.Jukebox?.State == JukeboxState.Playing && form.Jukebox.Current?.Number == 2, $"Clicking a track did not play it ({form.Jukebox?.State}, {form.Jukebox?.Current?.Number}, {form.Jukebox?.Problem}).");
+            Require(sound.Total > 32000 * 4 / 2, "The page did not stream the game's sound.");
+            Require(deck.Title == "Town at dusk" && deck.Detail.StartsWith("Track 2 · 0:0", StringComparison.Ordinal), "Now playing does not show the track and its time: " + deck.Detail);
+            Require(Descendants(form).Single(control => control.Name == "jukebox.play").Text == "Stop", "The Play button does not offer Stop while music plays.");
+            Require(rows[1].BackColor != rows[0].BackColor, "The playing track is not marked in the list.");
+            Capture(form, Path.Combine(output, "jukebox-playing.png"));
+            ((Button)Descendants(form).Single(control => control.Name == "jukebox.play")).PerformClick();
+            Application.DoEvents();
+            Require(form.Jukebox!.State == JukeboxState.Stopped && sound.Queued == 0, "Stop did not stop the music.");
+            Require(Descendants(form).Single(control => control.Name == "jukebox.play").Text == "Play", "Stop did not turn the button back to Play.");
+            var mode = (ComboBox)Descendants(form).Single(control => control.Name == "jukebox.mode");
+            mode.SelectedIndex = 3;
+            Require(form.Jukebox.Mode == JukeboxMode.Shuffle, "The play order choice does not reach the player.");
+            ((Button)Descendants(form).Single(control => control.Name == "jukebox.play")).PerformClick();
+            clock.Restart();
+            while (clock.ElapsedMilliseconds < 600) { Application.DoEvents(); Thread.Sleep(15); }
+            Require(form.Jukebox.State == JukeboxState.Playing, "Play did not start the shuffle.");
+            form.Close();
+        }
+        var settle = System.Diagnostics.Stopwatch.StartNew();
+        while (settle.ElapsedMilliseconds < 1500) { Application.DoEvents(); Thread.Sleep(15); }
+        Require(System.Diagnostics.Process.GetProcessesByName("SampleEngine").Length <= enginesBefore, "Closing the launcher left the jukebox's game process running.");
+
+        var unready = new JukeboxProbeAdapter(Path.Combine(root, "unready"), null);
+        using (var form = new LauncherForm(new LauncherController(unready)) { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-32000, -32000) })
+        {
+            form.UseMusicOutput(new TestPcmOutput());
+            form.Show();
+            Application.DoEvents();
+            Navigation(form, "Jukebox").PerformClick();
+            Application.DoEvents();
+            Require(VisibleStatus(form, "Choose the game file to hear its music."), "An unready jukebox does not say why.");
+            Require(!Descendants(form).OfType<JukeboxDeck>().Any(), "An unready jukebox still shows a player.");
+            form.Hide();
+        }
+        return new { name = "jukebox-page", passed = true };
     }
 
     /// <summary>0.12.0: press-a-key options. Single keys (a player's controls) and chords (hotkeys), Escape cancels,
@@ -985,4 +1047,32 @@ internal sealed class SyntheticRa : HttpMessageHandler
         };
         return new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(reply)) };
     }
+}
+
+internal sealed class JukeboxProbeAdapter(string root, string? engine) : ProbeAdapter(root, engine ?? Path.Combine(AppContext.BaseDirectory, "Engine", "SampleEngine.exe")), Companion.Launcher.Music.IJukeboxGame
+{
+    public IReadOnlyList<Companion.Launcher.Music.MusicTrack> JukeboxTracks { get; } =
+        [new(1, "Opening theme", "Title"), new(2, "Town at dusk", "Towns"), new(3, "Battle", "Fights"), new(4, "Ending")];
+    public System.Diagnostics.ProcessStartInfo? JukeboxProcess(ProfileDescriptor profile) =>
+        engine is null ? null : new System.Diagnostics.ProcessStartInfo(engine) { ArgumentList = { "--jukebox" } };
+    public string? JukeboxUnavailableReason(ProfileDescriptor profile) => "Choose the game file to hear its music.";
+    public int JukeboxLoops => 100;   // the fixture's tone loops every 0.4 s: stay on one track for the whole check
+}
+
+/// <summary>A sound device that hears what it is given in real time.</summary>
+internal sealed class TestPcmOutput : IPcmStreamOutput
+{
+    private readonly object gate = new();
+    private readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+    private long queued, total;
+    private double heardAt;
+    private int bytesPerSecond = 128000;
+    public long Total { get { lock (gate) return total; } }
+    public int Queued => QueuedBytes;
+    public bool Open(int sampleRate, int channels) { bytesPerSecond = sampleRate * channels * 2; return true; }
+    private void Hear() { var now = clock.Elapsed.TotalSeconds; queued = Math.Max(0, queued - (long)((now - heardAt) * bytesPerSecond)); heardAt = now; }
+    public int QueuedBytes { get { lock (gate) { Hear(); return (int)queued; } } }
+    public void Put(ReadOnlySpan<byte> pcm) { lock (gate) { Hear(); queued += pcm.Length; total += pcm.Length; } }
+    public void Clear() { lock (gate) { Hear(); queued = 0; } }
+    public void Dispose() { }
 }

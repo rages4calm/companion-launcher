@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.13.0
+
+- **Jukebox (both shells): the game's own music, played live.** A game implements `IJukeboxGame` (package
+  `Companion.Launcher.Music`), and a Jukebox page plays its soundtrack. The game renders it from the player's own
+  files in a `--jukebox` mode and writes PCM to standard output. Nothing is cached on disk or shipped.
+  - **The page:** a "Now playing" card with the track, its time and a live loudness meter, then Play/Stop,
+    Previous/Next, Play one / In order / Repeat / Shuffle, a volume slider, and the track list.
+  - **Remembered:** the mode and volume.
+  - **Order:** In order fades each track out after its loops (2 by default) and moves on; Shuffle deals every track
+    once before any repeats, and never the same one twice in a row.
+  - **Not ready, or refused:** a game that cannot play yet says why, and a game that refuses its data (exit code 2)
+    shows its own reason.
+  - Music keeps playing while the player browses other pages, and stops for Play and on close.
+- **`JukeboxPlayer` (Music) and `IPcmStreamOutput` (Core),** testable without a window or a sound device.
+  - The player keeps about 150 ms queued, so Stop and skip answer at once, and the game's pipe paces it at real
+    time.
+  - **`Sdl3PcmStreamOutput` (Input)** plays it: a second SDL3 stream beside the interface sounds, so a click never
+    cuts the music.
+- **Updates carry every player file.** The protocol, the folder name and the shortcuts all follow the player:
+  - **Carrying:** every file and folder of the old install that its package did not ship now follows the update
+    (`UpdateMigrationContext.CarryPlayerFiles`, on by default; `IUpdatableGame.CarryPlayerFiles` turns it off).
+    Before, only the files the game's hook named were carried, so a playtest `diagnostics` folder was left behind.
+  - **Folder name:** the new version's folder follows the current folder's name (`UpdateInstaller.FolderNameFor`).
+    Before, it was always `v<version>`, even beside a folder the player had named.
+  - **Shortcuts:** repointing also covers the shared Desktop and Start menu and taskbar pins.
+- The Windows shell's buttons honour `TextAlign` and `Padding`; the default stays centred.
+
 ## 0.12.1
 
 - **The Windows sidebar keeps every page link clear of its foot.** With many pages (Breath of Fire has 14), the last
