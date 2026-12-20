@@ -238,7 +238,7 @@ internal static class UpdaterTests
 
     private static async Task PlayerFilesFollowTheUpdate(string root)
     {
-        Check(UpdateInstaller.FolderNameFor(@"C:\Games\v1.0.0", SemanticVersion.Parse("1.0.0"), SemanticVersion.Parse("1.2.0")) == "v1.2.0", "a v<version> folder becomes the new version's");
+        Check(UpdateInstaller.FolderNameFor(Path.Combine(Path.GetTempPath(), "games", "v1.0.0"), SemanticVersion.Parse("1.0.0"), SemanticVersion.Parse("1.2.0")) == "v1.2.0", "a v<version> folder becomes the new version's");
         Check(UpdateInstaller.FolderNameFor("/games/game-1.0.0-windows-x64", SemanticVersion.Parse("1.0.0"), SemanticVersion.Parse("1.2.0")) == "game-1.2.0-windows-x64", "a release zip's folder name keeps its shape");
         Check(UpdateInstaller.FolderNameFor("/games/My Game Playtest", SemanticVersion.Parse("1.0.0"), SemanticVersion.Parse("1.2.0")) == "My Game Playtest v1.2.0", "a folder the player named keeps its name, with the version added");
         Check(UpdateInstaller.FolderNameFor("/games/Game 11.0.0", SemanticVersion.Parse("1.0.0"), SemanticVersion.Parse("1.2.0")) == "Game 11.0.0 v1.2.0", "a longer number that merely contains the version is not rewritten");
