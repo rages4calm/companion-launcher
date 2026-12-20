@@ -51,12 +51,13 @@ public sealed partial class CompanionView
 
     string PreferencesFolder => controller.Adapter is JsonGameAdapterBase json ? json.DataRoot : Path.Combine(CompanionDataPaths.DesktopRoot(), controller.Definition.Id);
 
-    void InitializePad(IControllerBackend? given)
+    void InitializePad(IControllerBackend? given, IUiSoundOutput? givenSound = null)
     {
         preferences = LauncherPreferences.Load(PreferencesFolder);
         silent = given is SimulatedControllerBackend || Environment.GetEnvironmentVariable(SilentVariable) == "1";
-        IUiSoundOutput? output = null;
-        if (!silent && !OperatingSystem.IsAndroid() && !OperatingSystem.IsIOS())
+        IUiSoundOutput? output = silent ? null : givenSound;
+        if (silent) givenSound?.Dispose();
+        if (output is null && !silent && !OperatingSystem.IsAndroid() && !OperatingSystem.IsIOS())
         {
             var sdl = new Sdl3UiSoundOutput((controller.Adapter as IControllerAwareGame)?.Sdl3SearchDirectories);
             if (sdl.Available) output = sdl; else sdl.Dispose();
@@ -225,20 +226,23 @@ public sealed partial class CompanionView
     void Back()
     {
         if (Focused() is KeyCaptureButton { Capturing: true } listening) { listening.Cancel(); return; }
+        // In the narrow layout (phones, small tablets) the sidebar is hidden and the page picker does its job.
+        var narrow = railHost is { IsVisible: false };
+        Control? PageLink(string id) => narrow ? navigation : RailButton(id);
         if (current == "controller")
         {
             Navigate("play");
-            if (RailButton("play") is { } home) FocusControl(home);
+            if (PageLink("play") is { } home) FocusControl(home);
             sounds.Play(UiSound.Back);
             return;
         }
-        if (Focused() is { } focus && InRail(focus))
+        if (Focused() is { } focus && (narrow ? ReferenceEquals(focus, navigation) : InRail(focus)))
         {
             if (current == "play") { sounds.Play(UiSound.Error); return; }
             Navigate("play");
-            if (RailButton("play") is { } home) FocusControl(home);
+            if (PageLink("play") is { } home) FocusControl(home);
         }
-        else if (RailButton(current) is { } link) FocusControl(link);
+        else if (PageLink(current) is { } link) FocusControl(link);
         sounds.Play(UiSound.Back);
     }
 
@@ -280,19 +284,28 @@ public sealed partial class CompanionView
 
     static void Click(global::Avalonia.Controls.Button button) => button.RaiseEvent(new RoutedEventArgs(global::Avalonia.Controls.Button.ClickEvent, button));
 
-    /// <summary>The "Sounds" switch for the sidebar foot (only when sound can play).</summary>
-    Control? SoundSwitch()
+    readonly List<ToggleSwitch> soundSwitches = new();
+
+    /// <summary>
+    /// The "Sounds" switch (only when sound can play): in the sidebar foot, and in the footer of the narrow layout,
+    /// where the sidebar is hidden. The two copies stay in step.
+    /// </summary>
+    Control? SoundSwitch(string block)
     {
         if (!sounds.Available) return null;
-        var toggle = new ToggleSwitch { Name = "rail.sounds-switch", IsChecked = preferences.Sounds, OnContent = "Sounds on", OffContent = "Sounds off" };
+        var toggle = new ToggleSwitch { Name = block + ".sounds-switch", IsChecked = preferences.Sounds, OnContent = "Sounds on", OffContent = "Sounds off" };
         AutomationProperties.SetName(toggle, "Interface sounds");
         toggle.IsCheckedChanged += (_, _) =>
         {
-            preferences = preferences with { Sounds = toggle.IsChecked == true };
-            sounds.Enabled = preferences.Sounds;
+            var on = toggle.IsChecked == true;
+            if (on == preferences.Sounds) return;   // the other copy following along
+            preferences = preferences with { Sounds = on };
+            sounds.Enabled = on;
             if (!silent) preferences.Save(PreferencesFolder);
+            foreach (var other in soundSwitches) if (!ReferenceEquals(other, toggle)) other.IsChecked = on;
             sounds.Play(UiSound.Accept);
         };
+        soundSwitches.Add(toggle);
         return toggle;
     }
 }

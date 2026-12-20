@@ -11,6 +11,10 @@ public sealed class CompanionApp : Application
 {
     public static Func<IGameAdapter>? AdapterFactory { get; set; }
     public static Func<IGameLaunchService>? LaunchServiceFactory { get; set; }
+    /// <summary>Controllers for hosts without SDL3 (Android: <c>AndroidControllers.Backend</c>). Null: SDL3 on desktop.</summary>
+    public static Func<Companion.Launcher.Input.IControllerBackend?>? ControllerBackendFactory { get; set; }
+    /// <summary>Interface sounds for hosts without SDL3 (Android: <c>new AndroidUiSoundOutput()</c>). Null: SDL3 on desktop.</summary>
+    public static Func<IUiSoundOutput?>? SoundOutputFactory { get; set; }
     public override void Initialize()
     {
         RequestedThemeVariant = ThemeVariant.Dark;
@@ -19,7 +23,8 @@ public sealed class CompanionApp : Application
 
     public override void OnFrameworkInitializationCompleted()
     {
-        CompanionView CreateView() => new(new LauncherController((AdapterFactory ?? throw new InvalidOperationException("Set CompanionApp.AdapterFactory before starting the host."))()), LaunchServiceFactory?.Invoke() ?? new DesktopLaunchService());
+        CompanionView CreateView() => new(new LauncherController((AdapterFactory ?? throw new InvalidOperationException("Set CompanionApp.AdapterFactory before starting the host."))()),
+            LaunchServiceFactory?.Invoke() ?? new DesktopLaunchService(), null, ControllerBackendFactory?.Invoke(), SoundOutputFactory?.Invoke());
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             var view = CreateView();

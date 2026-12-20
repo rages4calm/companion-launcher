@@ -316,7 +316,7 @@ public sealed partial class CompanionView
     Control VersionBlock(string name)
     {
         var block = new StackPanel { Name = name, Spacing = 6 };
-        if (name == "rail" && SoundSwitch() is { } soundSwitch) block.Children.Add(soundSwitch);
+        if (SoundSwitch(name) is { } soundSwitch) block.Children.Add(soundSwitch);
         var version = Text("Version " + LauncherVersion(), 13, muted);
         version.Name = name + ".version";
         block.Children.Add(version);

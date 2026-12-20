@@ -73,11 +73,18 @@ public sealed partial class CompanionView : UserControl
     /// SDL3 is loaded from the game's folders on desktop. Tests pass a <see cref="SimulatedControllerBackend"/>.
     /// </summary>
     public CompanionView(LauncherController controller, IGameLaunchService launches, UpdateService? updateService, IControllerBackend? controllerBackend)
+        : this(controller, launches, updateService, controllerBackend, null) { }
+
+    /// <summary>
+    /// For hosts with their own input and audio (0.14.0): Android passes <c>AndroidControllers.Backend</c> and an
+    /// <c>AndroidUiSoundOutput</c>, since SDL3 is not loaded there. Null keeps the default for the platform.
+    /// </summary>
+    public CompanionView(LauncherController controller, IGameLaunchService launches, UpdateService? updateService, IControllerBackend? controllerBackend, IUiSoundOutput? soundOutput)
     {
         this.controller = controller;
         this.launches = launches;
         InitializeExtensions(controllerBackend);
-        InitializePad(controllerBackend);
+        InitializePad(controllerBackend, soundOutput);
         if (updateService is not null) updates = updateService;
         else if (controller.Adapter is IUpdatableGame updatable)
         {

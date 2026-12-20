@@ -94,6 +94,7 @@ internal static class Program
         window.Close();
         checks += PlayChoicesProbe(output);
         checks += PadProbe(output);
+        checks += AndroidInputProbe(output);
         checks += KeyProbe(output);
         checks += JukeboxProbe(output);
         checks += KitProbe(output);
@@ -201,6 +202,78 @@ internal static class Program
         pad.Buttons[(int)PhysicalControl.DpadDown] = false; Tick();
         Check(repeats >= 4, "a held direction repeats");
         window.Close();
+        return count;
+    }
+
+    /// <summary>
+    /// 0.14.0: the path an Android host takes, run anywhere. Android key codes and axis values go through
+    /// AndroidGamepad into a FedControllerBackend; the view gets that backend and a sound output through its
+    /// constructor (as CompanionApp's factories pass them), with no test hooks.
+    /// </summary>
+    static int AndroidInputProbe(string output)
+    {
+        var count = 0;
+        void Check(bool condition, string name) { if (!condition) throw new Exception("FAIL: " + name); count++; }
+        var clock = TimeSpan.Zero;
+        var backend = new FedControllerBackend("Android", () => clock);   // the backend's minimum hold runs on the probe's time
+        var heard = new RecordingSounds();
+        // The silent switch (set for this whole run) rightly mutes a host's output too; this output only records.
+        Environment.SetEnvironmentVariable(CompanionView.SilentVariable, null);
+        CompanionView view;
+        try { view = new CompanionView(new LauncherController(new ChoosingAdapter(Path.Combine(output, "android-input", "data"), null)), new DesktopLaunchService(), null, backend, heard); }
+        finally { Environment.SetEnvironmentVariable(CompanionView.SilentVariable, "1"); }
+        var window = new Window { Width = 1120, Height = 800, Content = view };
+        window.Show(); Pump();
+        void Tick() { clock += TimeSpan.FromMilliseconds(40); view.PollPad(clock); Pump(); }
+        void Key(int keyCode, bool down) => backend.SetButton("7", AndroidGamepad.Button(keyCode)!.Value, down);
+        void Tap(int keyCode) { Key(keyCode, true); Tick(); Key(keyCode, false); Tick(); Tick(); }
+        Control? Focused() => window.FocusManager?.GetFocusedElement() as Control;
+
+        Tick();
+        Check(view.ControllerPrompts.Count == 0, "no prompts before a controller connects");
+        backend.Connect(new ControllerDeviceInfo("7", "Wireless Controller", 0x054c, 0x0ce6, AndroidGamepad.Guid(0x054c, 0x0ce6, false), "UNKNOWN", Api: "Android"));
+        Tick();
+        Check(view.ControllerPrompts.FirstOrDefault()?.Glyph == "✕", "a DualSense seen through Android input shows PlayStation prompts (identified by its USB ids)");
+        Tap(AndroidGamepad.KeyDpadDown);
+        Check(Focused() is Button && heard.Played.Contains(UiSound.Move), $"D-pad down from Android moves focus, with the move sound through the host's output");
+        Tap(AndroidGamepad.KeyButtonR1);
+        Check(view.CurrentPage != "play" && heard.Played[^1] == UiSound.Page, "R1 turns the page");
+        Tap(AndroidGamepad.KeyButtonB);
+        Tap(AndroidGamepad.KeyButtonB);
+        Check(view.CurrentPage == "play" && heard.Played.Contains(UiSound.Back), "B (East) backs out to Play");
+        // A hat-switch D-pad (many Bluetooth pads) and the left stick both navigate.
+        var layout = AndroidGamepad.Layout(new[] { AndroidGamepad.AxisX, AndroidGamepad.AxisY, AndroidGamepad.AxisZ, AndroidGamepad.AxisRz, AndroidGamepad.AxisHatX, AndroidGamepad.AxisHatY, AndroidGamepad.AxisLTrigger, AndroidGamepad.AxisRTrigger });
+        var moves = heard.Played.Count(sound => sound == UiSound.Move);
+        AndroidGamepad.ApplyMotion(backend, "7", layout, axis => axis == AndroidGamepad.AxisHatY ? 1f : 0f); Tick();
+        AndroidGamepad.ApplyMotion(backend, "7", layout, _ => 0f); Tick();
+        Check(heard.Played.Count(sound => sound == UiSound.Move) == moves + 1, "a hat D-pad moves focus once");
+        AndroidGamepad.ApplyMotion(backend, "7", layout, axis => axis == AndroidGamepad.AxisY ? 0.9f : 0f); Tick();
+        AndroidGamepad.ApplyMotion(backend, "7", layout, _ => 0f); Tick();
+        Check(heard.Played.Count(sound => sound == UiSound.Move) == moves + 2, "the left stick moves focus too");
+        // The narrow layout (a phone): no sidebar, so B goes to the page picker, then home.
+        window.Width = 600; Pump(); Tick();
+        Tap(AndroidGamepad.KeyButtonR1);
+        Tap(AndroidGamepad.KeyDpadDown);
+        Tap(AndroidGamepad.KeyButtonB);
+        Check(Focused()?.Name == "navigation" && view.CurrentPage != "play", "narrow: B from a page focuses the page picker");
+        Tap(AndroidGamepad.KeyButtonB);
+        Check(view.CurrentPage == "play" && Focused()?.Name == "navigation", "narrow: B again goes home to Play");
+        var switches = view.GetVisualDescendants().OfType<ToggleSwitch>().Where(toggle => toggle.Name is "rail.sounds-switch" or "footer.sounds-switch").ToList();
+        var footerSwitch = switches.SingleOrDefault(toggle => toggle.Name == "footer.sounds-switch");
+        Check(footerSwitch is { IsEffectivelyVisible: true } && switches.Count == 2, "narrow: the Sounds switch is in the footer, since the sidebar is hidden");
+        footerSwitch!.IsChecked = false; Pump();
+        Check(switches.All(toggle => toggle.IsChecked == false), "the sidebar's copy follows the footer's");
+        footerSwitch.IsChecked = true; Pump();
+        window.Width = 1120; Pump(); Tick();
+        // An instant tap (down and up in the same moment, as `adb shell input gamepad keyevent` sends) still counts once.
+        var pages = heard.Played.Count(sound => sound == UiSound.Page);
+        Key(AndroidGamepad.KeyButtonR1, true); Key(AndroidGamepad.KeyButtonR1, false); Tick(); Tick(); Tick();
+        Check(heard.Played.Count(sound => sound == UiSound.Page) == pages + 1, "an instant tap is held long enough to be read, once");
+        backend.Disconnect("7"); Tick();
+        Check(view.ControllerPrompts.Count == 0, "unplugging the controller hides its prompts");
+        using (var image = window.CaptureRenderedFrame()!) image.Save(Path.Combine(output, "android-input-path.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+        window.Close();
+        view.Shutdown();
         return count;
     }
 

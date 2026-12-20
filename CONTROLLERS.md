@@ -132,8 +132,13 @@ test, which keeps the two sides in step.
   and it says live testing is off.
 - **Simulated** (`SimulatedControllerBackend`) is for tests and `--smoke-test` only. The
   page labels it *SIMULATED CONTROLLERS*.
-- **Android** has no SDL3 in the launcher process. The page edits profiles, and the game
-  reads them at start-up.
+- **Android** (0.14.0, `AndroidControllers` in `Companion.Launcher.Android`) reads controllers
+  through Android's own input: device add/remove, key events and stick/trigger/hat axes, fed into
+  a `FedControllerBackend`. The page lists connected pads, tests buttons live and rumbles where
+  the pad has a motor. Pads are identified by their USB IDs, so a DualSense still shows ✕ ○.
+  Android names face buttons by position (its `BUTTON_A` is the bottom button), which matches
+  this kit's South/East/West/North; a few Nintendo-layout pads report theirs by label instead,
+  depending on the driver. The game reads the profiles at start-up as on desktop.
 
 ## Verified vs expected
 

@@ -14,14 +14,21 @@ namespace Companion.TemplateAndroid;
 public sealed class MainActivity : AvaloniaMainActivity
 {
     AndroidActivityLaunchService? launches;
+    AndroidControllers? controllers;
     bool smokeStarted;
     protected override void OnCreate(global::Android.OS.Bundle? savedInstanceState)
     {
         launches = new AndroidActivityLaunchService(this, typeof(DemoGameActivity), "embedded-demo");
+        controllers ??= new AndroidControllers(this);
         CompanionApp.AdapterFactory = () => new PortableDemoAdapter(Path.Combine(FilesDir!.AbsolutePath, "TemplateDemo"), mobile: true);
         CompanionApp.LaunchServiceFactory = () => launches;
+        CompanionApp.ControllerBackendFactory = () => controllers.Backend;
+        CompanionApp.SoundOutputFactory = () => new AndroidUiSoundOutput();
         base.OnCreate(savedInstanceState);
     }
+    public override bool DispatchKeyEvent(global::Android.Views.KeyEvent? e) => controllers?.Handle(e) == true || base.DispatchKeyEvent(e);
+    public override bool DispatchGenericMotionEvent(global::Android.Views.MotionEvent? e) => controllers?.Handle(e) == true || base.DispatchGenericMotionEvent(e);
+    protected override void OnDestroy() { if (IsFinishing) { controllers?.Dispose(); controllers = null; } base.OnDestroy(); }
     protected override void OnActivityResult(int requestCode, Result resultCode, Intent? data)
     {
         if (launches?.OnActivityResult(requestCode, resultCode) != true) base.OnActivityResult(requestCode, resultCode, data);

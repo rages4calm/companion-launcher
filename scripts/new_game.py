@@ -8,7 +8,7 @@ import json
 import re
 from pathlib import Path
 
-VERSION = "0.13.0"
+VERSION = "0.14.0"
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -327,13 +327,20 @@ using Companion.Launcher.Android;
 public sealed class MainActivity : AvaloniaMainActivity
 {
     AndroidActivityLaunchService? launch;
+    AndroidControllers? controllers;
     protected override void OnCreate(Android.OS.Bundle? state)
     {
         launch = new(this, typeof(GameActivity), "game");
+        controllers ??= new AndroidControllers(this);   // controllers through Android input (no SDL3 in the launcher)
         CompanionApp.AdapterFactory = () => new GameAdapter(Path.Combine(FilesDir!.AbsolutePath, "GameData"));
         CompanionApp.LaunchServiceFactory = () => launch;
+        CompanionApp.ControllerBackendFactory = () => controllers.Backend;
+        CompanionApp.SoundOutputFactory = () => new AndroidUiSoundOutput();
         base.OnCreate(state);
     }
+    public override bool DispatchKeyEvent(Android.Views.KeyEvent? e) => controllers?.Handle(e) == true || base.DispatchKeyEvent(e);
+    public override bool DispatchGenericMotionEvent(Android.Views.MotionEvent? e) => controllers?.Handle(e) == true || base.DispatchGenericMotionEvent(e);
+    protected override void OnDestroy() { if (IsFinishing) { controllers?.Dispose(); controllers = null; } base.OnDestroy(); }
     protected override void OnActivityResult(int code, Result result, Intent? data)
     {
         if (launch?.OnActivityResult(code, result) != true) base.OnActivityResult(code, result, data);

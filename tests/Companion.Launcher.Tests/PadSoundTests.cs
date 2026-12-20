@@ -153,6 +153,84 @@ static class PadSoundTests
         return checks;
     }
 
+    /// <summary>0.14.0: Android input as numbers, and the event-fed backend.</summary>
+    public static int AndroidInput()
+    {
+        var checks = 0;
+        void Check(bool condition, string label) { if (!condition) throw new Exception("FAIL: " + label); checks++; }
+        Check(AndroidGamepad.Button(AndroidGamepad.KeyButtonA) == PhysicalControl.South && AndroidGamepad.Button(AndroidGamepad.KeyButtonB) == PhysicalControl.East
+            && AndroidGamepad.Button(AndroidGamepad.KeyButtonX) == PhysicalControl.West && AndroidGamepad.Button(AndroidGamepad.KeyButtonY) == PhysicalControl.North,
+            "Android's A/B/X/Y are the bottom/right/left/top face buttons");
+        Check(AndroidGamepad.Button(AndroidGamepad.KeyButtonStart) == PhysicalControl.Start && AndroidGamepad.Button(AndroidGamepad.KeyMenu) == PhysicalControl.Start
+            && AndroidGamepad.Button(AndroidGamepad.KeyButtonSelect) == PhysicalControl.Back && AndroidGamepad.Button(AndroidGamepad.KeyBack) == PhysicalControl.Back
+            && AndroidGamepad.Button(AndroidGamepad.KeyButtonMode) == PhysicalControl.Guide, "Start/Menu, Select/Back and Mode (Home) map to the centre buttons");
+        Check(AndroidGamepad.Button(AndroidGamepad.KeyButtonL2) == PhysicalControl.LeftTrigger && AndroidGamepad.Button(AndroidGamepad.KeyThumbR) == PhysicalControl.RightStickPress
+            && AndroidGamepad.Button(AndroidGamepad.KeyDpadLeft) == PhysicalControl.DpadLeft && AndroidGamepad.Button(AndroidGamepad.KeyButtonC) is null && AndroidGamepad.Button(29) is null,
+            "shoulders, sticks and D-pad map; C, Z and letter keys do not");
+        Check(AndroidGamepad.IsControllerSource(AndroidGamepad.SourceGamepad | 0x101) && AndroidGamepad.IsControllerSource(AndroidGamepad.SourceJoystick)
+            && !AndroidGamepad.IsControllerSource(0x101) && !AndroidGamepad.IsControllerSource(0x1002), "only gamepad and joystick sources count (not a keyboard or touch)");
+        var standard = AndroidGamepad.Layout(new[] { 0, 1, 11, 14, 15, 16, 17, 18 });
+        Check(standard is { RightX: 11, RightY: 14, LeftTrigger: 17, RightTrigger: 18, Hat: true }, "the standard layout: right stick on Z/RZ, triggers on LTRIGGER/RTRIGGER, hat D-pad");
+        var racing = AndroidGamepad.Layout(new[] { 0, 1, 11, 14, 22, 23 });
+        Check(racing is { LeftTrigger: 23, RightTrigger: 22, Hat: false }, "triggers on BRAKE/GAS when a pad has no trigger axes");
+        var older = AndroidGamepad.Layout(new[] { 0, 1, 11, 12, 13, 14 });
+        Check(older is { RightX: 11, RightY: 14, LeftTrigger: 12, RightTrigger: 13 }, "with Z/RZ for the stick, RX/RY are the triggers");
+        var alt = AndroidGamepad.Layout(new[] { 0, 1, 12, 13 });
+        Check(alt is { RightX: 12, RightY: 13, LeftTrigger: -1 } && !alt.HasAnalogTriggers, "without Z/RZ, the right stick is on RX/RY");
+        Check(!AndroidGamepad.Layout(new[] { 0, 1 }).HasRightStick, "a pad with one stick has no right stick");
+        Check(AndroidGamepad.Guid(0x054c, 0x0ce6, false) == "030000004c050000e60c000000000000", "the GUID has SDL's shape, so profiles read the same as on desktop");
+
+        var backend = new FedControllerBackend("Android");
+        var rumbled = new List<(string, double, double, int)>();
+        backend.RumbleHandler = (id, low, high, ms) => { rumbled.Add((id, low, high, ms)); return true; };
+        Check(backend.Available && !backend.IsSimulated && backend.Poll().Count == 0, "the fed backend starts empty and is real hardware, not simulated");
+        backend.SetButton("3", PhysicalControl.South, true);
+        backend.Connect(new ControllerDeviceInfo("3", "Pad", 1, 2, "", "UNKNOWN", Rumble: true));
+        backend.Connect(new ControllerDeviceInfo("9", "Second", 3, 4, "", "UNKNOWN"));
+        Check(backend.State("3")!.Buttons.All(down => !down), "events for an unknown controller are ignored");
+        backend.SetButton("3", PhysicalControl.South, true);
+        backend.SetButton("3", PhysicalControl.RightTrigger, true);
+        AndroidGamepad.ApplyMotion(backend, "3", standard, axis => axis switch { 0 => -1.4f, 14 => 0.6f, 17 => 0.3f, 15 => 1f, _ => 0f });
+        var state = backend.State("3")!;
+        Check(state.IsPressed(PhysicalControl.South) && state.LeftX == -1 && state.RightY == 0.6f && Math.Abs(state.LeftTrigger - 0.3) < 1e-6 && state.RightTrigger == 0,
+            "buttons and axes arrive (clamped); the analog axis then overrides the digital trigger");
+        Check(state.IsPressed(PhysicalControl.DpadRight) && !state.IsPressed(PhysicalControl.DpadLeft), "the hat sets D-pad buttons");
+        Check(backend.Poll().Select(device => device.InstanceId).SequenceEqual(new[] { "3", "9" }), "controllers are listed in the order they connected");
+        Check(backend.Rumble("3", 2, 0.5, 9000) && rumbled[0] == ("3", 1, 0.5, 5000) && !backend.Rumble("9", 1, 1, 100) && rumbled.Count == 1,
+            "rumble reaches the host, clamped, and only for a controller that has a motor");
+        backend.Connect(new ControllerDeviceInfo("3", "Pad (renamed)", 1, 2, "", "UNKNOWN", Rumble: true));
+        Check(backend.State("3")!.IsPressed(PhysicalControl.South) && backend.Poll()[0].Name == "Pad (renamed)", "a changed description keeps the state");
+        backend.Suspend();
+        backend.SetButton("3", PhysicalControl.North, true);
+        Check(!backend.State("3")!.Pressed().Any(), "while the game runs every button reads released and events are ignored");
+        backend.Poll();
+        backend.SetButton("3", PhysicalControl.North, true);
+        Check(backend.State("3")!.IsPressed(PhysicalControl.North), "the next poll resumes");
+        backend.Disconnect("3");
+        Check(backend.State("3") is null && backend.Poll().Count == 1, "a disconnected controller is gone");
+
+        var time = TimeSpan.Zero;
+        var timed = new FedControllerBackend("Android", () => time);
+        timed.Connect(new ControllerDeviceInfo("1", "Pad", 1, 2, "", "UNKNOWN"));
+        timed.SetButton("1", PhysicalControl.South, true);
+        timed.SetButton("1", PhysicalControl.South, false);   // an instant tap
+        Check(timed.State("1")!.IsPressed(PhysicalControl.South), "an instant tap reads as pressed");
+        time = TimeSpan.FromMilliseconds(79);
+        Check(timed.State("1")!.IsPressed(PhysicalControl.South), "for the minimum hold");
+        time = TimeSpan.FromMilliseconds(80);
+        Check(!timed.State("1")!.IsPressed(PhysicalControl.South), "then it is released");
+        timed.SetButton("1", PhysicalControl.East, true);
+        time = TimeSpan.FromMilliseconds(300);
+        timed.SetButton("1", PhysicalControl.East, false);
+        Check(!timed.State("1")!.IsPressed(PhysicalControl.East), "a press longer than the hold is released at once");
+        timed.SetButton("1", PhysicalControl.North, true);
+        timed.SetButton("1", PhysicalControl.North, false);
+        timed.SetButton("1", PhysicalControl.North, true);   // pressed again before the hold ran out
+        time = TimeSpan.FromMilliseconds(500);
+        Check(timed.State("1")!.IsPressed(PhysicalControl.North), "a new press cancels the pending release");
+        return checks;
+    }
+
     sealed class Recorder(List<UiSound> heard) : IUiSoundOutput
     {
         public void Play(UiSound sound, UiSoundClip clip) => heard.Add(sound);

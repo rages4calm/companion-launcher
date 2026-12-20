@@ -422,6 +422,8 @@ Every launcher can now be driven from the couch, with no adapter code:
 - The focused control wears a ring in the rule colour.
 - On the Controller page the buttons are being tested, so only a long hold of East leaves it.
 - SDL3 is loaded the same way as for the Controller page; without SDL3 the launcher simply has no controller navigation.
+  On Android, controllers come from Android's own input instead (see 6c).
+- In a narrow window (a phone) the sidebar is hidden, and East backs out to the page picker at the top instead.
 
 Interface sounds play for moves, presses, page changes, Play and refusals. The built-in sounds are synthesized at run
 time, so the kit ships no audio files. To use the game's own sounds, ship 16-bit PCM WAVs beside the launcher:
@@ -442,8 +444,41 @@ Branding = new LauncherTheme(...)
 - Use only sounds the game's authors made or licensed for this; the kit's no-private-assets rule applies.
 - The player turns sounds on or off in the sidebar. The choice is saved in `launcher-preferences.json` in the data root.
 - Windows plays through the system sound API. The Avalonia shell plays through SDL3's audio where SDL3 is present,
-  and is silent otherwise (Android has no sound yet).
+  and is silent otherwise. Android plays through `AudioTrack` (see 6c).
 - Automated runs stay silent: smoke renders, and anything with `COMPANION_LAUNCHER_SILENT=1` in the environment.
+
+## 6c. Android: controllers and sounds (0.14.0)
+
+The Android host has no SDL3, so `Companion.Launcher.Android` brings its own: `AndroidControllers` reads pads
+through Android's input APIs, and `AndroidUiSoundOutput` plays the interface sounds through an `AudioTrack`. The
+generator's Android template wires both. An existing activity adds five lines:
+
+```csharp
+AndroidControllers? controllers;
+protected override void OnCreate(Android.OS.Bundle? state)
+{
+    controllers ??= new AndroidControllers(this);
+    CompanionApp.ControllerBackendFactory = () => controllers.Backend;
+    CompanionApp.SoundOutputFactory = () => new AndroidUiSoundOutput();
+    // ...AdapterFactory and LaunchServiceFactory as before...
+    base.OnCreate(state);
+}
+public override bool DispatchKeyEvent(Android.Views.KeyEvent? e) => controllers?.Handle(e) == true || base.DispatchKeyEvent(e);
+public override bool DispatchGenericMotionEvent(Android.Views.MotionEvent? e) => controllers?.Handle(e) == true || base.DispatchGenericMotionEvent(e);
+protected override void OnDestroy() { if (IsFinishing) { controllers?.Dispose(); controllers = null; } base.OnDestroy(); }
+```
+
+- **Controller events are consumed by the launcher.** The D-pad and B never reach Avalonia's keyboard focus or the
+  system Back gesture twice; navigation comes from the same polling as on desktop, so it behaves identically.
+  Touch, keyboards and the on-screen Back gesture are untouched.
+- **Mapping** (`AndroidGamepad`, in `Companion.Launcher.Input`, testable anywhere): Android's A/B/X/Y are the
+  bottom/right/left/top buttons; L2/R2 come from `LTRIGGER`/`RTRIGGER`, else `BRAKE`/`GAS`; the right stick from
+  `Z`/`RZ`, else `RX`/`RY`; a hat-switch D-pad sets the D-pad buttons. Controllers get an SDL-shaped GUID from
+  their USB IDs, so saved profiles match the ones made on desktop.
+- **A quick tap is never lost:** each press reads as held for at least 80 ms, longer than the launcher's polling.
+- **Rumble** works on pads with a motor (`VibratorManager` on Android 12+, the pad's `Vibrator` before).
+- **The game itself is unaffected:** while it runs, the launcher reads every button as released.
+- Another platform input (iOS, a console) can feed `FedControllerBackend` the same way.
 
 ## 7. Controllers (optional)
 
@@ -508,7 +543,7 @@ What they add on top of 0.2.0, and where it lands now:
 - **Settings.** Lagoon's native INI editor maps onto `IniDocument` plus `NativeFileStore`.
   Its edition chooser, X68000 setup and save-copy tools stay game code, exposed as tools.
 
-A migration should bump the pins to 0.13.0 in a branch of that game, build against copied
+A migration should bump the pins to 0.14.0 in a branch of that game, build against copied
 fixtures, prove that settings, save and token paths are unchanged, and replace the released
 launcher only when the owner asks.
 

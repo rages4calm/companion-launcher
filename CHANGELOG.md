@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.14.0
+
+- **Android: controllers and interface sounds.** The Android host has no SDL3, so it now uses Android's own APIs:
+  - **`AndroidControllers`** (`Companion.Launcher.Android`) follows pads as they connect and go, reads their buttons,
+    sticks, triggers and hat D-pads, and rumbles pads that have a motor. The launcher is driven exactly as on desktop:
+    the D-pad or stick moves, South selects, East backs out, the shoulders turn pages, Start plays, and the prompt
+    footer shows the pad's own labels (✕ ○ on a DualSense, identified by its USB IDs).
+  - **`AndroidUiSoundOutput`** plays the interface sounds through a low-latency `AudioTrack`.
+  - **`CompanionApp.ControllerBackendFactory` and `SoundOutputFactory`** let a host supply both; the Android sample
+    and the generator's Android template wire them. `CompanionView` takes them as constructor arguments.
+- **`FedControllerBackend` and `AndroidGamepad` (Input):** a controller backend fed by platform events, and the
+  Android key/axis mapping as plain numbers, so both are tested on every platform.
+  - A press always reads as held for at least 80 ms, so a quick tap (or an injected key event) is never missed
+    between polls.
+- **Narrow layout:** with the sidebar hidden (phones), East backs out to the page picker, then home to Play. Before,
+  it tried to focus a hidden sidebar link and did nothing.
+- Verified on an API 37 x86_64 emulator with injected gamepad events: prompts, focus moves, page turns,
+  backing out, and the sound track opening.
+
 ## 0.13.0
 
 - **Jukebox (both shells): the game's own music, played live.** A game implements `IJukeboxGame` (package
