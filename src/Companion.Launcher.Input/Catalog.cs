@@ -93,7 +93,24 @@ public static class ControllerLayouts
                 [PhysicalControl.LeftPaddle1] = "L4", [PhysicalControl.LeftPaddle2] = "L5", [PhysicalControl.RightPaddle1] = "R4", [PhysicalControl.RightPaddle2] = "R5" }),
         new("rog-ally", "ASUS ROG Ally", PromptStyle.Xbox, "handheld", Pad, "Handheld family diagram"),
         new("generic", "Generic controller", PromptStyle.Generic, "generic", Pad, "Generic diagram: buttons are shown by position"),
+        new(RawJoystick, "Plain joystick (button numbers)", PromptStyle.Generic, "generic", Pad with { Guide = true, LowerPaddles = false },
+            "Generic diagram: a plain joystick's buttons are shown by number, as the game reads them", RawLabels()),
     };
+
+    /// <summary>The layout of a plain joystick (0.16.0): labels are the raw button and axis numbers the game reads.</summary>
+    public const string RawJoystick = "raw-joystick";
+
+    private static Dictionary<PhysicalControl, string> RawLabels()
+    {
+        var labels = new Dictionary<PhysicalControl, string>();
+        for (var index = 0; index < Sdl3ControllerBackend.RawButtonsRead; index++) labels[(PhysicalControl)index] = "Button " + index;
+        labels[PhysicalControl.LeftStickLeft] = "Axis 0−"; labels[PhysicalControl.LeftStickRight] = "Axis 0+";
+        labels[PhysicalControl.LeftStickUp] = "Axis 1−"; labels[PhysicalControl.LeftStickDown] = "Axis 1+";
+        labels[PhysicalControl.RightStickLeft] = "Axis 2−"; labels[PhysicalControl.RightStickRight] = "Axis 2+";
+        labels[PhysicalControl.RightStickUp] = "Axis 3−"; labels[PhysicalControl.RightStickDown] = "Axis 3+";
+        labels[PhysicalControl.LeftTrigger] = "Axis 4"; labels[PhysicalControl.RightTrigger] = "Axis 5";
+        return labels;
+    }
 
     /// <summary>Layout menu shown to the player, in this order. "Custom" means: choose diagram and prompts separately.</summary>
     public static readonly IReadOnlyList<(string Id, string Title)> Menu = new (string, string)[]
@@ -102,7 +119,7 @@ public static class ControllerLayouts
         ("playstation4", "PlayStation (DualShock 4)"), ("playstation3", "PlayStation (DualShock 3)"), ("dualsense-edge", "PlayStation (DualSense Edge)"),
         ("switch-pro", "Nintendo Switch"), ("joycon-pair", "Nintendo Switch Joy-Con pair"), ("switch2-pro", "Nintendo Switch 2"),
         ("snes", "SNES / Retro Nintendo"), ("8bitdo-sn30pro-usb", "8BitDo SN30 Pro USB"), ("8bitdo-sn30pro", "8BitDo SN30 Pro / Pro+"), ("8bitdo-sn30", "8BitDo SN30"),
-        ("steam-deck", "Steam Deck"), ("rog-ally", "ASUS ROG Ally"), ("generic", "Generic"), ("custom", "Custom"),
+        ("steam-deck", "Steam Deck"), ("rog-ally", "ASUS ROG Ally"), ("generic", "Generic"), (RawJoystick, "Plain joystick (button numbers)"), ("custom", "Custom"),
     };
 
     public static ControllerLayout Get(string id) => All.FirstOrDefault(layout => layout.Id == id) ?? All.First(layout => layout.Id == "generic");
@@ -119,8 +136,27 @@ public sealed record ControllerDeviceInfo(
 {
     public string HardwareId => $"{Vendor:x4}:{Product:x4}";
     public bool IsSteamVirtual => Vendor == 0x28de && Product == 0x11ff;
+    /// <summary>A plain joystick: SDL has no gamepad mapping for it, so the game reads its raw buttons and axes (0.16.0).</summary>
+    public bool IsRawJoystick => BackendType == Sdl3ControllerBackend.RawJoystickType;
+    /// <summary>For a plain joystick, how many buttons, axes and hats it reports (null for a gamepad).</summary>
+    public RawJoystickCounts? RawCounts { get; init; }
     /// <summary>Profile key: identical controllers share it, different models never collide.</summary>
     public string ProfileKey => $"{HardwareId}:{ControllerIdentifier.Slug(Name)}";
+}
+
+/// <summary>What a plain joystick reports. The game reads buttons 0–14 and axes 0–5; it does not read hats.</summary>
+public sealed record RawJoystickCounts(int Buttons, int Axes, int Hats)
+{
+    /// <summary>A note for the player when the joystick has controls the game cannot read, or null.</summary>
+    public string? UnreadNote()
+    {
+        var unread = new List<string>();
+        static string Range(string one, string many, int first, int last) => first == last ? $"{one} {first}" : $"{many} {first}–{last}";
+        if (Buttons > Sdl3ControllerBackend.RawButtonsRead) unread.Add(Range("button", "buttons", Sdl3ControllerBackend.RawButtonsRead, Buttons - 1));
+        if (Axes > 6) unread.Add(Range("axis", "axes", 6, Axes - 1));
+        if (Hats > 0) unread.Add(Hats == 1 ? "its hat (D-pad)" : $"its {Hats} hats");
+        return unread.Count == 0 ? null : "The game does not read " + string.Join(", ", unread) + " on a plain joystick.";
+    }
 }
 
 public sealed record ControllerIdentification(string LayoutId, IdentificationConfidence Confidence, string Reason)
@@ -165,6 +201,12 @@ public static class ControllerIdentifier
     {
         if (manualLayoutId is { } manual && manual != ControllerLayouts.Automatic && ControllerLayouts.Exists(manual))
             return new(manual, IdentificationConfidence.Manual, "Chosen by you and saved for this controller.");
+        // A plain joystick is read by raw index whatever its IDs say, so its labels are the raw numbers.
+        if (device.IsRawJoystick)
+            return new(ControllerLayouts.RawJoystick, IdentificationConfidence.Exact,
+                "SDL has no gamepad mapping for this controller, so the game reads it as a plain joystick: buttons and axes by number. "
+                + (device.RawCounts?.UnreadNote() is { } note ? note + " " : "")
+                + "If this is a gamepad, adding its SDL mapping (or a newer SDL3) lets the game read it as one.");
         var name = device.Name ?? "";
         var named = FromName(name);
         if (Known.TryGetValue((device.Vendor, device.Product), out var known))

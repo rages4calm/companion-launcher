@@ -83,12 +83,21 @@ public sealed class SimulatedControllerBackend : IControllerBackend
 /// SDL3 gamepad backend, loaded at run time from the game's own SDL3 library (or one on the search path), so the
 /// launcher identifies controllers exactly as the game's SDL3 runtime will. If SDL3 is missing the backend reports
 /// itself unavailable and the Controls page still works through manual layout selection.
+/// <para>Since 0.16.0 it also lists <b>plain joysticks</b>: devices SDL has no gamepad mapping for, which a snesrecomp
+/// game still plays by raw index. Their raw button N (N &lt; 15) reads as <see cref="PhysicalControl"/> N, axes 0–1
+/// as the left stick, 2–3 as the right stick and 4–5 as the triggers, exactly as the game reads them, so bindings
+/// made on the page mean the same in game. They report <see cref="RawJoystickType"/> as their backend type.</para>
 /// </summary>
 public sealed unsafe class Sdl3ControllerBackend : IControllerBackend
 {
     private const uint InitGamepad = 0x00002000;
+    /// <summary>The backend type of a plain joystick (no SDL gamepad mapping); see <see cref="ControllerLayouts.RawJoystick"/>.</summary>
+    public const string RawJoystickType = "JOYSTICK";
+    /// <summary>Raw buttons the game reads (0–14, in <see cref="PhysicalControl"/> order); higher ones it ignores.</summary>
+    public const int RawButtonsRead = 15;
     private readonly IntPtr library;
     private readonly Dictionary<uint, IntPtr> open = new();
+    private readonly Dictionary<uint, IntPtr> joysticks = new();
     private readonly Dictionary<uint, ControllerDeviceInfo> info = new();
     private bool initialized;
 
@@ -132,6 +141,20 @@ public sealed unsafe class Sdl3ControllerBackend : IControllerBackend
     private delegate* unmanaged[Cdecl]<uint, Guid16> guidForId;
     private delegate* unmanaged[Cdecl]<Guid16, byte*, int, void> guidToString;
     private delegate* unmanaged[Cdecl]<IntPtr, uint> instanceId;
+    // Plain joysticks (0.16.0).
+    private delegate* unmanaged[Cdecl]<void> updateJoysticks;
+    private delegate* unmanaged[Cdecl]<int*, uint*> getJoysticks;
+    private delegate* unmanaged[Cdecl]<uint, byte> isGamepad;
+    private delegate* unmanaged[Cdecl]<uint, IntPtr> openJoystick;
+    private delegate* unmanaged[Cdecl]<IntPtr, void> closeJoystick;
+    private delegate* unmanaged[Cdecl]<IntPtr, byte*> joystickName, joystickSerial;
+    private delegate* unmanaged[Cdecl]<IntPtr, ushort> joystickVendor, joystickProduct, joystickVersion;
+    private delegate* unmanaged[Cdecl]<IntPtr, int> joystickAxes, joystickButtons, joystickHats, joystickConnection, joystickPlayer;
+    private delegate* unmanaged[Cdecl]<IntPtr, int, byte> joystickButton;
+    private delegate* unmanaged[Cdecl]<IntPtr, int, short> joystickAxis;
+    private delegate* unmanaged[Cdecl]<IntPtr, ushort, ushort, uint, byte> joystickRumble;
+    private delegate* unmanaged[Cdecl]<IntPtr, uint> joystickProperties;
+    private delegate* unmanaged[Cdecl]<uint, Guid16> joystickGuidForId;
 
     [StructLayout(LayoutKind.Sequential)] private struct Guid16 { public fixed byte Data[16]; }
 
@@ -165,6 +188,26 @@ public sealed unsafe class Sdl3ControllerBackend : IControllerBackend
         guidForId = (delegate* unmanaged[Cdecl]<uint, Guid16>)F("SDL_GetGamepadGUIDForID");
         guidToString = (delegate* unmanaged[Cdecl]<Guid16, byte*, int, void>)F("SDL_GUIDToString");
         instanceId = (delegate* unmanaged[Cdecl]<IntPtr, uint>)F("SDL_GetGamepadID");
+        updateJoysticks = (delegate* unmanaged[Cdecl]<void>)F("SDL_UpdateJoysticks");
+        getJoysticks = (delegate* unmanaged[Cdecl]<int*, uint*>)F("SDL_GetJoysticks");
+        isGamepad = (delegate* unmanaged[Cdecl]<uint, byte>)F("SDL_IsGamepad");
+        openJoystick = (delegate* unmanaged[Cdecl]<uint, IntPtr>)F("SDL_OpenJoystick");
+        closeJoystick = (delegate* unmanaged[Cdecl]<IntPtr, void>)F("SDL_CloseJoystick");
+        joystickName = (delegate* unmanaged[Cdecl]<IntPtr, byte*>)F("SDL_GetJoystickName");
+        joystickSerial = (delegate* unmanaged[Cdecl]<IntPtr, byte*>)F("SDL_GetJoystickSerial");
+        joystickVendor = (delegate* unmanaged[Cdecl]<IntPtr, ushort>)F("SDL_GetJoystickVendor");
+        joystickProduct = (delegate* unmanaged[Cdecl]<IntPtr, ushort>)F("SDL_GetJoystickProduct");
+        joystickVersion = (delegate* unmanaged[Cdecl]<IntPtr, ushort>)F("SDL_GetJoystickProductVersion");
+        joystickAxes = (delegate* unmanaged[Cdecl]<IntPtr, int>)F("SDL_GetNumJoystickAxes");
+        joystickButtons = (delegate* unmanaged[Cdecl]<IntPtr, int>)F("SDL_GetNumJoystickButtons");
+        joystickHats = (delegate* unmanaged[Cdecl]<IntPtr, int>)F("SDL_GetNumJoystickHats");
+        joystickConnection = (delegate* unmanaged[Cdecl]<IntPtr, int>)F("SDL_GetJoystickConnectionState");
+        joystickPlayer = (delegate* unmanaged[Cdecl]<IntPtr, int>)F("SDL_GetJoystickPlayerIndex");
+        joystickButton = (delegate* unmanaged[Cdecl]<IntPtr, int, byte>)F("SDL_GetJoystickButton");
+        joystickAxis = (delegate* unmanaged[Cdecl]<IntPtr, int, short>)F("SDL_GetJoystickAxis");
+        joystickRumble = (delegate* unmanaged[Cdecl]<IntPtr, ushort, ushort, uint, byte>)F("SDL_RumbleJoystick");
+        joystickProperties = (delegate* unmanaged[Cdecl]<IntPtr, uint>)F("SDL_GetJoystickProperties");
+        joystickGuidForId = (delegate* unmanaged[Cdecl]<uint, Guid16>)F("SDL_GetJoystickGUIDForID");
     }
 
     private static readonly string[] TypeNames = { "UNKNOWN", "STANDARD", "XBOX360", "XBOXONE", "PS3", "PS4", "PS5", "NINTENDO_SWITCH_PRO", "NINTENDO_SWITCH_JOYCON_LEFT", "NINTENDO_SWITCH_JOYCON_RIGHT", "NINTENDO_SWITCH_JOYCON_PAIR", "GAMECUBE" };
@@ -181,7 +224,17 @@ public sealed unsafe class Sdl3ControllerBackend : IControllerBackend
             for (var index = 0; index < count; index++) present.Add(ids[index]);
             free(ids);
         }
+        // Plain joysticks: every joystick SDL has no gamepad mapping for (the game plays these by raw index).
+        updateJoysticks();
+        var raw = new HashSet<uint>();
+        var all = getJoysticks(&count);
+        if (all is not null)
+        {
+            for (var index = 0; index < count; index++) if (!present.Contains(all[index]) && isGamepad(all[index]) == 0) raw.Add(all[index]);
+            free(all);
+        }
         foreach (var gone in open.Keys.Where(id => !present.Contains(id)).ToArray()) { closeGamepad(open[gone]); open.Remove(gone); info.Remove(gone); }
+        foreach (var gone in joysticks.Keys.Where(id => !raw.Contains(id)).ToArray()) { closeJoystick(joysticks[gone]); joysticks.Remove(gone); info.Remove(gone); }
         foreach (var id in present.Where(id => !open.ContainsKey(id)))
         {
             var pad = openGamepad(id);
@@ -189,7 +242,34 @@ public sealed unsafe class Sdl3ControllerBackend : IControllerBackend
             open[id] = pad;
             info[id] = Describe(id, pad);
         }
+        foreach (var id in raw.Where(id => !joysticks.ContainsKey(id)))
+        {
+            var joystick = openJoystick(id);
+            if (joystick == IntPtr.Zero) continue;
+            joysticks[id] = joystick;
+            info[id] = DescribeJoystick(id, joystick);
+        }
         return ControllerIdentifier.Deduplicate(info.OrderBy(pair => pair.Key).Select(pair => pair.Value));
+    }
+
+    private ControllerDeviceInfo DescribeJoystick(uint id, IntPtr joystick)
+    {
+        var buffer = stackalloc byte[40];
+        guidToString(joystickGuidForId(id), buffer, 40);
+        var props = joystickProperties(joystick);
+        bool Cap(string name) { var bytes = System.Text.Encoding.ASCII.GetBytes(name + "\0"); fixed (byte* p = bytes) return booleanProperty(props, p, 0) != 0; }
+        int axes = joystickAxes(joystick), buttons = Math.Min(joystickButtons(joystick), RawButtonsRead);
+        bool Button(PhysicalControl control) => (int)control < buttons;
+        var reported = new ControllerCapabilities(
+            LeftStick: axes >= 2, RightStick: axes >= 4, AnalogTriggers: axes >= 6, DigitalTriggers: false,
+            Guide: Button(PhysicalControl.Guide), Misc1: false, Touchpad: false, Paddles: false,
+            StickPress: Button(PhysicalControl.LeftStickPress), LowerPaddles: false);
+        var connection = joystickConnection(joystick) switch { 1 => "wired", 2 => "wireless", _ => "unknown" };
+        return new(id.ToString(), Text(joystickName(joystick)) ?? "Joystick", joystickVendor(joystick), joystickProduct(joystick), Text(buffer) ?? "", RawJoystickType,
+            connection, Text(joystickSerial(joystick)), joystickVersion(joystick), "SDL3", reported, Cap("SDL.joystick.cap.rumble"), Cap("SDL.joystick.cap.trigger_rumble"), joystickPlayer(joystick))
+        {
+            RawCounts = new RawJoystickCounts(joystickButtons(joystick), axes, joystickHats(joystick)),
+        };
     }
 
     private ControllerDeviceInfo Describe(uint id, IntPtr pad)
@@ -213,7 +293,9 @@ public sealed unsafe class Sdl3ControllerBackend : IControllerBackend
 
     public ControllerState? State(string instanceId)
     {
-        if (!uint.TryParse(instanceId, out var id) || !open.TryGetValue(id, out var pad)) return null;
+        if (!uint.TryParse(instanceId, out var id)) return null;
+        if (joysticks.TryGetValue(id, out var joystick)) return RawState(joystick);
+        if (!open.TryGetValue(id, out var pad)) return null;
         var state = new ControllerState();
         for (var index = 0; index < state.Buttons.Length; index++) state.Buttons[index] = button(pad, index) != 0;
         static double Stick(short value) => Math.Clamp(value / 32767.0, -1, 1);
@@ -223,14 +305,37 @@ public sealed unsafe class Sdl3ControllerBackend : IControllerBackend
         return state;
     }
 
-    public bool Rumble(string instanceId, double low, double high, int milliseconds) =>
-        uint.TryParse(instanceId, out var id) && open.TryGetValue(id, out var pad) &&
-        rumble(pad, (ushort)(Math.Clamp(low, 0, 1) * 65535), (ushort)(Math.Clamp(high, 0, 1) * 65535), (uint)Math.Clamp(milliseconds, 0, 5000)) != 0;
+    /// <summary>A plain joystick, read the way the game reads it (raw button N is control N; axes 0–5 as on a gamepad).</summary>
+    private ControllerState RawState(IntPtr joystick)
+    {
+        var state = new ControllerState();
+        var buttons = Math.Min(joystickButtons(joystick), RawButtonsRead);
+        for (var index = 0; index < buttons; index++) state.Buttons[index] = joystickButton(joystick, index) != 0;
+        var axes = joystickAxes(joystick);
+        double Axis(int index) => index < axes ? joystickAxis(joystick, index) / 32767.0 : 0;
+        state.LeftX = Math.Clamp(Axis(0), -1, 1); state.LeftY = Math.Clamp(Axis(1), -1, 1);
+        state.RightX = Math.Clamp(Axis(2), -1, 1); state.RightY = Math.Clamp(Axis(3), -1, 1);
+        // The game takes a trigger as pressed above 0 (a resting raw trigger sits at -32768).
+        state.LeftTrigger = Math.Clamp(Axis(4), 0, 1); state.RightTrigger = Math.Clamp(Axis(5), 0, 1);
+        return state;
+    }
+
+    public bool Rumble(string instanceId, double low, double high, int milliseconds)
+    {
+        if (!uint.TryParse(instanceId, out var id)) return false;
+        ushort Low() => (ushort)(Math.Clamp(low, 0, 1) * 65535);
+        ushort High() => (ushort)(Math.Clamp(high, 0, 1) * 65535);
+        var length = (uint)Math.Clamp(milliseconds, 0, 5000);
+        if (open.TryGetValue(id, out var pad)) return rumble(pad, Low(), High(), length) != 0;
+        return joysticks.TryGetValue(id, out var joystick) && joystickRumble(joystick, Low(), High(), length) != 0;
+    }
 
     public void Suspend()
     {
         foreach (var pad in open.Values) closeGamepad(pad);
+        foreach (var joystick in joysticks.Values) closeJoystick(joystick);
         open.Clear();
+        joysticks.Clear();
         info.Clear();
     }
 

@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.16.0
+
+Asked for by Breath of Fire after a ROG Ally report.
+- **The Controller page lists plain joysticks**: controllers SDL3 has no gamepad mapping for. A snesrecomp game
+  still plays these by raw index, but the page only listed SDL gamepads, so the player could not see or rebind them.
+  - `Sdl3ControllerBackend` enumerates `SDL_GetJoysticks` too and opens each one SDL does not call a gamepad, with
+    hot-plug in the same poll. It reads them as the game does: raw button N (N < 15) is control N, axes 0–1 the left
+    stick, 2–3 the right, 4–5 the triggers (pressed above 0). Rumble works where the joystick has it.
+  - They report the backend type `JOYSTICK` (`ControllerDeviceInfo.IsRawJoystick`) and their button, axis and hat
+    counts (`RawCounts`).
+  - A new layout, **Plain joystick (button numbers)** (`ControllerLayouts.RawJoystick`), labels every control by its
+    raw number ("Button 3", "Axis 0−", "Axis 4"). It is chosen automatically, even when the IDs are a known gamepad's,
+    and the player can still pick another.
+  - The page explains why, and names controls the game does not read (buttons above 14, axes above 5, hats).
+  - Bindings and `companion-input.ini` are unchanged: they already use the numbering the game reads.
+- **Tests:** an SDL virtual joystick that SDL does not map as a gamepad is listed, read by raw index, unplugged and
+  plugged back in, beside a virtual gamepad that stays a gamepad. It needs a real SDL3 (`COMPANION_TEST_SDL3`), so CI
+  reports it as skipped. Both shells' Controller pages are tested with a plain joystick.
+
 ## 0.15.0
 
 Asked for by the Breath of Fire Archipelago page: tools that say how they went, and section pages that explain

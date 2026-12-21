@@ -510,6 +510,23 @@ internal static class Program
         var runtime = File.ReadAllText(Path.Combine(adapter.ProfileDirectory(controller.Profile), "companion-input.ini"));
         Check(runtime.Contains("device=045e:028e:xbox-360-controller") && runtime.Contains("action.snes.y=right-stick"), "the edit saved companion-input.ini at once");
 
+        // 0.16.0: a plain joystick (no SDL gamepad mapping) is listed, labelled by raw number and explained.
+        var raw = backend.Connect(new ControllerDeviceInfo("sim-raw", "Synthetic Plain Joystick", 0x1209, 0x7000, "03000000091200000070000000000000", Sdl3ControllerBackend.RawJoystickType)
+            { RawCounts = new RawJoystickCounts(16, 6, 1) });
+        Settle(() => session.Devices.Any(device => device.InstanceId == "sim-raw"));
+        session.SelectDevice("sim-raw");
+        Settle(() => session.Layout.Id == ControllerLayouts.RawJoystick && Says("plain joystick"));
+        raw.Buttons[3] = true;
+        Settle(() => session.Pressed.Contains(PhysicalControl.North));
+        Check(session.Label(PhysicalControl.North) == "Button 3" && session.Label(PhysicalControl.LeftStickLeft) == "Axis 0−" && Says("does not read button 15, its hat"),
+            "a plain joystick is labelled by raw number, and the controls the game cannot read are named");
+        Save("portable-controller-plain-joystick.png");
+        raw.Buttons[3] = false;
+        session.SelectDevice("sim-1");
+        backend.Disconnect("sim-raw");
+        Settle(() => session.Devices.All(device => device.InstanceId != "sim-raw"));
+        Check(session.SelectedDevice?.InstanceId == "sim-1", "unplugging it leaves the other controller selected");
+
         view.Navigate("retroachievements"); Pump();
         Check(Control<TextBox>("ra.password").PasswordChar == '•', "password is masked");
         Control<TextBox>("ra.user").Text = "player";

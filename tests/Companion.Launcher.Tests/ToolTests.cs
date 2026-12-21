@@ -47,6 +47,15 @@ static class ToolTests
         Check(LauncherToolLayout.After(set, "Multiworld", "mw.host").Select(tool => tool.Id).SequenceEqual(new[] { "after", "after2" }), "tools after one option keep their order");
         Check(LauncherToolLayout.ForToolsPage(set, new[] { "Multiworld" }).Select(tool => tool.Id).SequenceEqual(new[] { "music", "nowhere", "loose" }),
             "the Tools page keeps tools whose section has no settings page (Music's own page, a missing section), so none is lost");
+        // 0.16.0: what a plain joystick has that the game cannot read.
+        Check(new Companion.Launcher.Input.RawJoystickCounts(15, 6, 0).UnreadNote() is null, "15 buttons and 6 axes: everything is read");
+        Check(new Companion.Launcher.Input.RawJoystickCounts(20, 8, 2).UnreadNote() == "The game does not read buttons 15–19, axes 6–7, its 2 hats on a plain joystick.", "ranges and hats are named");
+        Check(new Companion.Launcher.Input.RawJoystickCounts(16, 7, 1).UnreadNote() == "The game does not read button 15, axis 6, its hat (D-pad) on a plain joystick.", "a single extra is named in the singular");
+        var plainJoystick = new Companion.Launcher.Input.ControllerDeviceInfo("1", "Xbox 360 Controller", 0x045e, 0x028e, "", Companion.Launcher.Input.Sdl3ControllerBackend.RawJoystickType);
+        Check(Companion.Launcher.Input.ControllerIdentifier.Identify(plainJoystick).LayoutId == Companion.Launcher.Input.ControllerLayouts.RawJoystick,
+            "a plain joystick is labelled by raw number even when its IDs are a known gamepad's (the game reads it raw)");
+        Check(Companion.Launcher.Input.ControllerIdentifier.Identify(plainJoystick, "xbox").LayoutId == "xbox", "the player can still choose another layout for it");
+        Check(Companion.Launcher.Input.ControllerLayouts.Menu.Any(item => item.Id == Companion.Launcher.Input.ControllerLayouts.RawJoystick), "the layout menu offers it");
         return checks;
     }
 }

@@ -130,6 +130,13 @@ test, which keeps the two sides in step.
   (`Sdl3SearchDirectories`), so the launcher identifies controllers exactly as the game
   will. It needs SDL 3.2 or newer. Without SDL3 the page still edits layouts and bindings,
   and it says live testing is off.
+- **Plain joysticks (0.16.0).** A controller SDL3 has no gamepad mapping for is still played by a snesrecomp game
+  as a *raw joystick*, so the page lists it too, as "Plain joystick (button numbers)". The game reads its raw button
+  N (0–14) as this kit's control N, axes 0–1 as the left stick, 2–3 as the right stick and 4–5 as the triggers, so
+  the page labels each control by that number ("Button 3", "Axis 0−") and bindings mean the same in game. Buttons
+  above 14, axes above 5 and hats are not read by the game; the page names them when a joystick has any. Hot-plug
+  works as for gamepads. The player can still pick another layout for its labels. Tested with an SDL virtual
+  joystick that SDL does not map as a gamepad (`COMPANION_TEST_SDL3=<folder with SDL3>` runs it; CI skips it).
 - **Simulated** (`SimulatedControllerBackend`) is for tests and `--smoke-test` only. The
   page labels it *SIMULATED CONTROLLERS*.
 - **Android** (0.14.0, `AndroidControllers` in `Companion.Launcher.Android`) reads controllers

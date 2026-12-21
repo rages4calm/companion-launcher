@@ -753,6 +753,23 @@ internal static class Program
             "The default profile's Controls line changed although only the SN30 profile was edited.");
         results.Add(new { name = "controller-remap-swap-capture-apply", passed = true, simulated = true });
 
+        // 0.16.0: a plain joystick (no SDL gamepad mapping) is listed, labelled by raw number and explained.
+        var raw = backend.Connect(new ControllerDeviceInfo("sim-raw", "Synthetic Plain Joystick", 0x1209, 0x7000, "03000000091200000070000000000000", Sdl3ControllerBackend.RawJoystickType)
+            { RawCounts = new RawJoystickCounts(16, 6, 1) });
+        PumpUntil(() => session.Devices.Any(device => device.InstanceId == "sim-raw"), "The plain joystick was not listed.");
+        session.SelectDevice("sim-raw");
+        PumpUntil(() => session.Layout.Id == ControllerLayouts.RawJoystick && VisibleStatus(form, "plain joystick"), "The plain joystick was not identified and explained.");
+        raw.Buttons[3] = true;
+        PumpUntil(() => session.Pressed.Contains(PhysicalControl.North), "A raw button press did not reach the page.");
+        Require(session.Label(PhysicalControl.North) == "Button 3" && session.Label(PhysicalControl.LeftTrigger) == "Axis 4" && VisibleStatus(form, "does not read button 15, its hat"),
+            "The plain joystick is not labelled by raw number, or the unread controls are not named.");
+        Capture(form, Path.Combine(output, "controller-plain-joystick.png"));
+        raw.Buttons[3] = false;
+        session.SelectDevice("sim-1");
+        backend.Disconnect("sim-raw");
+        PumpUntil(() => session.Devices.All(device => device.InstanceId != "sim-raw"), "The unplugged plain joystick stayed listed.");
+        results.Add(new { name = "controller-plain-joystick", passed = true, simulated = true });
+
         // RetroAchievements: sign in (password never stored), refresh progress, sign out.
         Navigation(form, "RetroAchievements").PerformClick();
         Require(Descendants(form).OfType<CheckBox>().Any(box => box.AccessibleName == "Use RetroAchievements"), "The RetroAchievements toggle is not on its own page.");
