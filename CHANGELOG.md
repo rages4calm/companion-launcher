@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.17.1
+
+Reported by Breath of Fire from an Android emulator.
+- **"Save a copy elsewhere…" suggested `…-saves-<date>.zip.zip` on Android.** The suggested name is now passed without
+  its extension; the save dialog adds `.zip` once. Desktop dialogs behave the same.
+- **`Companion.Launcher.Android` is packed.** `scripts/build.ps1` never packed it, so games could not pin it from
+  `packages/`. It is now packed whenever the .NET Android workload, an Android SDK and a JDK are found (`ANDROID_HOME`
+  / `JAVA_HOME`, else Android Studio's default places), lands in the packages ZIP, and is reported as
+  `androidPackagePacked`; without them the build notes the skip instead of failing.
+
 ## 0.17.0
 
 Asked for by Breath of Fire for its Android port.

@@ -50,6 +50,18 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Windows package failed.' }
     & dotnet pack src/Companion.Launcher.Avalonia/Companion.Launcher.Avalonia.csproj -c $Configuration -o packages
     if ($LASTEXITCODE -ne 0) { throw 'Portable package failed.' }
+    # Companion.Launcher.Android needs the .NET Android workload, an Android SDK and a JDK. Packed when all three are
+    # found (ANDROID_HOME / JAVA_HOME, else Android Studio's default places); otherwise skipped with a note, not failed.
+    $androidSdk = @($env:ANDROID_HOME, $env:ANDROID_SDK_ROOT, (Join-Path $env:LOCALAPPDATA 'Android\Sdk')) | Where-Object { $_ -and (Test-Path -LiteralPath (Join-Path $_ 'platforms')) } | Select-Object -First 1
+    $androidJdk = @($env:JAVA_HOME, 'C:\Program Files\Android\Android Studio\jbr') | Where-Object { $_ -and (Test-Path -LiteralPath (Join-Path $_ 'bin')) } | Select-Object -First 1
+    $androidWorkload = ((& dotnet workload list) | Out-String) -match '(?m)^\s*android\s'
+    $androidPacked = $false
+    if ($androidWorkload -and $androidSdk -and $androidJdk) {
+        & dotnet pack src/Companion.Launcher.Android/Companion.Launcher.Android.csproj -c $Configuration -o packages "-p:AndroidSdkDirectory=$androidSdk" "-p:JavaSdkDirectory=$androidJdk"
+        if ($LASTEXITCODE -ne 0) { throw 'Android package failed.' }
+        $androidPacked = $true
+    }
+    else { Write-Output 'Note: Companion.Launcher.Android was not packed (needs the android workload, an Android SDK and a JDK).' }
     $portableOutput = Join-Path $launcherRoot ('build\portable-smoke\' + [Guid]::NewGuid().ToString('N'))
     & dotnet run --project tests/Companion.Launcher.Portable.Tests -c $Configuration -- --output $portableOutput
     if ($LASTEXITCODE -ne 0) { throw 'Portable UI checks failed.' }
@@ -79,6 +91,7 @@ try {
         demoDraftChecks = $smokeResult.draftChecks
         demoSmokeReport = (Join-Path $smokeOutput 'smoke-test.json')
         pinnedPackageConsumers = $consumerResult.consumers
+        androidPackagePacked = $androidPacked
         packageHashes = $consumerResult.packages
         sourceArchive = $exportResult.sourceArchive
         sourceSha256 = $exportResult.sourceSha256

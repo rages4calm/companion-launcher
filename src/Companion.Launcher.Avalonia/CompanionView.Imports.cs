@@ -145,9 +145,11 @@ public sealed partial class CompanionView
         {
             var storage = TopLevel.GetTopLevel(this)?.StorageProvider;
             if (storage is null || !storage.CanSave) { Notify("This device cannot save files elsewhere. The backup is in " + backup.Path); return; }
+            // The suggested name goes without ".zip": the save dialog adds the extension itself (Android's added it a
+            // second time: "...-1259.zip.zip").
             file = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
             {
-                Title = "Save a copy of your saves", SuggestedFileName = name, DefaultExtension = "zip",
+                Title = "Save a copy of your saves", SuggestedFileName = Path.GetFileNameWithoutExtension(name), DefaultExtension = "zip",
                 FileTypeChoices = new[] { new FilePickerFileType("ZIP archives") { Patterns = new[] { "*.zip" } } },
             });
             target = file is null ? null : new PickedSaveTarget(file.Name, file.OpenWriteAsync);
