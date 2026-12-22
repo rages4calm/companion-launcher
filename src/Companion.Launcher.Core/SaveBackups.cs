@@ -99,9 +99,46 @@ public static class SaveBackups
         return safety;
     }
 
+    /// <summary>
+    /// 0.17.0: adds a backup the player brought back (one exported earlier, perhaps from before a reinstall) to the
+    /// backup folder, after checking it is a complete, undamaged save backup. It is then restored like any other.
+    /// </summary>
+    public static SaveBackupEntry Import(string zipPath, string backupDirectory, DateTimeOffset? now = null)
+    {
+        if (new FileInfo(zipPath).Length > MaximumTotalBytes) throw new InvalidDataException("That file is too large to be a save backup.");
+        try
+        {
+            using var archive = ZipFile.OpenRead(zipPath);
+            using var document = JsonDocument.Parse(archive.GetEntry(ManifestName)?.Open() ?? throw new InvalidDataException("That file is not a save backup from this launcher."));
+            DateTimeOffset.Parse(document.RootElement.GetProperty("created").GetString()!);
+            document.RootElement.GetProperty("automatic").GetBoolean();
+            foreach (var file in document.RootElement.GetProperty("files").EnumerateArray())
+            {
+                var entry = archive.GetEntry(file.GetProperty("entry").GetString()!) ?? throw new InvalidDataException("That save backup is incomplete.");
+                using var stream = entry.Open();
+                if (Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant() != file.GetProperty("sha256").GetString())
+                    throw new InvalidDataException("That save backup is damaged.");
+            }
+        }
+        catch (Exception error) when (error is JsonException or KeyNotFoundException or FormatException or InvalidOperationException)
+        { throw new InvalidDataException("That file is not a save backup from this launcher.", error); }
+        Directory.CreateDirectory(backupDirectory);
+        var name = "imported-" + (now ?? DateTimeOffset.Now).ToString("yyyyMMdd-HHmmss-fff") + ".zip";
+        var target = Path.Combine(backupDirectory, name);
+        var temporary = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try { File.Copy(zipPath, temporary); File.Move(temporary, target); }
+        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        return List(backupDirectory).First(entry => entry.Name == name);
+    }
+
+    /// <summary>A file name for exporting a backup: the game's id plus the backup's date.</summary>
+    public static string ExportName(string gameId, SaveBackupEntry backup) =>
+        PickedImports.SafeName(gameId, "game") + "-saves-" + backup.Created.ToString("yyyy-MM-dd-HHmm") + ".zip";
+
     private static void Prune(string directory, int keep)
     {
-        foreach (var old in List(directory).Where(entry => entry.Automatic).Skip(Math.Max(1, keep))) File.Delete(old.Path);
+        // Imported backups are the player's own copies: never pruned with the automatic ones.
+        foreach (var old in List(directory).Where(entry => entry.Automatic && !entry.Name.StartsWith("imported-", StringComparison.Ordinal)).Skip(Math.Max(1, keep))) File.Delete(old.Path);
     }
 
     private static List<(string Root, FileInfo Info, string Relative)> Collect(IReadOnlyList<string> sources)

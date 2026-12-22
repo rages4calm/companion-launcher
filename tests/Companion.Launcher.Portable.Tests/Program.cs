@@ -100,6 +100,7 @@ internal static class Program
         checks += JukeboxProbe(output);
         checks += KitProbe(output);
         checks += UpdatesProbe(output);
+        checks += ContentPickProbe.Run(output, Pump, Until);
         var result = new { passed = true, checks, platform = System.Runtime.InteropServices.RuntimeInformation.OSDescription, output, syntheticOnly = true };
         File.WriteAllText(Path.Combine(output, "verification.json"), JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true }));
         Console.WriteLine(JsonSerializer.Serialize(result)); return 0;

@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.17.0
+
+Asked for by Breath of Fire for its Android port.
+- **Picks without a local path work.** The Avalonia shell only used `TryGetLocalPath()`, and Android's document picker
+  returns `content://` documents with none, so a player could not choose a ROM, patch or music pack. Such a pick is
+  now copied into an app-private import folder (`CompanionView.ImportDirectory`) under its original name and the copy
+  is used. A copy is built under a `.partial` name and size-capped; a failure shows a plain error and changes nothing.
+- **Folders too:** a picked `content://` folder (a music pack) is copied with its subfolders.
+- **One-time copies are removed:** music packs and patches are copied into the game by their importers, so their
+  source copy is deleted right after. When the view opens, copies no profile uses any more are deleted; a selected one
+  never is.
+- **Saves out and back in:** the Saves page offers **Save a copy elsewhere…** (through the system's save dialog) and
+  **Add a backup from a file…** (validated, then restored as usual), since Android removes app storage on uninstall.
+  `SaveBackups.Import` and `ExportName`; imported backups are not pruned with automatic ones.
+- New public types: `PickedImports`, `PickedFolderFile`, `PickedImportException` (Core); `PickedItem`, `PickedFile`,
+  `PickedFolder`, `PickedSaveTarget` and the `PickItem` / `PickSaveFile` hooks (Avalonia). Avalonia 12's storage
+  interfaces cannot be implemented outside Avalonia, so these are how tests and hosts supply a pick.
+- **Tests:** copies (names, collisions, size caps, a stream that fails part-way, refused and cancelled reads, folders
+  that try to climb out), cleanup, and backup import (damaged and foreign ZIPs refused). The portable view is driven
+  with picked items that have no local path: a ROM, a failing document, a music folder with a subfolder, a patch,
+  and a save exported and brought back after the backups were wiped.
+
 ## 0.16.0
 
 Asked for by Breath of Fire after a ROG Ally report.

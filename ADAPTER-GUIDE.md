@@ -480,6 +480,30 @@ protected override void OnDestroy() { if (IsFinishing) { controllers?.Dispose();
 - **The game itself is unaffected:** while it runs, the launcher reads every button as released.
 - Another platform input (iOS, a console) can feed `FedControllerBackend` the same way.
 
+## 6d. Android: picked files and saves (0.17.0)
+
+Android's document picker hands over `content://` documents, which have no path a game can open. The Avalonia
+shell now copies such a pick into an app-private import folder and uses the copy; desktop picks with a real path are
+used as before. Nothing is needed from the adapter.
+
+- **Path options (ROM and the like):** the copy keeps the original file name, sits in its own folder under
+  `CompanionView.ImportDirectory`, and the setting stores the copy's path. A copy is built under a `.partial` name and
+  is limited to 2 GB (4 GB for a folder), so a failed or cancelled copy never looks finished; the player gets a plain
+  error and the setting is unchanged.
+- **Music packs and translation patches** (folders too): copied, imported as usual, then the copy is deleted, since
+  the game keeps its own.
+- **Cleanup:** when the view opens, copies that no profile's settings point at are deleted. A copy that is still
+  selected is never deleted, and nothing is deleted if any profile's settings cannot be read.
+  `ImportDirectory` defaults to `LocalApplicationData/CompanionImports/<game id>`. If you set it, give each game its
+  own folder: cleanup only knows that game's settings.
+- **Saves out and back in:** the Saves page has **Save a copy elsewhere…** (a fresh backup written through the
+  system's save dialog) and **Add a backup from a file…** (checked for completeness and damage, then listed to
+  Restore). App storage is removed with the app on Android, so this is how a player keeps saves across a reinstall.
+  Imported backups are never pruned with the automatic ones.
+- Core API for other shells: `PickedImports` (`ImportFileAsync`, `ImportFolderAsync`, `Prune`, `Delete`) and
+  `SaveBackups.Import` / `ExportName`. Tests and custom hosts can answer pickers with `CompanionView.PickItem`
+  (`PickedFile` / `PickedFolder` with no local path) and `PickSaveFile`.
+
 ## 7. Controllers (optional)
 
 Implement `IControllerAwareGame` (package `Companion.Launcher.Input`). See
@@ -589,7 +613,7 @@ What they add on top of 0.2.0, and where it lands now:
 - **Settings.** Lagoon's native INI editor maps onto `IniDocument` plus `NativeFileStore`.
   Its edition chooser, X68000 setup and save-copy tools stay game code, exposed as tools.
 
-A migration should bump the pins to 0.16.0 in a branch of that game, build against copied
+A migration should bump the pins to 0.17.0 in a branch of that game, build against copied
 fixtures, prove that settings, save and token paths are unchanged, and replace the released
 launcher only when the owner asks.
 

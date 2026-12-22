@@ -139,27 +139,33 @@ public sealed partial class CompanionView
         FlushPendingEdit();
     }
 
-    /// <summary>Opens the system file or folder picker for a path option; null when cancelled or not a local path.</summary>
+    /// <summary>
+    /// Opens the system file or folder picker for a path option; null when cancelled. A pick with no local path
+    /// (Android's content:// documents) is copied into <see cref="ImportDirectory"/> and the copy's path returned (0.17.0).
+    /// </summary>
     async Task<string?> PickForAsync(OptionDefinition option)
     {
         if (PickPath is not null) return PickPath("option:" + option.Id);
-        var storage = TopLevel.GetTopLevel(this)?.StorageProvider;
-        if (storage is null) { Notify("This device has no file picker. Type the path instead."); return null; }
-        if (option.Picker?.Target == PathTarget.Folder)
+        PickedItem? item;
+        if (PickItem is not null) item = PickItem("option:" + option.Id);
+        else
         {
-            var folders = await storage.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = option.Label });
-            var folder = folders.Count > 0 ? folders[0].TryGetLocalPath() : null;
-            if (folders.Count > 0 && folder is null) Notify("That location cannot be used as a folder on this device.");
-            return folder;
+            var storage = TopLevel.GetTopLevel(this)?.StorageProvider;
+            if (storage is null) { Notify("This device has no file picker. Type the path instead."); return null; }
+            if (option.Picker?.Target == PathTarget.Folder)
+                item = PickedItem.From((await storage.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = option.Label })).FirstOrDefault());
+            else
+            {
+                var extensions = option.Picker?.Extensions;
+                var filter = extensions is { Count: > 0 }
+                    ? new[] { new FilePickerFileType(string.IsNullOrWhiteSpace(option.Picker!.FilterName) ? "Supported files" : option.Picker.FilterName) { Patterns = extensions.Select(extension => "*." + extension).ToArray() }, FilePickerFileTypes.All }
+                    : new[] { FilePickerFileTypes.All };
+                item = PickedItem.From((await storage.OpenFilePickerAsync(new FilePickerOpenOptions { Title = option.Label, AllowMultiple = false, FileTypeFilter = filter })).FirstOrDefault());
+            }
         }
-        var extensions = option.Picker?.Extensions;
-        var filter = extensions is { Count: > 0 }
-            ? new[] { new FilePickerFileType(string.IsNullOrWhiteSpace(option.Picker!.FilterName) ? "Supported files" : option.Picker.FilterName) { Patterns = extensions.Select(extension => "*." + extension).ToArray() }, FilePickerFileTypes.All }
-            : new[] { FilePickerFileTypes.All };
-        var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions { Title = option.Label, AllowMultiple = false, FileTypeFilter = filter });
-        var file = files.Count > 0 ? files[0].TryGetLocalPath() : null;
-        if (files.Count > 0 && file is null) Notify("That location cannot be read as a file on this device. Copy the file to local storage first.");
-        return file;
+        if (item is null) return null;
+        try { return (await ResolvePickedAsync(item))?.Path; }
+        finally { item.Dispose(); }
     }
 
     string playChooseKey = "";

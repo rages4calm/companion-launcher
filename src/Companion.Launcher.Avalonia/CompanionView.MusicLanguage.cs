@@ -29,26 +29,33 @@ public sealed partial class CompanionView
         if (controller.Adapter is ILanguageGame) pages.Add("language", "Language");
     }
 
-    async Task<string?> PickAsync(string kind)
+    /// <summary>
+    /// A music pack or patch to import once. A pick with no local path is copied first (0.17.0); the caller passes the
+    /// result to <see cref="DiscardCopy"/> when the import is done, since the game keeps its own copy.
+    /// </summary>
+    async Task<Picked?> PickAsync(string kind)
     {
-        if (PickPath is not null) return PickPath(kind);
-        var storage = TopLevel.GetTopLevel(this)?.StorageProvider;
-        if (storage is null) return null;
-        if (kind == "music-folder")
+        if (PickPath is not null) return PickPath(kind) is { } path ? new Picked(path, false) : null;
+        PickedItem? item;
+        if (PickItem is not null) item = PickItem(kind);
+        else
         {
-            var folders = await storage.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Choose the folder that holds the music pack's .pcm files" });
-            return folders.Count > 0 ? folders[0].TryGetLocalPath() : null;
+            var storage = TopLevel.GetTopLevel(this)?.StorageProvider;
+            if (storage is null) return null;
+            if (kind == "music-folder")
+                item = PickedItem.From((await storage.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Choose the folder that holds the music pack's .pcm files" })).FirstOrDefault());
+            else
+                item = PickedItem.From((await storage.OpenFilePickerAsync(new FilePickerOpenOptions
+                {
+                    Title = kind == "music-zip" ? "Choose the music pack's ZIP file" : "Choose the translation patch",
+                    FileTypeFilter = kind == "music-zip"
+                        ? new[] { new FilePickerFileType("ZIP archives") { Patterns = new[] { "*.zip" } } }
+                        : new[] { new FilePickerFileType("Patches") { Patterns = new[] { "*.ips", "*.bps", "*.ups" } } },
+                })).FirstOrDefault());
         }
-        var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
-        {
-            Title = kind == "music-zip" ? "Choose the music pack's ZIP file" : "Choose the translation patch",
-            FileTypeFilter = kind == "music-zip"
-                ? new[] { new FilePickerFileType("ZIP archives") { Patterns = new[] { "*.zip" } } }
-                : new[] { new FilePickerFileType("Patches") { Patterns = new[] { "*.ips", "*.bps", "*.ups" } } },
-        });
-        var path = files.Count > 0 ? files[0].TryGetLocalPath() : null;
-        if (files.Count > 0 && path is null) Notify("That location cannot be read as a file on this device. Copy the file to local storage first.");
-        return path;
+        if (item is null) return null;
+        try { return await ResolvePickedAsync(item); }
+        finally { item.Dispose(); }
     }
 
     async Task OpenPageAsync(Uri page)
@@ -117,8 +124,9 @@ public sealed partial class CompanionView
     async Task ImportMusicAsync(string kind)
     {
         if (musicOperation is not null || busy) return;
-        var source = await PickAsync(kind);
-        if (source is null) return;
+        var picked = await PickAsync(kind);
+        if (picked is null) return;
+        var source = picked.Path;
         var game = (IMusicPackGame)controller.Adapter;
         musicOperation = new CancellationTokenSource();
         var gate = new ProgressGate<OperationProgress>(value => Notify(value.Detail));
@@ -133,7 +141,7 @@ public sealed partial class CompanionView
         catch (OperationCanceledException) { gate.Close(); Notify("Import cancelled. The previous music was kept."); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
         { gate.Close(); Notify(error.Message + " The previous music was kept."); }
-        finally { gate.Close(); musicOperation.Dispose(); musicOperation = null; Navigate(current); }
+        finally { gate.Close(); musicOperation.Dispose(); musicOperation = null; DiscardCopy(picked); Navigate(current); }
     }
 
     // ---------- language ----------
@@ -165,12 +173,14 @@ public sealed partial class CompanionView
 
     async Task AddPatchAsync(ILanguageGame game, ProfileDescriptor profile)
     {
-        if (await PickAsync("language-patch") is not { } path) return;
+        if (await PickAsync("language-patch") is not { } picked) return;
+        var path = picked.Path;
         Try(() =>
         {
             var match = LanguagePatches.Add(game, profile, path);
             Notify($"{match.Name} is ready. Choose it above.");
         });
+        DiscardCopy(picked);
         Navigate("language");
     }
 }

@@ -531,12 +531,21 @@ public sealed partial class CompanionView
         now.IsEnabled = !busy;
         page.Children.Add(now);
         page.Children.Add(Text("Backups are kept in " + directory, 12, muted));
+        // 0.17.0: get saves out of the app and back in (on Android, app storage is removed with the app).
+        var carry = new WrapPanel { Orientation = global::Avalonia.Layout.Orientation.Horizontal };
+        var export = Button("Save a copy elsewhere…", "saves.export", () => _ = ExportSavesAsync(saves));
+        var import = Button("Add a backup from a file…", "saves.import", () => _ = ImportBackupAsync(saves));
+        export.IsEnabled = import.IsEnabled = !busy;
+        export.Margin = new global::Avalonia.Thickness(0, 0, 8, 8);
+        carry.Children.Add(export); carry.Children.Add(import);
+        page.Children.Add(carry);
+        page.Children.Add(Text("A copy saved elsewhere survives uninstalling the game. Add it back here, then Restore it.", 12, muted));
         var list = SaveBackups.List(directory);
         if (list.Count == 0) page.Children.Add(Text("No backups yet.", 13, muted));
         foreach (var entry in list)
         {
             var row = new StackPanel { Spacing = 6 };
-            row.Children.Add(Text($"{entry.Created.LocalDateTime:g} · {(entry.Automatic ? "before playing" : "manual")} · {entry.FileCount} file{(entry.FileCount == 1 ? "" : "s")}", 14));
+            row.Children.Add(Text($"{entry.Created.LocalDateTime:g} · {(entry.Name.StartsWith("imported-", StringComparison.Ordinal) ? "added from a file" : entry.Automatic ? "before playing" : "manual")} · {entry.FileCount} file{(entry.FileCount == 1 ? "" : "s")}", 14));
             var confirming = confirmRestore == entry.Name;
             var restore = Button(confirming ? "Confirm restore (current saves are backed up first)" : "Restore", "backup-restore:" + entry.Name, () =>
             {

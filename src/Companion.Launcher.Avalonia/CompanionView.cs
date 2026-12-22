@@ -86,6 +86,7 @@ public sealed partial class CompanionView : UserControl
         this.launches = launches;
         InitializeExtensions(controllerBackend);
         InitializePad(controllerBackend, soundOutput);
+        AttachedToVisualTree += (_, _) => PruneImports();
         if (updateService is not null) updates = updateService;
         else if (controller.Adapter is IUpdatableGame updatable)
         {
