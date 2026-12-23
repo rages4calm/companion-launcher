@@ -8,6 +8,24 @@ public sealed record ControllerLayout(
     public bool IsFallback => FallbackNote is not null;
     public string Label(PhysicalControl control) =>
         LabelOverrides is not null && LabelOverrides.TryGetValue(control, out var label) ? label : PromptSets.Label(Prompts, control);
+
+    /// <summary>Words for controls that are not where <see cref="PhysicalControls.PositionName"/> says (0.20.0).</summary>
+    public IReadOnlyDictionary<PhysicalControl, string>? PositionOverrides { get; init; }
+    public string PositionName(PhysicalControl control) =>
+        PositionOverrides is not null && PositionOverrides.TryGetValue(control, out var name) ? name : PhysicalControls.PositionName(control);
+
+    /// <summary>
+    /// This layout plus buttons the device has and the layout does not draw (0.20.0). They are named after what the
+    /// system calls them, with no claim about where they sit. A layout with rear buttons of its own is unchanged.
+    /// </summary>
+    internal ControllerLayout WithExtraButtons(IReadOnlyDictionary<PhysicalControl, string>? extra)
+    {
+        if (extra is not { Count: > 0 } || Capabilities.Paddles) return this;
+        var labels = new Dictionary<PhysicalControl, string>(LabelOverrides ?? new Dictionary<PhysicalControl, string>());
+        var positions = new Dictionary<PhysicalControl, string>(PositionOverrides ?? new Dictionary<PhysicalControl, string>());
+        foreach (var (control, label) in extra) { labels[control] = label; positions[control] = "Extra button " + label; }
+        return this with { Capabilities = Capabilities with { Paddles = true, LowerPaddles = false }, LabelOverrides = labels, PositionOverrides = positions };
+    }
 }
 
 public static class PromptSets
@@ -92,6 +110,12 @@ public static class ControllerLayouts
             "Handheld family diagram; trackpads are not drawn", new Dictionary<PhysicalControl, string> { [PhysicalControl.Guide] = "Steam", [PhysicalControl.Misc1] = "···",
                 [PhysicalControl.LeftPaddle1] = "L4", [PhysicalControl.LeftPaddle2] = "L5", [PhysicalControl.RightPaddle1] = "R4", [PhysicalControl.RightPaddle2] = "R5" }),
         new("rog-ally", "ASUS ROG Ally", PromptStyle.Xbox, "handheld", Pad, "Handheld family diagram"),
+        new(Odin3, "AYN Odin 3", PromptStyle.Generic, "handheld", Pad with { DigitalTriggers = true, Paddles = true, LowerPaddles = false },
+            "Handheld family diagram; face buttons are shown by position. Not verified on hardware",
+            new Dictionary<PhysicalControl, string> { [PhysicalControl.LeftPaddle1] = "M1", [PhysicalControl.RightPaddle1] = "M2" })
+        {
+            PositionOverrides = new Dictionary<PhysicalControl, string> { [PhysicalControl.LeftPaddle1] = "Left rear button", [PhysicalControl.RightPaddle1] = "Right rear button" },
+        },
         new("generic", "Generic controller", PromptStyle.Generic, "generic", Pad, "Generic diagram: buttons are shown by position"),
         new(RawJoystick, "Plain joystick (button numbers)", PromptStyle.Generic, "generic", Pad with { Guide = true, LowerPaddles = false },
             "Generic diagram: a plain joystick's buttons are shown by number, as the game reads them", RawLabels()),
@@ -99,6 +123,9 @@ public static class ControllerLayouts
 
     /// <summary>The layout of a plain joystick (0.16.0): labels are the raw button and axis numbers the game reads.</summary>
     public const string RawJoystick = "raw-joystick";
+
+    /// <summary>The AYN Odin 3's built-in controls (0.20.0).</summary>
+    public const string Odin3 = "ayn-odin3";
 
     private static Dictionary<PhysicalControl, string> RawLabels()
     {
@@ -119,7 +146,7 @@ public static class ControllerLayouts
         ("playstation4", "PlayStation (DualShock 4)"), ("playstation3", "PlayStation (DualShock 3)"), ("dualsense-edge", "PlayStation (DualSense Edge)"),
         ("switch-pro", "Nintendo Switch"), ("joycon-pair", "Nintendo Switch Joy-Con pair"), ("switch2-pro", "Nintendo Switch 2"),
         ("snes", "SNES / Retro Nintendo"), ("8bitdo-sn30pro-usb", "8BitDo SN30 Pro USB"), ("8bitdo-sn30pro", "8BitDo SN30 Pro / Pro+"), ("8bitdo-sn30", "8BitDo SN30"),
-        ("steam-deck", "Steam Deck"), ("rog-ally", "ASUS ROG Ally"), ("generic", "Generic"), (RawJoystick, "Plain joystick (button numbers)"), ("custom", "Custom"),
+        ("steam-deck", "Steam Deck"), ("rog-ally", "ASUS ROG Ally"), (Odin3, "AYN Odin 3"), ("generic", "Generic"), (RawJoystick, "Plain joystick (button numbers)"), ("custom", "Custom"),
     };
 
     public static ControllerLayout Get(string id) => All.FirstOrDefault(layout => layout.Id == id) ?? All.First(layout => layout.Id == "generic");
@@ -140,6 +167,11 @@ public sealed record ControllerDeviceInfo(
     public bool IsRawJoystick => BackendType == Sdl3ControllerBackend.RawJoystickType;
     /// <summary>For a plain joystick, how many buttons, axes and hats it reports (null for a gamepad).</summary>
     public RawJoystickCounts? RawCounts { get; init; }
+    /// <summary>Buttons beyond a standard pad's that the device has, with the system's name for each (0.20.0). They can be
+    /// picked on any layout, since the layout may not know about them.</summary>
+    public IReadOnlyDictionary<PhysicalControl, string>? ExtraButtons { get; init; }
+    /// <summary>The model of the device the launcher runs on, for built-in controls whose USB IDs several models share (0.20.0).</summary>
+    public string? HostModel { get; init; }
     /// <summary>Profile key: identical controllers share it, different models never collide.</summary>
     public string ProfileKey => $"{HardwareId}:{ControllerIdentifier.Slug(Name)}";
 }
@@ -207,6 +239,9 @@ public static class ControllerIdentifier
                 "SDL has no gamepad mapping for this controller, so the game reads it as a plain joystick: buttons and axes by number. "
                 + (device.RawCounts?.UnreadNote() is { } note ? note + " " : "")
                 + "If this is a gamepad, adding its SDL mapping (or a newer SDL3) lets the game read it as one.");
+        // Other handhelds use these IDs too, with the rear buttons the other way round, so the model must match.
+        if (device is { Vendor: 0x2020, Product: 0x0111 or 0x0112 } && string.Equals(device.HostModel, "Odin3", StringComparison.OrdinalIgnoreCase))
+            return new(ControllerLayouts.Odin3, IdentificationConfidence.Exact, "AYN Odin 3 built-in controls.");
         var name = device.Name ?? "";
         var named = FromName(name);
         if (Known.TryGetValue((device.Vendor, device.Product), out var known))

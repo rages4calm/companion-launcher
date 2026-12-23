@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0-android</TargetFramework><SupportedOSPlatformVersion>26.0</SupportedOSPlatformVersion>
-    <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><Version>0.19.0</Version>
+    <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><Version>0.20.0</Version>
     <PackageId>Companion.Launcher.Android</PackageId><Authors>Carl Prewitt Jr.</Authors>
     <Description>Android host pieces for Companion Launcher: the game-activity launch bridge, controllers through Android input, and interface sounds through AudioTrack.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression><PackageReadmeFile>README.md</PackageReadmeFile>

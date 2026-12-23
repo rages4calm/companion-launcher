@@ -638,6 +638,24 @@ internal static class Program
         Settle(() => session.Pressed.Contains(PhysicalControl.North));
         Check(session.Label(PhysicalControl.North) == "Button 3" && session.Label(PhysicalControl.LeftStickLeft) == "Axis 0−" && Says("does not read button 15, its hat"),
             "a plain joystick is labelled by raw number, and the controls the game cannot read are named");
+
+        // 0.20.0: a handheld's back buttons (Android's C and Z) are drawn, listed and picked.
+        var handheld = backend.Connect(AndroidGamepad.WithExtraButtons(new ControllerDeviceInfo("sim-handheld", "Synthetic Handheld", 0x1209, 0x7001, "", "UNKNOWN", Api: "Android")));
+        Settle(() => session.Devices.Any(device => device.InstanceId == "sim-handheld"));
+        session.SelectDevice("sim-handheld");
+        Settle(() => session.SelectedDevice?.InstanceId == "sim-handheld" && Has("binding-choice:snes.x") && Control<ComboBox>("binding-choice:snes.x").IsEnabled);
+        handheld.Buttons[(int)PhysicalControl.LeftPaddle1] = true;
+        Settle(() => session.Pressed.Contains(PhysicalControl.LeftPaddle1));
+        Check(view.Diagram!.CenterOf(PhysicalControl.LeftPaddle1) is not null && view.Diagram.CenterOf(PhysicalControl.LeftPaddle2) is null, "the back buttons are drawn, without a second pair");
+        Save("portable-controller-back-buttons.png");
+        handheld.Buttons[(int)PhysicalControl.LeftPaddle1] = false;
+        var backChoice = Control<ComboBox>("binding-choice:snes.x");
+        backChoice.SelectedIndex = backChoice.Items.Cast<object>().ToList().FindIndex(item => item!.ToString() == "Z  ·  Extra button Z");
+        Settle(() => session.Profile.BindingsFor("snes.x").FirstOrDefault()?.Control == PhysicalControl.RightPaddle1);
+        Check(session.Profile.DeviceKey is not null, "picking one binds it for this controller");
+        backend.Disconnect("sim-handheld");
+        session.SelectDevice("sim-raw");
+        Settle(() => session.Layout.Id == ControllerLayouts.RawJoystick);
         Save("portable-controller-plain-joystick.png");
         raw.Buttons[3] = false;
         session.SelectDevice("sim-1");

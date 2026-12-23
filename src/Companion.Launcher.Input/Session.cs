@@ -155,9 +155,11 @@ public sealed class ControllerSession : IUndoableExtension, IDisposable
     public void Poll()
     {
         if (Backend is null || !Backend.Available) { Devices = Array.Empty<ControllerDeviceInfo>(); State = null; return; }
-        var before = string.Join("|", Devices.Select(device => device.InstanceId));
+        // A device can turn out to have extra buttons when one is first pressed: the page then shows them.
+        static string Listed(IReadOnlyList<ControllerDeviceInfo> devices) => string.Join("|", devices.Select(device => device.InstanceId + (device.ExtraButtons is null ? "" : "+")));
+        var before = Listed(Devices);
         Devices = Backend.Poll();
-        var changed = before != string.Join("|", Devices.Select(device => device.InstanceId));
+        var changed = before != Listed(Devices);
         if (SelectedDeviceId is null || SelectedDevice is null)
         {
             var preferred = Draft.Players.FirstOrDefault(player => player.Seat == Seat)?.PreferredDeviceKey;
@@ -186,7 +188,10 @@ public sealed class ControllerSession : IUndoableExtension, IDisposable
     public ControllerProfile Profile => SelectedDevice is { } device && Features.PerDeviceProfiles ? OwnProfile(device) ?? Draft.DefaultProfile : Draft.DefaultProfile;
     public bool EditingDeviceProfile => SelectedDevice is { } device && Features.PerDeviceProfiles && OwnProfile(device) is not null;
 
-    public ControllerLayout Layout
+    /// <summary>The layout shown, including any extra buttons the selected device has.</summary>
+    public ControllerLayout Layout => BaseLayout.WithExtraButtons(SelectedDevice?.ExtraButtons);
+
+    private ControllerLayout BaseLayout
     {
         get
         {
@@ -209,12 +214,32 @@ public sealed class ControllerSession : IUndoableExtension, IDisposable
             if (SelectedDevice?.Reported is not { } reported || Profile.Layout != ControllerLayouts.Automatic) return layout;
             return new(layout.LeftStick && reported.LeftStick, layout.RightStick && reported.RightStick,
                 layout.AnalogTriggers && reported.AnalogTriggers, layout.DigitalTriggers,
-                layout.Guide && reported.Guide, layout.Misc1 && reported.Misc1, layout.Touchpad && reported.Touchpad, layout.Paddles && reported.Paddles, layout.StickPress && reported.StickPress);
+                layout.Guide && reported.Guide, layout.Misc1 && reported.Misc1, layout.Touchpad && reported.Touchpad, layout.Paddles && reported.Paddles, layout.StickPress && reported.StickPress,
+                layout.LowerPaddles && reported.LowerPaddles);
         }
     }
 
     /// <summary>The label printed on a control in the chosen prompt style (the layout's own labels unless prompts are overridden).</summary>
-    public string Label(PhysicalControl control) => Profile.Prompts == PromptStyle.Auto ? Layout.Label(control) : PromptSets.Label(Profile.Prompts, control);
+    public string Label(PhysicalControl control) => Profile.Prompts == PromptStyle.Auto || IsRear(control) ? Layout.Label(control) : PromptSets.Label(Profile.Prompts, control);
+
+    /// <summary>Where the control is, in words, on the chosen layout (0.20.0).</summary>
+    public string PositionName(PhysicalControl control) => Layout.PositionName(control);
+
+    /// <summary>Every control the binding list offers: what the diagram shows, the left stick's directions, and rear or
+    /// extra buttons on diagrams that have no place for them (0.20.0).</summary>
+    public IReadOnlyList<PhysicalControl> BindableControls
+    {
+        get
+        {
+            var caps = Capabilities;
+            return Diagram.VisibleControls(caps).Select(control => control.Control)
+                .Concat(new[] { PhysicalControl.LeftStickUp, PhysicalControl.LeftStickDown, PhysicalControl.LeftStickLeft, PhysicalControl.LeftStickRight,
+                    PhysicalControl.LeftPaddle1, PhysicalControl.RightPaddle1, PhysicalControl.LeftPaddle2, PhysicalControl.RightPaddle2 }.Where(caps.Has)).Distinct().ToArray();
+        }
+    }
+
+    // Rear buttons keep the names printed on the hardware (M1, GL, L4) whatever prompt style is chosen.
+    private static bool IsRear(PhysicalControl control) => control is >= PhysicalControl.RightPaddle1 and <= PhysicalControl.LeftPaddle2;
 
     /// <summary>Visual only: sets the saved layout for this controller (or the default profile when none is connected).</summary>
     public void SetLayout(string layoutId, string? customDiagramLayout = null)

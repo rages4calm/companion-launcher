@@ -60,7 +60,7 @@ internal sealed class ControllerDiagramView : Control
         var actions = BindingEditor.ActionsOn(Session.Profile, Session.Actions, control);
         var label = Session.Label(control);
         var bound = actions.Count == 0 ? "not bound" : string.Join(", ", actions.Select(pair => pair.Action.Label + (pair.Binding.Modifier is { } m ? $" (with {Session.Label(m)})" : "")));
-        return $"{PromptSets.Spoken(label)} ({PhysicalControls.PositionName(control)}): {bound}";
+        return $"{PromptSets.Spoken(label)} ({Session.PositionName(control)}): {bound}";
     }
 
     protected override void OnMouseMove(MouseEventArgs e)

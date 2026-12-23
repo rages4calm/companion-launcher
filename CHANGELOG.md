@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.20.0
+
+Asked for by a Breath of Fire player with an AYN Odin 3.
+- **Back buttons on Android handhelds.** The two buttons Android calls C and Z were ignored. They now light up on the
+  Controllers page and can be picked for any action, on every layout. They appear when the controller reports them, or
+  at the first press if it does not.
+- They are shown as "C" and "Z": which one is on the left differs between handhelds, and on some pads they are not on
+  the back. An **AYN Odin 3** is recognised and shows M1 and M2.
+- **Fixed:** the DualSense Edge and Switch 2 Pro could show four rear buttons instead of two.
+- **Fixed:** the binding list said "Not bound" for a button the connected controller does not have. It now names it.
+- Rear buttons keep their printed names when another label style is chosen.
+- New: `ControllerDeviceInfo.ExtraButtons` and `HostModel`, `ControllerLayout.PositionName`, `ControllerSession.PositionName`
+  and `BindableControls`, `AndroidGamepad.ApplyKey` and `WithExtraButtons`. `AndroidGamepad.Button` now answers for C and Z.
+- **Tests:** simulated only. No handheld with back buttons was available.
+
 ## 0.19.0
 
 Asked for by Breath of Fire, whose mods and language packs do not all go together.

@@ -38,6 +38,12 @@ public sealed class FedControllerBackend(string name = "Platform input", Func<Ti
         }
     }
 
+    /// <summary>Changes a connected controller's description. Its state is kept.</summary>
+    internal void Describe(string instanceId, Func<ControllerDeviceInfo, ControllerDeviceInfo> change)
+    {
+        lock (gate) if (devices.TryGetValue(instanceId, out var device)) devices[instanceId] = (change(device.Info), device.State);
+    }
+
     public void Disconnect(string instanceId)
     {
         lock (gate)
@@ -175,12 +181,40 @@ public static class AndroidGamepad
         KeyButtonStart or KeyMenu => PhysicalControl.Start,
         KeyButtonSelect or KeyBack => PhysicalControl.Back,
         KeyButtonMode => PhysicalControl.Guide,
+        KeyButtonC => PhysicalControl.LeftPaddle1,
+        KeyButtonZ => PhysicalControl.RightPaddle1,
         KeyDpadUp => PhysicalControl.DpadUp,
         KeyDpadDown => PhysicalControl.DpadDown,
         KeyDpadLeft => PhysicalControl.DpadLeft,
         KeyDpadRight => PhysicalControl.DpadRight,
         _ => null,
     };
+
+    private static readonly IReadOnlyDictionary<PhysicalControl, string> ExtraLabels =
+        new Dictionary<PhysicalControl, string> { [PhysicalControl.LeftPaddle1] = "C", [PhysicalControl.RightPaddle1] = "Z" };
+
+    /// <summary>
+    /// Adds the C and Z buttons to a controller's description (0.20.0). Android has no key code for rear buttons;
+    /// handhelds send these two. Which is left differs between models, and on some pads they are not on the back at
+    /// all, so they are called C and Z unless the layout knows better.
+    /// </summary>
+    public static ControllerDeviceInfo WithExtraButtons(ControllerDeviceInfo info) => info with
+    {
+        ExtraButtons = ExtraLabels,
+        Reported = info.Reported is { } reported ? reported with { Paddles = true, LowerPaddles = false } : null,
+    };
+
+    /// <summary>
+    /// Feeds one key event into the backend. False when the key is not a controller button. A C or Z press also shows
+    /// those buttons on a controller that did not report them.
+    /// </summary>
+    public static bool ApplyKey(FedControllerBackend backend, string instanceId, int keyCode, bool down)
+    {
+        if (Button(keyCode) is not { } control) return false;
+        if (down && ExtraLabels.ContainsKey(control)) backend.Describe(instanceId, info => info.ExtraButtons is null ? WithExtraButtons(info) : info);
+        backend.SetButton(instanceId, control, down);
+        return true;
+    }
 
     /// <summary>Which Android axes feed the right stick and the triggers on one device (they differ between pads).</summary>
     public sealed record AxisLayout(int RightX, int RightY, int LeftTrigger, int RightTrigger, bool Hat)

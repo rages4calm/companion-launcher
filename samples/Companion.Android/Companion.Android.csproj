@@ -2,7 +2,7 @@
   <PropertyGroup>
     <TargetFramework>net10.0-android</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
     <SupportedOSPlatformVersion>26.0</SupportedOSPlatformVersion><ApplicationId>org.companion.template</ApplicationId>
-    <ApplicationTitle>Companion Template</ApplicationTitle><ApplicationVersion>23</ApplicationVersion><ApplicationDisplayVersion>0.19.0</ApplicationDisplayVersion>
+    <ApplicationTitle>Companion Template</ApplicationTitle><ApplicationVersion>24</ApplicationVersion><ApplicationDisplayVersion>0.20.0</ApplicationDisplayVersion>
     <AndroidPackageFormats>apk</AndroidPackageFormats><PublishTrimmed>false</PublishTrimmed><RunAOTCompilation>false</RunAOTCompilation><AndroidEnableMarshalMethods>false</AndroidEnableMarshalMethods>
     <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)'==''">android-arm64</RuntimeIdentifier>

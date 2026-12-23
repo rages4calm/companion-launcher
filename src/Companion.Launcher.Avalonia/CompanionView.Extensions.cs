@@ -297,7 +297,7 @@ public sealed partial class CompanionView
     {
         var panel = new StackPanel { Name = "controller.editor", Spacing = 8 };
         var label = session.Label(selected);
-        panel.Children.Add(Text($"{label}  ·  {PhysicalControls.PositionName(selected)}", 18));
+        panel.Children.Add(Text($"{label}  ·  {session.PositionName(selected)}", 18));
         var on = BindingEditor.ActionsOn(session.Profile, session.Actions, selected);
         if (on.Count == 0) panel.Children.Add(Text("Nothing is bound here.", 13, muted));
         foreach (var (action, binding) in on)
@@ -396,9 +396,7 @@ public sealed partial class CompanionView
         page.Children.Add(Text("The same bindings as the diagram, as a list. The original button is what the console called it.", 12, muted));
         foreach (var (a, b, binding) in BindingEditor.AllConflicts(session.Profile, session.Actions))
             page.Children.Add(Text($"Note: {session.Actions.First(x => x.Id == a).Label} and {session.Actions.First(x => x.Id == b).Label} share {binding.Describe(session.Layout)}.", 12, accent));
-        var caps = session.Capabilities;
-        var controls = session.Diagram.VisibleControls(caps).Select(control => control.Control)
-            .Concat(new[] { PhysicalControl.LeftStickUp, PhysicalControl.LeftStickDown, PhysicalControl.LeftStickLeft, PhysicalControl.LeftStickRight }.Where(caps.Has)).Distinct().ToArray();
+        var controls = session.BindableControls;
         var remap = session.Mode == ControllerMode.Remap;
         foreach (var group in session.Actions.GroupBy(action => action.Group))
         {
@@ -408,8 +406,8 @@ public sealed partial class CompanionView
                 var bindings = session.Profile.BindingsFor(action.Id);
                 var current = bindings.FirstOrDefault();
                 var items = new List<ControlDisplay> { new(null, "Not bound") };
-                items.AddRange(controls.Select(control => new ControlDisplay(new PadBinding(control), session.Label(control) + "  ·  " + PhysicalControls.PositionName(control))));
-                if (current is { Modifier: not null }) items.Add(new ControlDisplay(current, current.Describe(session.Layout)));
+                items.AddRange(controls.Select(control => new ControlDisplay(new PadBinding(control), session.Label(control) + "  ·  " + session.PositionName(control))));
+                if (current is not null && items.All(item => item.Binding != current)) items.Add(new ControlDisplay(current, current.Describe(session.Layout)));
                 var choice = new ComboBox { Name = "binding-choice:" + action.Id, ItemsSource = items, SelectedIndex = Math.Max(0, items.FindIndex(item => item.Binding == current)), IsEnabled = remap, MinWidth = 220 };
                 AutomationProperties2.SetName(choice, action.Label + " controller binding");
                 choice.SelectionChanged += (_, _) =>

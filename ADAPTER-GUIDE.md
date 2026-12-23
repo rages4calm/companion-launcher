@@ -519,6 +519,13 @@ protected override void OnDestroy() { if (IsFinishing) { controllers?.Dispose();
   bottom/right/left/top buttons; L2/R2 come from `LTRIGGER`/`RTRIGGER`, else `BRAKE`/`GAS`; the right stick from
   `Z`/`RZ`, else `RX`/`RY`; a hat-switch D-pad sets the D-pad buttons. Controllers get an SDL-shaped GUID from
   their USB IDs, so saved profiles match the ones made on desktop.
+- **Back buttons (0.20.0):** Android has no key code for them; handhelds send `BUTTON_C` and `BUTTON_Z`, which are
+  stored as `left-paddle-1` and `right-paddle-1`. The names are fixed to the key, not to a side: which one is on the
+  left differs between models, and on some generic pads C and Z are ordinary front buttons. So the page calls them
+  "C" and "Z", except on an AYN Odin 3 ("M1" left, "M2" right). Your runtime must read C as `left-paddle-1` and Z as
+  `right-paddle-1` on every device. If it has no name for them, refuse them in your adapter
+  (`SnesRecompGamepadMap.Supports` is false for both). Back buttons that a handheld sets to copy another button
+  cannot be told apart from that button.
 - **A quick tap is never lost:** each press reads as held for at least 80 ms, longer than the launcher's polling.
 - **Rumble** works on pads with a motor (`VibratorManager` on Android 12+, the pad's `Vibrator` before).
 - **The game itself is unaffected:** while it runs, the launcher reads every button as released.
@@ -658,7 +665,7 @@ What they add on top of 0.2.0, and where it lands now:
 - **Settings.** Lagoon's native INI editor maps onto `IniDocument` plus `NativeFileStore`.
   Its edition chooser, X68000 setup and save-copy tools stay game code, exposed as tools.
 
-A migration should bump the pins to 0.19.0 in a branch of that game, build against copied
+A migration should bump the pins to 0.20.0 in a branch of that game, build against copied
 fixtures, prove that settings, save and token paths are unchanged, and replace the released
 launcher only when the owner asks.
 

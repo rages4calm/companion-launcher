@@ -40,10 +40,10 @@ public sealed class AndroidControllers : IDisposable
     public bool Handle(KeyEvent? e)
     {
         if (e is null || !AndroidGamepad.IsControllerSource((int)e.Source)) return false;
-        if (AndroidGamepad.Button((int)e.KeyCode) is not { } control) return false;
+        if (AndroidGamepad.Button((int)e.KeyCode) is null) return false;
         var id = Ensure(e.DeviceId, e.Device);
-        if (e.Action == KeyEventActions.Down) { if (e.RepeatCount == 0) Backend.SetButton(id, control, true); }
-        else if (e.Action == KeyEventActions.Up) Backend.SetButton(id, control, false);
+        if (e.Action == KeyEventActions.Down) { if (e.RepeatCount == 0) AndroidGamepad.ApplyKey(Backend, id, (int)e.KeyCode, true); }
+        else if (e.Action == KeyEventActions.Up) AndroidGamepad.ApplyKey(Backend, id, (int)e.KeyCode, false);
         return true;
     }
 
@@ -105,8 +105,9 @@ public sealed class AndroidControllers : IDisposable
             Guide: Has(Keycode.ButtonMode), StickPress: Has(Keycode.ButtonThumbl));
         var vendor = (ushort)device.VendorId;
         var product = (ushort)device.ProductId;
-        return new(deviceId.ToString(), device.Name ?? "Controller", vendor, product, AndroidGamepad.Guid(vendor, product, false), "UNKNOWN",
-            Api: "Android", Reported: reported, Rumble: HasVibrator(device), PlayerIndex: device.ControllerNumber - 1);
+        var info = new ControllerDeviceInfo(deviceId.ToString(), device.Name ?? "Controller", vendor, product, AndroidGamepad.Guid(vendor, product, false), "UNKNOWN",
+            Api: "Android", Reported: reported, Rumble: HasVibrator(device), PlayerIndex: device.ControllerNumber - 1) { HostModel = Build.Model };
+        return Has(Keycode.ButtonC) || Has(Keycode.ButtonZ) ? AndroidGamepad.WithExtraButtons(info) : info;
     }
 
     static bool HasVibrator(InputDevice device)

@@ -262,7 +262,7 @@ public sealed partial class LauncherForm
     {
         var panel = new FlowLayoutPanel { Name = "controller.editor", FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, BackColor = palette.Surface, Padding = new Padding(16, 12, 16, 12), Margin = new Padding(0, 0, 0, 12) };
         var label = session.Label(selected);
-        var title = palette.Label($"{label}  ·  {PhysicalControls.PositionName(selected)}", 13);
+        var title = palette.Label($"{label}  ·  {session.PositionName(selected)}", 13);
         title.Font = LauncherPalette.Font(13, FontStyle.Bold);
         panel.Controls.Add(title);
         var on = BindingEditor.ActionsOn(session.Profile, session.Actions, selected);
@@ -381,12 +381,10 @@ public sealed partial class LauncherForm
     {
         page.Controls.Add(palette.Label("All controls", 14));
         page.Controls.Add(palette.Label("The same bindings as the diagram, as a list. The original button is what the console called it.", 10, palette.Muted));
-        var caps = session.Capabilities;
         var conflicts = BindingEditor.AllConflicts(session.Profile, session.Actions);
         foreach (var (a, b, binding) in conflicts)
             page.Controls.Add(palette.Label($"Note: {session.Actions.First(x => x.Id == a).Label} and {session.Actions.First(x => x.Id == b).Label} share {binding.Describe(session.Layout)}.", 10, palette.Accent));
-        var controls = session.Diagram.VisibleControls(caps).Select(control => control.Control)
-            .Concat(new[] { PhysicalControl.LeftStickUp, PhysicalControl.LeftStickDown, PhysicalControl.LeftStickLeft, PhysicalControl.LeftStickRight }.Where(caps.Has)).Distinct().ToArray();
+        var controls = session.BindableControls;
         foreach (var group in session.Actions.GroupBy(action => action.Group))
         {
             var groupLabel = palette.Label(group.Key.ToUpperInvariant(), 9, palette.Muted);
@@ -407,9 +405,9 @@ public sealed partial class LauncherForm
                 var choice = new ComboBox { Name = "binding-choice:" + action.Id, Dock = DockStyle.Fill, AccessibleName = action.Label + " controller binding" };
                 ConfigureChoice(choice);
                 choice.Items.Add(new ControlItem(null, "Not bound"));
-                foreach (var control in controls) choice.Items.Add(new ControlItem(new PadBinding(control), session.Label(control) + "  ·  " + PhysicalControls.PositionName(control)));
+                foreach (var control in controls) choice.Items.Add(new ControlItem(new PadBinding(control), session.Label(control) + "  ·  " + session.PositionName(control)));
                 var current = bindings.FirstOrDefault();
-                if (current is { Modifier: not null }) choice.Items.Add(new ControlItem(current, current.Describe(session.Layout)));
+                if (current is not null && choice.Items.Cast<ControlItem>().All(item => item.Binding != current)) choice.Items.Add(new ControlItem(current, current.Describe(session.Layout)));
                 choice.SelectedIndex = Math.Max(0, choice.Items.Cast<ControlItem>().ToList().FindIndex(item => item.Binding == current));
                 choice.Enabled = session.Mode == ControllerMode.Remap;
                 choice.SelectedIndexChanged += (_, _) =>

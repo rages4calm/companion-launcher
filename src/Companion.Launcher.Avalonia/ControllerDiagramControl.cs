@@ -43,7 +43,7 @@ internal sealed class ControllerDiagramControl : Control
     {
         var actions = BindingEditor.ActionsOn(Session.Profile, Session.Actions, control);
         var bound = actions.Count == 0 ? "not bound" : string.Join(", ", actions.Select(pair => pair.Action.Label + (pair.Binding.Modifier is { } m ? $" (with {Session.Label(m)})" : "")));
-        return $"{PromptSets.Spoken(Session.Label(control))} ({PhysicalControls.PositionName(control)}): {bound}";
+        return $"{PromptSets.Spoken(Session.Label(control))} ({Session.PositionName(control)}): {bound}";
     }
 
     void Select(PhysicalControl control)

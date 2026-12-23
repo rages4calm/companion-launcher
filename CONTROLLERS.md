@@ -67,8 +67,8 @@ Nothing in the data tells them apart, so the kit does not guess:
   default profile.
 - **Layout menu:** Automatic, Xbox, Xbox 360, PlayStation (DualSense, DualShock 4,
   DualShock 3, DualSense Edge), Nintendo Switch, Joy-Con pair, Switch 2, SNES / Retro
-  Nintendo, 8BitDo SN30 Pro USB, SN30 Pro / Pro+, SN30, Steam Deck, ROG Ally, Generic and
-  Custom. Custom lets the player pick the diagram and the labels separately.
+  Nintendo, 8BitDo SN30 Pro USB, SN30 Pro / Pro+, SN30, Steam Deck, ROG Ally, AYN Odin 3, Generic
+  and Custom. Custom lets the player pick the diagram and the labels separately.
 - **Button labels:** Match layout, Xbox, PlayStation, Nintendo, SNES or Generic.
 - **Test mode** never edits anything. **Remap** mode edits.
 - **The diagram.** One family drawing per layout: Xbox, PlayStation, Switch, SNES, SN30 Pro,
@@ -157,6 +157,8 @@ test, which keeps the two sides in step.
 | Switch Pro, Joy-Con, Switch 2 Pro | Expected. Switch 2 has no fixed ID in the table, so name and type are used. Not verified on hardware |
 | 8BitDo D-input (2dc8:*) | Expected; simulated only |
 | Steam Deck, ROG Ally | Expected; simulated only |
+| AYN Odin 3 (2020:0111, 2020:0112) | Expected from [another project's fix](https://github.com/Droid-Deck/DroidDeck/pull/4431); simulated only. Other handhelds share these IDs, so the device model must be "Odin3" too |
+| Other Android handhelds with back buttons | Expected: two extra buttons, "C" and "Z"; simulated only |
 | Unknown pads | Generic position-based layout; covered by tests |
 
 Hardware testing still needed: pads other than the SN30 Pro USB, rumble strength on real

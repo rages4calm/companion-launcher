@@ -165,8 +165,8 @@ static class PadSoundTests
             && AndroidGamepad.Button(AndroidGamepad.KeyButtonSelect) == PhysicalControl.Back && AndroidGamepad.Button(AndroidGamepad.KeyBack) == PhysicalControl.Back
             && AndroidGamepad.Button(AndroidGamepad.KeyButtonMode) == PhysicalControl.Guide, "Start/Menu, Select/Back and Mode (Home) map to the centre buttons");
         Check(AndroidGamepad.Button(AndroidGamepad.KeyButtonL2) == PhysicalControl.LeftTrigger && AndroidGamepad.Button(AndroidGamepad.KeyThumbR) == PhysicalControl.RightStickPress
-            && AndroidGamepad.Button(AndroidGamepad.KeyDpadLeft) == PhysicalControl.DpadLeft && AndroidGamepad.Button(AndroidGamepad.KeyButtonC) is null && AndroidGamepad.Button(29) is null,
-            "shoulders, sticks and D-pad map; C, Z and letter keys do not");
+            && AndroidGamepad.Button(AndroidGamepad.KeyDpadLeft) == PhysicalControl.DpadLeft && AndroidGamepad.Button(29) is null,
+            "shoulders, sticks and D-pad map; letter keys do not");
         Check(AndroidGamepad.IsControllerSource(AndroidGamepad.SourceGamepad | 0x101) && AndroidGamepad.IsControllerSource(AndroidGamepad.SourceJoystick)
             && !AndroidGamepad.IsControllerSource(0x101) && !AndroidGamepad.IsControllerSource(0x1002), "only gamepad and joystick sources count (not a keyboard or touch)");
         var standard = AndroidGamepad.Layout(new[] { 0, 1, 11, 14, 15, 16, 17, 18 });
@@ -229,6 +229,99 @@ static class PadSoundTests
         time = TimeSpan.FromMilliseconds(500);
         Check(timed.State("1")!.IsPressed(PhysicalControl.North), "a new press cancels the pending release");
         return checks;
+    }
+
+    /// <summary>0.20.0: C and Z, which handhelds send for their back buttons.</summary>
+    public static int BackButtons(string temporary)
+    {
+        var checks = 0;
+        void Check(bool condition, string label) { if (!condition) throw new Exception("FAIL: " + label); checks++; }
+        var left = PhysicalControl.LeftPaddle1;
+        var right = PhysicalControl.RightPaddle1;
+        Check(AndroidGamepad.Button(AndroidGamepad.KeyButtonC) == left && AndroidGamepad.Button(AndroidGamepad.KeyButtonZ) == right, "C and Z are buttons of their own");
+
+        ControllerDeviceInfo Pad(string id, ushort vendor, ushort product, string? model, bool extra)
+        {
+            var info = new ControllerDeviceInfo(id, "Pad " + id, vendor, product, "", "UNKNOWN", Api: "Android", Reported: new ControllerCapabilities()) { HostModel = model };
+            return extra ? AndroidGamepad.WithExtraButtons(info) : info;
+        }
+        ControllerSession Session(FedControllerBackend backend, string name) =>
+            new(new BackButtonGame(Path.Combine(temporary, "back-buttons", name)), new ProfileDescriptor("original", "Original", "original"), backend) { Mode = ControllerMode.Remap };
+        var time = TimeSpan.Zero;
+        FedControllerBackend Backend() => new("Android", () => time);
+
+        // An unknown pad that reports them.
+        var backend = Backend();
+        var session = Session(backend, "unknown");
+        var captured = new List<PadBinding>();
+        session.Captured += (_, _, binding) => captured.Add(binding);
+        backend.Connect(Pad("1", 0x1234, 0x5678, "SomeHandheld", true));
+        session.Poll();
+        Check(session.Layout.Id == "generic" && session.Capabilities.Has(left) && session.Capabilities.Has(right) && !session.Capabilities.Has(PhysicalControl.LeftPaddle2),
+            "an unknown pad with C and Z shows two extra buttons, not four");
+        Check(session.Label(left) == "C" && session.PositionName(left) == "Extra button C" && session.PositionName(right) == "Extra button Z", "they are called C and Z, with no claim about where they are");
+        Check(session.BindableControls.Contains(left) && session.BindableControls.Contains(right), "and can be picked from the list");
+        session.BeginCapture("test.action", 0);
+        AndroidGamepad.ApplyKey(backend, "1", AndroidGamepad.KeyButtonZ, true);
+        session.Poll();
+        Check(captured.SequenceEqual(new[] { new PadBinding(right) }), "a press is captured");
+        session.Assign("test.action", captured[0], 0, ConflictPolicy.Allow);
+        session.Apply();
+        Check(Session(Backend(), "unknown").Draft.Profiles.Any(value => value.BindingsFor("test.action").FirstOrDefault()?.Control == right), "and kept");
+        // Every layout the player can choose keeps them, also those whose drawing has no place for them.
+        foreach (var layout in ControllerLayouts.All)
+        {
+            session.SetLayout(layout.Id);
+            Check(session.Capabilities.Has(left) && session.BindableControls.Count(control => control == left) == 1, layout.Id + " still offers the extra buttons");
+        }
+        session.SetLayout("8bitdo-sn30pro");
+        session.SetPrompts(PromptStyle.Xbox);
+        Check(session.Label(left) == "C" && session.Label(PhysicalControl.South) == "A", "another label style does not rename them");
+
+        // A pad that did not report them, until one is pressed.
+        backend = Backend();
+        session = Session(backend, "silent");
+        captured.Clear();
+        session.Captured += (_, _, binding) => captured.Add(binding);
+        backend.Connect(Pad("2", 0x1234, 0x5679, null, false));
+        session.Poll();
+        Check(!session.Capabilities.Has(left) && !session.BindableControls.Contains(left), "a pad without C and Z shows no extra buttons");
+        var changes = 0;
+        session.Changed += () => changes++;
+        session.BeginCapture("test.action", 0);
+        changes = 0;
+        AndroidGamepad.ApplyKey(backend, "2", AndroidGamepad.KeyButtonC, true);
+        session.Poll();
+        Check(captured.SequenceEqual(new[] { new PadBinding(left) }) && session.Capabilities.Has(left) && changes > 0, "the first press shows them, refreshes the page and is captured");
+        Check(!AndroidGamepad.ApplyKey(backend, "2", 29, true), "a letter key is not a controller button");
+
+        // Only an Odin 3 is an Odin 3: other handhelds share its USB ids, with the two buttons the other way round.
+        foreach (var product in new ushort[] { 0x0111, 0x0112 })
+        {
+            var odin = ControllerIdentifier.Identify(Pad("3", 0x2020, product, "Odin3", true));
+            Check(odin.LayoutId == ControllerLayouts.Odin3 && odin.Layout.Label(left) == "M1" && odin.Layout.Label(right) == "M2" && odin.Layout.PositionName(left) == "Left rear button", "an Odin 3 has M1 and M2");
+            foreach (var model in new[] { "AYN Thor", "Odin2 Portal", "Odin3 Portal", null })
+                Check(ControllerIdentifier.Identify(Pad("4", 0x2020, product, model, true)).LayoutId == "generic", "the same ids on another model are not an Odin 3: " + model);
+        }
+        backend = Backend();
+        session = Session(backend, "odin");
+        backend.Connect(Pad("5", 0x2020, 0x0111, "Odin3", true));
+        session.Poll();
+        Check(session.Label(left) == "M1" && session.PositionName(right) == "Right rear button" && !session.Capabilities.Has(PhysicalControl.RightPaddle2), "the page shows M1 and M2 and no second pair");
+
+        // The same rule on desktop: a pad with one pair does not show two.
+        session = Session(backend = Backend(), "edge");
+        backend.Connect(new ControllerDeviceInfo("6", "DualSense Edge", 0x054c, 0x0df2, "", "PS5", Reported: new ControllerCapabilities(Paddles: true)));
+        session.Poll();
+        Check(session.Capabilities.Has(left) && !session.Capabilities.Has(PhysicalControl.LeftPaddle2), "a DualSense Edge shows two rear buttons");
+        return checks;
+    }
+
+    sealed class BackButtonGame(string root) : IControllerAwareGame
+    {
+        public IReadOnlyList<InputActionDefinition> InputActions { get; } = new InputActionDefinition[] { new("test.action", "Action", "Shortcuts", new[] { new PadBinding(PhysicalControl.South) }) };
+        public string ControllerConfigurationPath(ProfileDescriptor profile) => Path.Combine(root, "controllers.json");
+        public void ExportToRuntime(ProfileDescriptor profile, ControllerConfiguration configuration) { }
     }
 
     sealed class Recorder(List<UiSound> heard) : IUiSoundOutput
