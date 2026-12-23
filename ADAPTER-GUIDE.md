@@ -99,6 +99,31 @@ keys while keeping comments, order, unknown keys, BOM and newline style. Write t
 back through `NativeFileStore.Write(bytes, revision)`, which is atomic and refuses a stale
 revision. Controller bindings are not options: implement `IControllerAwareGame` (section 6).
 
+## 2a. Settings that do not go together (optional, 0.19.0)
+
+Implement `IOptionAvailability` when one setting rules out another, or a choice needs a file the player may not have:
+
+```csharp
+public OptionAvailability CheckOptions(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values)
+{
+    var answer = new OptionAvailability();
+    if (values["language"].GetString() != "en") answer.Disable("mods.script-fixes", "These fixes are for the English script only.");
+    if (!File.Exists(ScriptPatch)) answer.DisableChoice("mods.script", "definitive", "needs its .ips file");
+    return answer;
+}
+```
+
+- `Disable` greys out the whole option and shows the reason under it: write a full sentence.
+- `DisableChoice` keeps the choice in its list as "Label (reason)": write a few words, without a full stop.
+- `Note(optionId, text)` shows a line under an option that stays usable, for a partial conflict: "Portraits is set to GBA,
+  so the menus show the GBA faces." A greyed-out option shows its reason instead.
+- An On/Off choice is a switch. It is greyed out when the side it would go to is ruled out.
+- `values` holds every option's current value. Do not change anything here: return what is ruled out now.
+- The launcher asks when a settings page opens and once after each change, so a quick look at the disk is fine.
+- **The game still decides what happens.** The stored values are kept, so a ruled-out option can still be on. Ignore it in
+  `BuildLaunchPlan` (or in the game), and never refuse it in `ValidateCustom`, or the player could not change anything.
+- Don't rule out an option that `Readiness.Choose` asks for: the Play page offers it regardless.
+
 ## 3. Launch and setup
 
 `CheckReady` returns a `Readiness`. When the game still needs something from the player (the game folder, the
@@ -573,7 +598,8 @@ public ControllerRuntimeFeatures RuntimeFeatures => new(Vibration: false, StickS
 A section's page can explain itself, hold its own tools where they belong, and show what each tool did:
 
 ```csharp
-// The game definition: a paragraph at the top of the "Archipelago" page (line breaks are kept).
+// The game definition: a paragraph at the top of the "Archipelago" page (line breaks are kept). Since 0.19.0
+// "Language", "RetroAchievements" and "Music" work too.
 Definition = new GameDefinition(id, title, description, options)
 {
     SectionIntros = new Dictionary<string, string>
@@ -632,7 +658,7 @@ What they add on top of 0.2.0, and where it lands now:
 - **Settings.** Lagoon's native INI editor maps onto `IniDocument` plus `NativeFileStore`.
   Its edition chooser, X68000 setup and save-copy tools stay game code, exposed as tools.
 
-A migration should bump the pins to 0.18.0 in a branch of that game, build against copied
+A migration should bump the pins to 0.19.0 in a branch of that game, build against copied
 fixtures, prove that settings, save and token paths are unchanged, and replace the released
 launcher only when the owner asks.
 

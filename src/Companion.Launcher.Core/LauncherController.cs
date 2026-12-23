@@ -243,6 +243,25 @@ public sealed class LauncherController
         return next;
     }
 
+    /// <summary>Why the last <see cref="CheckAvailability"/> failed, or null. A failed check greys nothing out.</summary>
+    public string? AvailabilityError { get; private set; }
+
+    /// <summary>
+    /// Asks the game which options and choices cannot be used with the current values (0.19.0, <see cref="IOptionAvailability"/>).
+    /// Never throws: when the game's check fails, everything stays available and <see cref="AvailabilityError"/> says why.
+    /// </summary>
+    public OptionAvailability CheckAvailability()
+    {
+        AvailabilityError = null;
+        if (Adapter is not IOptionAvailability game) return OptionAvailability.Everything;
+        try { return game.CheckOptions(Profile, Copy(Snapshot).Values) ?? OptionAvailability.Everything; }
+        catch (Exception error)
+        {
+            AvailabilityError = error.Message;
+            return OptionAvailability.Everything;
+        }
+    }
+
     public Readiness GetReadiness() => Adapter.CheckReady(Profile, Snapshot.Values);
 
     public LaunchPlan BuildLaunchPlan(bool resume = false)

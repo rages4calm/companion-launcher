@@ -8,6 +8,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Shared/*.cs" Link="Shared/%(Filename)%(Extension)" />
     <ProjectReference Include="../../src/Companion.Launcher.Windows/Companion.Launcher.Windows.csproj" />
     <ProjectReference Include="../../samples/SampleEngine/SampleEngine.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>

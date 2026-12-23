@@ -166,7 +166,7 @@ public sealed partial class CompanionView
             switch (focus)
             {
                 case ComboBox { ItemCount: > 0 } choice:
-                    var next = Math.Clamp(choice.SelectedIndex + step, 0, choice.ItemCount - 1);
+                    var next = NextChoice(choice, step, wrap: false);
                     if (next != choice.SelectedIndex) { choice.SelectedIndex = next; sounds.Play(UiSound.Move); }
                     else if (!MoveSpatially(focus, direction)) sounds.Play(UiSound.Error);
                     return;
@@ -218,7 +218,7 @@ public sealed partial class CompanionView
             case KeyCaptureButton key when key.IsEffectivelyEnabled: if (key.Capturing) key.Cancel(); else key.Begin(); break;   // then the keyboard
             case ToggleButton toggle when toggle.IsEffectivelyEnabled: toggle.IsChecked = toggle.IsChecked != true; sounds.Play(UiSound.Accept); break;
             case Button { IsEffectivelyEnabled: true } button: Click(button); break;
-            case ComboBox { ItemCount: > 0 } choice: choice.SelectedIndex = (choice.SelectedIndex + 1) % choice.ItemCount; sounds.Play(UiSound.Accept); break;
+            case ComboBox { ItemCount: > 0 } choice: choice.SelectedIndex = NextChoice(choice, 1, wrap: true); sounds.Play(UiSound.Accept); break;
             case { } other when PadFocusable(other): sounds.Play(UiSound.Error); break;
             default: FocusFirst(); sounds.Play(UiSound.Move); break;
         }
@@ -269,7 +269,10 @@ public sealed partial class CompanionView
     void FocusControl(Control target)
     {
         target.Focus(NavigationMethod.Directional);
-        target.BringIntoView();
+        // The line under an option comes into view with it.
+        if (target.Name?.StartsWith("option:", StringComparison.Ordinal) == true)
+            page.GetVisualDescendants().OfType<AvailabilityNote>().FirstOrDefault(note => note.IsVisible && note.Name == "option-note:" + target.Name["option:".Length..])?.BringIntoView();
+        (target is AvailabilityNote ? target.FindAncestorOfType<Border>() ?? target : target).BringIntoView();
     }
 
     Button? RailButton(string id) => rail.Children.OfType<Button>().FirstOrDefault(button => button.Name == "nav:" + id && button.IsEffectivelyVisible)
@@ -278,7 +281,7 @@ public sealed partial class CompanionView
     bool InRail(Control control) => railHost is not null && railHost.IsVisualAncestorOf(control);
 
     static bool PadFocusable(Control control) =>
-        control is global::Avalonia.Controls.Button or ComboBox or Slider or TextBox or NumericUpDown && control.Focusable && control.IsEffectivelyVisible && control.IsEffectivelyEnabled;
+        control is global::Avalonia.Controls.Button or ComboBox or Slider or TextBox or NumericUpDown or AvailabilityNote && control.Focusable && control.IsEffectivelyVisible && control.IsEffectivelyEnabled;
 
     IEnumerable<Control> Focusables() => this.GetVisualDescendants().OfType<Control>().Where(control => PadFocusable(control) && control.Bounds.Width > 0 && control.Bounds.Height > 0
         && !control.GetVisualAncestors().OfType<Control>().Any(ancestor => ancestor is ComboBox or Slider or NumericUpDown));

@@ -97,6 +97,7 @@ internal static class Program
         checks += AndroidInputProbe(output);
         checks += SectionToolsProbe(output);
         checks += CreditsProbe(output);
+        checks += ConflictsProbe(output);
         checks += KeyProbe(output);
         checks += JukeboxProbe(output);
         checks += KitProbe(output);
@@ -309,6 +310,89 @@ internal static class Program
         for (var i = 0; i < 60; i++) Press(PhysicalControl.DpadDown, pad);
         Check(scroller.Offset.Y > 0 && scroller.Offset.Y >= scroller.Extent.Height - scroller.Viewport.Height - 1, "the D-pad reaches the end of the credits");
         window.Close();
+        return count;
+    }
+
+    /// <summary>0.19.0: settings the game rules out are greyed with their reason, at once, and keep their values.</summary>
+    static int ConflictsProbe(string output)
+    {
+        var count = 0;
+        void Check(bool condition, string name) { if (!condition) throw new Exception("FAIL: " + name); count++; }
+        var adapter = new ConflictsAdapter(Path.Combine(output, "conflicts"));
+        var controller = new LauncherController(adapter);
+        var backend = new SimulatedControllerBackend();
+        var view = new CompanionView(controller, new DesktopLaunchService(), null, backend);
+        view.UseSoundOutput(new RecordingSounds());
+        var window = new Window { Width = 1120, Height = 760, Content = view };
+        window.Show(); Pump();
+        T Find<T>(string name) where T : Control => view.GetVisualDescendants().OfType<T>().Single(control => control.Name == name);
+        TextBlock Note(string id) => view.GetLogicalDescendants().OfType<TextBlock>().Single(block => block.Name == "option-note:" + id);
+        string Saved(string id) => controller.Snapshot.Values[id].GetRawText();
+        bool Says(string words) => view.GetVisualDescendants().OfType<TextBlock>().Any(block => block.Text?.Contains(words) == true);
+        void Shot(string name) { using var image = window.CaptureRenderedFrame()!; image.Save(Path.Combine(output, name), new Avalonia.Media.Imaging.PngBitmapEncoderOptions()); }
+
+        view.Navigate("retroachievements"); Pump();
+        Check(Find<TextBlock>("section-intro").Text == "Achievements need the original script.", "the RetroAchievements page shows its intro");
+        view.Navigate("section:Mods"); Pump();
+        var asked = adapter.Asked;
+        var script = Find<ComboBox>("option:script");
+        Check(script.IsEnabled && script.Items[1] is ComboBoxItem { IsEnabled: false, Content: "Definitive script (needs its .ips file)" } && !Note("script").IsVisible, "the choice without its file is greyed in the list and says why");
+        script.SelectedIndex = 1; Pump();
+        Check(script.SelectedIndex == 0 && Saved("script") == "\"original\"" && Says("is not available: needs its .ips file") && adapter.Asked == asked, "a ruled-out choice cannot be picked");
+        script.Focus(); Pump();
+        window.KeyPressQwerty(PhysicalKey.ArrowDown, RawInputModifiers.None); Pump();
+        Check(script.SelectedIndex == 2 && Saved("script") == "\"short\"" && adapter.Asked == asked + 1, "the Down key passes over it, and the game is asked once per change");
+        Find<ToggleSwitch>("option:mod.dash").IsChecked = true; Pump();
+        Check(Note("mod.file").IsVisible && Note("mod.file").Text == ConflictsAdapter.FileNote && !Note("mod.file").Focusable && Find<Control>("option:mod.file").IsEnabled && Find<Button>("browse:mod.file").IsEnabled,
+            "a note shows under a Browse row that stays usable");
+        Note("mod.file").BringIntoView(); Pump();
+        Shot("conflicts-note.png");
+        Find<ToggleSwitch>("option:mod.dash").IsChecked = false; Pump();
+        Check(!Note("mod.file").IsVisible, "the note goes away with its cause");
+        view.Navigate("language"); Pump();
+        Check(Find<TextBlock>("section-intro").Text == "Some mods only work in English.", "the Language page shows its intro");
+        var names = Find<ToggleSwitch>("option:lang.names");
+        Check(names.IsEnabled && !Note("lang.names").IsVisible, "nothing is greyed too early");
+        asked = adapter.Asked;
+        Find<ComboBox>("option:language").SelectedIndex = 1; Pump();
+        Check(adapter.Asked == asked + 1 && !names.IsEnabled && names.IsChecked == true && Note("lang.names").IsVisible && Note("lang.names").Text == ConflictsAdapter.FontReason, "choosing German greys the option at once, with its reason");
+        Check(Avalonia.Automation.AutomationProperties.GetHelpText(names)!.Contains(ConflictsAdapter.FontReason), "screen readers get the reason");
+        Check(Says("German (chosen)") && !Says("English (chosen)"), "the Language page marks the new language as chosen");
+        Shot("conflicts-language.png");
+
+        controller.Commit("script", OptionValue.From("definitive"));
+        view.Navigate("section:Mods"); Pump();
+        var before = File.ReadAllText(Directory.GetFiles(adapter.DataRoot, "settings.json", SearchOption.AllDirectories).Single());
+        Check(new[] { "mod.font", "mod.speed", "mod.file", "mod.key", "mod.name" }.All(id => !Find<Control>("option:" + id).IsEnabled && Note(id).IsVisible) && !Find<Button>("browse:mod.file").IsEnabled
+            && Find<Control>("option:mod.dash").IsEnabled, "every kind of option greys out; others stay");
+        script = Find<ComboBox>("option:script");
+        Check(script.SelectedIndex == 1 && script.IsEnabled && Note("script").Text == "Definitive script: needs its .ips file", "a ruled-out current choice stays and is explained");
+        Shot("conflicts-mods.png");
+        var clock = TimeSpan.Zero;
+        void Tick() { clock += TimeSpan.FromMilliseconds(40); view.PollPad(clock); Pump(); }
+        var pad = backend.Connect(new ControllerDeviceInfo("sim-sp", "Nintendo Switch Pro Controller", 0x057e, 0x2009, "030000007e0500000920000000016800", "NINTENDO_SWITCH_PRO", "usb"));
+        void Press(PhysicalControl control) { pad.Buttons[(int)control] = true; Tick(); pad.Buttons[(int)control] = false; Tick(); }
+        Tick();
+        script.Focus(); Pump();
+        for (var i = 0; i < 12 && !Note("mod.name").IsFocused; i++) Press(PhysicalControl.DpadDown);
+        Check(Note("mod.name").IsFocused, "the controller reaches the last reason");
+        Press(PhysicalControl.South);
+        Check(File.ReadAllText(Directory.GetFiles(adapter.DataRoot, "settings.json", SearchOption.AllDirectories).Single()) == before, "stored values are untouched");
+        Shot("conflicts-mods-end.png");
+        window.Width = 420; Pump();
+        Shot("conflicts-phone.png");
+        window.Width = 1120; Pump();
+
+        File.WriteAllText(adapter.ScriptPatch, "synthetic");
+        controller.Commit("language", OptionValue.From("en"));
+        view.Navigate("section:Mods"); Pump();
+        script = Find<ComboBox>("option:script");
+        Check(script.Items[1] is ComboBoxItem { IsEnabled: true, Content: "Definitive script" } && Find<Control>("option:mod.font").IsEnabled && !Note("mod.font").IsVisible, "everything comes back when nothing rules it out");
+        adapter.Fails = true;
+        view.Navigate("section:Mods"); Pump();
+        Check(Find<Control>("option:mod.font").IsEnabled && Says("synthetic disk error"), "a failing check leaves the page working and is reported");
+        window.Close();
+        view.Shutdown();
         return count;
     }
 

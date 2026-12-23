@@ -199,7 +199,7 @@ public sealed partial class CompanionView : UserControl
         navigation.SelectedIndex = pages.Keys.ToList().IndexOf(id);
         MarkRail(id);
         if (headerTitle is not null) headerTitle.IsVisible = id != "play";   // the stage already names the game
-        page.Children.Clear(); editControls.Clear(); play = resume = null; updateDetail = null; updateProgress = null;
+        page.Children.Clear(); editControls.Clear(); unavailable.Clear(); availability = null; languageShown = null; play = resume = null; updateDetail = null; updateProgress = null;
         readerBitmap?.Dispose(); readerBitmap = null;
         if (id != "library") reading = null;
         try
@@ -253,17 +253,21 @@ public sealed partial class CompanionView : UserControl
         }
     }
 
+    /// <summary>The game's own words at the top of a section's page (<see cref="GameDefinition.SectionIntros"/>).</summary>
+    void AddSectionIntro(string section)
+    {
+        if (controller.Definition.SectionIntro(section) is not { } intro) return;
+        var words = Text(intro, 15);
+        words.Name = "section-intro";
+        words.Margin = new Thickness(0, 4, 0, 8);
+        page.Children.Add(words);
+    }
+
     void BuildOptions(string section)
     {
         page.Children.Add(Display(section, 28));
         page.Children.Add(Text("Changes save as soon as you make them.", 14, muted));
-        if (controller.Definition.SectionIntro(section) is { } intro)
-        {
-            var words = Text(intro, 15);
-            words.Name = "section-intro";
-            words.Margin = new Thickness(0, 4, 0, 8);
-            page.Children.Add(words);
-        }
+        AddSectionIntro(section);
         var tools = controller.Adapter as IGameTools;
         if (tools is not null) foreach (var tool in LauncherToolLayout.AtTop(controller.Definition, tools, section)) AddToolCard(tool);
         foreach (var option in controller.Definition.Options.Where(option => option.Section == section))
@@ -386,7 +390,7 @@ public sealed partial class CompanionView : UserControl
     void Refresh()
     {
         profiles.IsEnabled = !busy && updateOperation is null;
-        foreach (var control in editControls) control.IsEnabled = !busy;
+        foreach (var control in editControls) control.IsEnabled = !busy && !unavailable.Contains(control);
         if (!busy && updateOperation is null) CommitExtensionsNow();
         if (undo is not null)
         {
@@ -582,5 +586,4 @@ public sealed partial class CompanionView : UserControl
 
     record ProfileItem(ProfileDescriptor Profile) { public override string ToString() => Profile.Title; }
     record PageItem(string Id, string Title) { public override string ToString() => Title; }
-    record ChoiceDisplay(ChoiceItem Item) { public override string ToString() => Item.Label; }
 }

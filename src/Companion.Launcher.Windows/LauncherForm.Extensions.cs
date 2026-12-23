@@ -508,6 +508,7 @@ public sealed partial class LauncherForm
         var service = retro!;
         var profile = controller.Profile;
         Heading("RetroAchievements", "Earn achievements on retroachievements.org. The game awards them while you play; this page signs you in and shows your progress.");
+        AddSectionIntro("RetroAchievements");
         foreach (var option in controller.Definition.Options.Where(option => option.Section == "RetroAchievements")) AddOptionControl(option);
         var summary = palette.Label(service.SessionSummary(profile, controller.Snapshot.Values), 12, palette.Accent);
         summary.Name = "ra.summary";

@@ -442,6 +442,7 @@ public sealed partial class CompanionView
         var profile = controller.Profile;
         page.Children.Add(Text("RetroAchievements", 26));
         page.Children.Add(Text("Earn achievements on retroachievements.org. The game awards them while you play; this page signs you in and shows your progress.", 14, muted));
+        AddSectionIntro("RetroAchievements");
         foreach (var option in controller.Definition.Options.Where(option => option.Section == "RetroAchievements")) AddOptionCard(option);
         var summary = Text(service.SessionSummary(profile, controller.Snapshot.Values), 16, accent);
         summary.Name = "ra.summary";

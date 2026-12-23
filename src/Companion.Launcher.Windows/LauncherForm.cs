@@ -288,6 +288,8 @@ public sealed partial class LauncherForm : Form
         stage = null;
         readinessLabel = null;
         LeavingPage();
+        languageShown = null;
+        availability = null;   // asked again when the page shows an option
         updateDetail = null;
         updateProgress = null;
         updateInstallButton = null;
@@ -320,6 +322,8 @@ public sealed partial class LauncherForm : Form
             else BuildOptionsPage(key[8..]);
         }
         catch (Exception error) { ShowPageError(error); }
+        // The panel does not count its bottom padding when it scrolls: without this the last row stays cut off by a few pixels.
+        if (key != "play" && key != "credits" && reader is null) page.Controls.Add(new Panel { Height = 24, Margin = Padding.Empty });
         if (backdrop is not null) ClearBackdropBoxes(page);
         // The Play page's stage runs edge to edge; everything under it keeps the usual gutter.
         page.Padding = key == "play" ? new Padding(0, 0, 0, 20) : new Padding(32, 14, 28, 20);
@@ -441,16 +445,20 @@ public sealed partial class LauncherForm : Form
         }
     }
 
+    /// <summary>The game's own words at the top of a section's page (<see cref="GameDefinition.SectionIntros"/>).</summary>
+    private void AddSectionIntro(string section)
+    {
+        if (controller.Definition.SectionIntro(section) is not { } intro) return;
+        var words = palette.Label(intro, 11);
+        words.Name = "section-intro";
+        words.Margin = new Padding(0, 0, 0, 16);
+        page.Controls.Add(words);
+    }
+
     private void BuildOptionsPage(string section)
     {
         Heading(section, "Changes save as soon as you make them.");
-        if (controller.Definition.SectionIntro(section) is { } intro)
-        {
-            var words = palette.Label(intro, 11);
-            words.Name = "section-intro";
-            words.Margin = new Padding(0, 0, 0, 16);
-            page.Controls.Add(words);
-        }
+        AddSectionIntro(section);
         AddSectionTools(section);
         foreach (var option in controller.Definition.Options.Where(option => option.Section == section))
         {
@@ -468,6 +476,7 @@ public sealed partial class LauncherForm : Form
         row.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
         row.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         var name = palette.Label(option.Label, 11);
+        name.Name = "option-label:" + option.Id;
         name.Font = LauncherPalette.Font(11, FontStyle.Bold);
         name.Margin = Padding.Empty;
         row.Controls.Add(name, 0, 0);
@@ -506,6 +515,12 @@ public sealed partial class LauncherForm : Form
             row.Controls.Add(input, 1, 0);
             row.SetRowSpan(input, 2);
         }
+        // Why the option is greyed out: a line of its own across the row, which Tab and the controller can reach (0.19.0).
+        var note = new AvailabilityNote(palette) { Name = "option-note:" + option.Id, Dock = DockStyle.Fill, Visible = false };
+        var noteRow = row.RowCount++;
+        row.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));
+        row.Controls.Add(note, 0, noteRow);
+        row.SetColumnSpan(note, 2);
         void Fit()
         {
             var width = Math.Max(100, (int)((row.ClientSize.Width - row.Padding.Horizontal) * (wide ? 1 : .6)) - 16);
@@ -513,13 +528,16 @@ public sealed partial class LauncherForm : Form
             var measured = TextRenderer.MeasureText(description.Text, description.Font, new Size(width, int.MaxValue), TextFormatFlags.WordBreak).Height;
             if (error.Visible) measured += TextRenderer.MeasureText(error.Text, error.Font, new Size(width, int.MaxValue), TextFormatFlags.WordBreak).Height + 8;
             if (conflict.Visible) measured += TextRenderer.MeasureText(conflict.Text, conflict.Font, new Size(width, int.MaxValue), TextFormatFlags.WordBreak).Height + 8;
-            row.Height = Math.Max(wide ? 130 : 100, measured + 58 + (wide ? 46 : 0));
+            var noteHeight = note.Text.Length > 0 ? note.HeightFor(row.ClientSize.Width - row.Padding.Horizontal) : 0;
+            row.RowStyles[noteRow].Height = noteHeight;
+            row.Height = Math.Max(wide ? 130 : 100, measured + 58 + (wide ? 46 : 0) + noteHeight);
         }
         row.SizeChanged += (_, _) => Fit();
         error.VisibleChanged += (_, _) => Fit();
         error.TextChanged += (_, _) => Fit();
         conflict.VisibleChanged += (_, _) => Fit();
         conflict.TextChanged += (_, _) => Fit();
+        note.TextChanged += (_, _) => Fit();
         help.SetToolTip(input, option.Help);
         page.Controls.Add(row);
     }
@@ -822,7 +840,8 @@ public sealed partial class LauncherForm : Form
             args.Graphics.FillRectangle(brush, args.Bounds);
             if (args.Index >= 0) TextRenderer.DrawText(args.Graphics, choice.Items[args.Index]!.ToString(), choice.Font,
                 new Rectangle(args.Bounds.X + 6, args.Bounds.Y, args.Bounds.Width - 12, args.Bounds.Height),
-                (args.State & DrawItemState.Selected) != 0 ? palette.Accent : palette.Text,
+                !choice.Enabled || choice.Items[args.Index] is OptionItem { Reason: not null } ? palette.Muted
+                    : (args.State & DrawItemState.Selected) != 0 ? palette.Accent : palette.Text,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             args.DrawFocusRectangle();
         };
@@ -1156,7 +1175,14 @@ public sealed partial class LauncherForm : Form
     }
 
     private sealed record ProfileItem(ProfileDescriptor Profile) { public override string ToString() => Profile.Title; }
-    private sealed record OptionItem(ChoiceItem Choice) { public override string ToString() => Choice.Label; }
+    private sealed class OptionItem(ChoiceItem choice)
+    {
+        public ChoiceItem Choice => choice;
+        /// <summary>Why it cannot be picked now, or null; <see cref="Shown"/> then includes the reason.</summary>
+        public string? Reason { get; set; }
+        public string Shown { get; set; } = choice.Label;
+        public override string ToString() => Shown;
+    }
 
     /// <summary>The version to show at all times: the adapter's own (<see cref="IGameVersion"/>), else the
     /// update service's current version, else none.</summary>

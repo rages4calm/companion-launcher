@@ -49,6 +49,7 @@ public sealed partial class LauncherForm
         var game = (IMusicPackGame)controller.Adapter;
         var profile = controller.Profile;
         Heading("Music", "Play the game with a replacement soundtrack (an MSU-1 music pack). Choose the pack's ZIP or its folder: the files can be named anything with a track number, and nothing needs renaming or patching.");
+        AddSectionIntro("Music");
         foreach (var option in controller.Definition.Options.Where(option => option.Section == "Music")) AddOptionControl(option);
         var status = MusicPackImporter.Read(game, profile);
         var busy = runningGames.Count > 0 || musicOperation is not null;
@@ -134,13 +135,16 @@ public sealed partial class LauncherForm
 
     // ---------- language ----------
 
+    private Action? languageShown;   // moves "(chosen)" on the Language page after a change
+
     private void BuildLanguagePage()
     {
         var game = (ILanguageGame)controller.Adapter;
         var profile = controller.Profile;
         Heading("Language", "Choose the language the game is played in. Translations come from patches you own; the game applies them each time it starts and never changes your ROM.");
+        AddSectionIntro("Language");
         foreach (var option in controller.Definition.Options.Where(option => option.Section == "Language")) AddOptionControl(option);
-        var chosen = controller.Snapshot.Values.TryGetValue(game.LanguageOptionId, out var value) && value.ValueKind == System.Text.Json.JsonValueKind.String ? value.GetString() : null;
+        string? Chosen() => controller.Snapshot.Values.TryGetValue(game.LanguageOptionId, out var value) && value.ValueKind == System.Text.Json.JsonValueKind.String ? value.GetString() : null;
         foreach (var language in game.Languages(profile))
         {
             var row = new Panel { Name = "language:" + language.Code, Height = 58, BackColor = palette.Surface, Margin = new Padding(0, 0, 0, 6), Padding = new Padding(14, 8, 10, 8), Width = 640 };
@@ -149,9 +153,11 @@ public sealed partial class LauncherForm
             if (language.Credit.Length > 0) notes.Add(language.Credit);
             if (language.Detail.Length > 0) notes.Add(language.Detail);
             if (!language.KeepsAchievements) notes.Add("RetroAchievements are off while playing in it");
-            var label = palette.Label($"{language.Name}{(language.Code == chosen ? " (chosen)" : "")} · {state}\n{string.Join(" · ", notes)}", 10, language.Ready ? (Color?)null : palette.Muted);
+            string Words() => $"{language.Name}{(language.Code == Chosen() ? " (chosen)" : "")} · {state}\n{string.Join(" · ", notes)}";
+            var label = palette.Label(Words(), 10, language.Ready ? (Color?)null : palette.Muted);
             label.Location = new Point(row.Padding.Left, row.Padding.Top);
             row.Controls.Add(label);
+            languageShown += () => label.Text = Words();
             // The notes (credit, state, achievements) can run past one line: wrap them and grow the row to fit.
             row.SizeChanged += (_, _) =>
             {

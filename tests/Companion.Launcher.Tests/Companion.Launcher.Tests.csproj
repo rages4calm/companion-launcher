@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Shared/*.cs" Link="Shared/%(Filename)%(Extension)" />
     <ProjectReference Include="../../src/Companion.Launcher.Core/Companion.Launcher.Core.csproj" />
     <ProjectReference Include="../../src/Companion.Launcher.Updates/Companion.Launcher.Updates.csproj" />
     <ProjectReference Include="../../src/Companion.Launcher.Input/Companion.Launcher.Input.csproj" />

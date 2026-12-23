@@ -73,6 +73,7 @@ public sealed partial class CompanionView
         var profile = controller.Profile;
         page.Children.Add(Text("Music", 26));
         page.Children.Add(Text("Play the game with a replacement soundtrack (an MSU-1 music pack). Choose the pack's ZIP or its folder: the files can be named anything with a track number, and nothing needs renaming or patching.", 14, muted));
+        AddSectionIntro("Music");
         foreach (var option in controller.Definition.Options.Where(option => option.Section == "Music")) AddOptionCard(option);
         var status = MusicPackImporter.Read(game, profile);
         var blocked = busy || musicOperation is not null;
@@ -146,18 +147,24 @@ public sealed partial class CompanionView
 
     // ---------- language ----------
 
+    Action? languageShown;   // moves "(chosen)" on the Language page after a change
+
     void BuildLanguage()
     {
         var game = (ILanguageGame)controller.Adapter;
         var profile = controller.Profile;
         page.Children.Add(Text("Language", 26));
         page.Children.Add(Text("Choose the language the game is played in. Translations come from patches you own; the game applies them each time it starts and never changes your ROM.", 14, muted));
+        AddSectionIntro("Language");
         foreach (var option in controller.Definition.Options.Where(option => option.Section == "Language")) AddOptionCard(option);
-        var chosen = controller.Snapshot.Values.TryGetValue(game.LanguageOptionId, out var value) && value.ValueKind == System.Text.Json.JsonValueKind.String ? value.GetString() : null;
+        string? Chosen() => controller.Snapshot.Values.TryGetValue(game.LanguageOptionId, out var value) && value.ValueKind == System.Text.Json.JsonValueKind.String ? value.GetString() : null;
         foreach (var language in game.Languages(profile))
         {
             var words = new StackPanel { Spacing = 4 };
-            words.Children.Add(Text($"{language.Name}{(language.Code == chosen ? " (chosen)" : "")} · {(language.Ready ? "Ready" : "Needs its patch")}", 15, language.Ready ? null : muted));
+            string Title() => $"{language.Name}{(language.Code == Chosen() ? " (chosen)" : "")} · {(language.Ready ? "Ready" : "Needs its patch")}";
+            var title = Text(Title(), 15, language.Ready ? null : muted);
+            languageShown += () => title.Text = Title();
+            words.Children.Add(title);
             var notes = new List<string>();
             if (language.Credit.Length > 0) notes.Add(language.Credit);
             if (language.Detail.Length > 0) notes.Add(language.Detail);

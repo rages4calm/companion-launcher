@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.19.0
+
+Asked for by Breath of Fire, whose mods and language packs do not all go together.
+- **Settings that cannot be used together are greyed out, with the reason (optional).** An adapter that implements
+  `IOptionAvailability` is given every current value and answers with the options and choices they rule out:
+  - A ruled-out **option** is dimmed and cannot be changed; its reason is always visible under it. Tab and the
+    controller stop on the reason, and screen readers get it too.
+  - A ruled-out **choice** stays in the list as "Label (reason)" and cannot be picked; the arrow keys, the wheel and
+    the controller pass over it. If it is the current value it stays selected and is explained under the option.
+  - A **note** (`Note`) is shown under an option that stays usable, for settings that only partly go together.
+  - Stored values are never changed, and still validate and save.
+  - The game is asked when a page with settings opens and once after each change, never per frame. If its check throws,
+    everything stays usable and the status line says what went wrong.
+- **Section intros show on the Language, RetroAchievements and Music pages too**, not only on plain settings pages.
+- **Fixed:** the Language page kept "(chosen)" on the old language until it was opened again.
+- **Fixed (Windows):** the last row of a page was cut off by a few pixels when scrolled to the end.
+- New public types in Core: `IOptionAvailability`, `OptionAvailability`; `LauncherController.CheckAvailability()` and
+  `AvailabilityError`. No existing contract changed.
+- **Tests:** every kind of option and a ruled-out choice in both shells, with keyboard and simulated controller, plus a
+  failing check.
+
 ## 0.18.0
 
 For games that are other people's work, such as ROM hacks and translations.

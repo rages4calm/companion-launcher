@@ -144,7 +144,7 @@ public sealed partial class LauncherForm
             switch (focus)
             {
                 case ComboBox { DropDownStyle: ComboBoxStyle.DropDownList, Items.Count: > 0 } choice:
-                    var next = Math.Clamp(choice.SelectedIndex + step, 0, choice.Items.Count - 1);
+                    var next = NextChoice(choice, step, wrap: false);
                     if (next != choice.SelectedIndex) { choice.SelectedIndex = next; sounds.Play(UiSound.Move); }
                     else if (!MoveSpatially(focus, direction)) sounds.Play(UiSound.Error);
                     return;
@@ -202,7 +202,7 @@ public sealed partial class LauncherForm
             case CheckBox box when box.Enabled: box.Checked = !box.Checked; sounds.Play(UiSound.Accept); break;
             case Button { Enabled: true } button: button.PerformClick(); break;   // palette buttons play Accept themselves
             case ComboBox { DropDownStyle: ComboBoxStyle.DropDownList, Items.Count: > 0 } choice:
-                choice.SelectedIndex = (choice.SelectedIndex + 1) % choice.Items.Count; sounds.Play(UiSound.Accept); break;
+                choice.SelectedIndex = NextChoice(choice, 1, wrap: true); sounds.Play(UiSound.Accept); break;
             case { } other when Focusable(other): sounds.Play(UiSound.Error); break;
             default: FocusFirst(); sounds.Play(UiSound.Move); break;
         }
@@ -252,14 +252,17 @@ public sealed partial class LauncherForm
     private void FocusControl(Control target)
     {
         target.Focus();
-        if (page.Contains(target)) page.ScrollControlIntoView(target);
+        // The line under an option comes into view with it.
+        if (target.Name.StartsWith("option:", StringComparison.Ordinal) && page.Controls.Find("option-note:" + target.Name["option:".Length..], true).FirstOrDefault() is { Visible: true, Parent: { } card })
+            page.ScrollControlIntoView(card);
+        if (page.Contains(target)) page.ScrollControlIntoView(target is AvailabilityNote { Parent: { } row } ? row : target);
         Ring(target);
     }
 
     private bool IsRail(Control control) => navigation.Contains(control) || control.Parent?.Name == "rail.footer";
 
     private static bool Focusable(Control control) =>
-        control is ButtonBase or ComboBox or TrackBar or NumericUpDown or TextBoxBase or ListBox or KeyCaptureBox && control.CanSelect && control.TabStop;
+        control is ButtonBase or ComboBox or TrackBar or NumericUpDown or TextBoxBase or ListBox or KeyCaptureBox or AvailabilityNote && control.CanSelect && control.TabStop;
 
     private static IEnumerable<Control> Focusables(Control root)
     {

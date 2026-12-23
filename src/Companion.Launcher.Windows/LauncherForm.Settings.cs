@@ -45,10 +45,7 @@ public sealed partial class LauncherForm
                 foreach (var item in choices) choice.Items.Add(new OptionItem(item));
                 var selected = choices.Select((item, index) => (item, index)).FirstOrDefault(pair => pair.item.Value == value.GetString());
                 choice.SelectedIndex = selected.item is null ? -1 : selected.index;
-                choice.SelectedIndexChanged += (_, _) =>
-                {
-                    if (choice.SelectedItem is OptionItem item) CommitOption(option, JsonSerializer.SerializeToElement(item.Choice.Value));
-                };
+                WatchChoice(option, choice);
                 input = choice;
                 break;
             case OptionKind.Text:
@@ -86,6 +83,7 @@ public sealed partial class LauncherForm
         named.AccessibleName = option.Label;
         named.AccessibleDescription = option.Help;
         AddOptionRow(option, input);
+        ShowAvailability(option, named);
     }
 
     /// <summary>Marks Key options on this page bound to the same key (0.12.0): the box edged, and "Also used by …" below it.</summary>
@@ -245,6 +243,8 @@ public sealed partial class LauncherForm
             optionErrors.Remove(option.Id);
             ShowOptionError(option.Id, null);
             Notify("Saved: " + option.Label + ".");
+            RefreshAvailability();
+            languageShown?.Invoke();
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or JsonException)
         {

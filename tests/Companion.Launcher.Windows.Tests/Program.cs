@@ -143,6 +143,7 @@ internal static class Program
             results.Add(JukeboxPage(Path.Combine(data, "jukebox"), output));
             results.Add(SectionToolsPage(Path.Combine(data, "section-tools"), output));
             results.Add(CreditsPage(Path.Combine(data, "credits"), output));
+            results.Add(ConflictingOptions(Path.Combine(data, "conflicts"), output));
             results.Add(BackdropPage(Path.Combine(data, "backdrop"), output));
             results.Add(UpdatesPage(Path.Combine(data, "updates"), output));
             results.AddRange(KitPages(Path.Combine(data, "kit"), output));
@@ -318,6 +319,98 @@ internal static class Program
         public List<UiSound> Played { get; } = new();
         public void Play(UiSound sound, UiSoundClip clip) { if (clip.Samples.Length > 0) Played.Add(sound); }
         public void Dispose() { }
+    }
+
+    /// <summary>0.19.0: settings the game rules out are greyed with their reason, at once, and keep their values.</summary>
+    private static object ConflictingOptions(string root, string output)
+    {
+        var adapter = new ConflictsAdapter(root);
+        var controller = new LauncherController(adapter);
+        var backend = new SimulatedControllerBackend();
+        using var form = new LauncherForm(controller, null, backend)
+            { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-32000, -32000), Width = 1100, Height = 760 };
+        form.UseSoundOutput(new RecordingSounds());
+        form.Show();
+        T Find<T>(string name) where T : Control => Descendants(form).OfType<T>().Single(control => control.Name == name);
+        AvailabilityNote Note(string id) => Find<AvailabilityNote>("option-note:" + id);
+        string Saved(string id) => controller.Snapshot.Values[id].GetRawText();
+
+        Navigation(form, "RetroAchievements").PerformClick();
+        Require(Find<Label>("section-intro").Text == "Achievements need the original script.", "The RetroAchievements page lacks its intro.");
+        Navigation(form, "Mods").PerformClick();
+        Application.DoEvents();
+        var asked = adapter.Asked;
+        var script = Find<ComboBox>("option:script");
+        Require(script.Enabled && script.GetItemText(script.Items[1]) == "Definitive script (needs its .ips file)" && !Note("script").Visible, "The choice without its file does not say why.");
+        script.SelectedIndex = 1;
+        Require(script.SelectedIndex == 0 && Saved("script") == "\"original\"" && VisibleStatus(form, "needs its .ips file") && adapter.Asked == asked, "A ruled-out choice could be picked.");
+        script.Focus();
+        SendKeyTo(script, Keys.Down);
+        Require(script.SelectedIndex == 2 && Saved("script") == "\"short\"" && adapter.Asked == asked + 1, "The Down key did not pass over the ruled-out choice, or the game was asked more than once.");
+        SendKeyTo(script, Keys.Up);
+        Require(script.SelectedIndex == 0, "The Up key did not pass back over it.");
+        Find<CheckBox>("option:mod.dash").Checked = true;
+        var partial = Note("mod.file");
+        Require(partial.Text == ConflictsAdapter.FileNote && partial.Visible && !partial.TabStop && partial.Height + partial.Margin.Vertical >= partial.HeightFor(partial.Width + partial.Margin.Horizontal)
+            && Find<Control>("option:mod.file").Enabled && Find<Button>("browse:mod.file").Enabled && Find<Control>("option:mod.file").AccessibleDescription!.StartsWith(ConflictsAdapter.FileNote, StringComparison.Ordinal), "A note is not shown under a Browse row that stays usable.");
+        partial.Parent!.Parent!.Select();
+        ((ScrollableControl)partial.Parent.Parent).ScrollControlIntoView(partial.Parent);
+        Capture(form, Path.Combine(output, "conflicts-note.png"));
+        Find<CheckBox>("option:mod.dash").Checked = false;
+        Require(!partial.Visible, "The note stayed after its cause went away.");
+        Require(Find<Control>("option:mod.font").Enabled, "An option is greyed out with nothing ruling it out.");
+
+        Navigation(form, "Language").PerformClick();
+        Application.DoEvents();
+        Require(Find<Label>("section-intro").Text == "Some mods only work in English.", "The Language page lacks its intro.");
+        var names = Find<CheckBox>("option:lang.names");
+        Require(names.Enabled && !Note("lang.names").Visible, "Greyed out too early.");
+        asked = adapter.Asked;
+        Find<ComboBox>("option:language").SelectedIndex = 1;
+        Require(adapter.Asked == asked + 1 && !names.Enabled && names.Checked && Note("lang.names").Visible && Note("lang.names").Text == ConflictsAdapter.FontReason, "Choosing German did not grey out the option at once, with its reason.");
+        Require(names.AccessibleDescription!.Contains(ConflictsAdapter.FontReason) && Note("lang.names").AccessibleName == "Original names is not available. " + ConflictsAdapter.FontReason, "The reason is not there for screen readers.");
+        Require(VisibleStatus(form, "German (chosen)") && !VisibleStatus(form, "English (chosen)"), "The Language page still marks the old language as chosen.");
+        Capture(form, Path.Combine(output, "conflicts-language.png"));
+
+        controller.Commit("script", OptionValue.From("definitive"));
+        Navigation(form, "Mods").PerformClick();
+        Application.DoEvents();
+        var before = File.ReadAllText(Directory.GetFiles(root, "settings.json", SearchOption.AllDirectories).Single());
+        foreach (var id in new[] { "mod.font", "mod.speed", "mod.file", "mod.key", "mod.name" })
+        {
+            var note = Note(id);
+            Require(!Find<Control>("option:" + id).Enabled && note.Visible && note.Height + note.Margin.Vertical >= note.HeightFor(note.Width + note.Margin.Horizontal) && note.Bottom <= note.Parent!.ClientSize.Height, id + " is not greyed out with its whole reason.");
+        }
+        Require(!Find<Button>("browse:mod.file").Enabled && Find<Control>("option:mod.dash").Enabled, "Browse stayed on, or an unrelated option went off.");
+        script = Find<ComboBox>("option:script");
+        Require(script.SelectedIndex == 1 && script.Enabled && Note("script").Text == "Definitive script: needs its .ips file", "A ruled-out current choice is not kept and explained.");
+        Capture(form, Path.Combine(output, "conflicts-mods.png"));
+
+        var clock = TimeSpan.Zero;
+        void Tick() { clock += TimeSpan.FromMilliseconds(40); form.PollPad(clock); Application.DoEvents(); }
+        var pad = backend.Connect(new ControllerDeviceInfo("sim-ds", "DualSense Wireless Controller", 0x054c, 0x0ce6, "030000004c050000e60c000000016800", "PS5", "usb"));
+        void Press(PhysicalControl control) { pad.Buttons[(int)control] = true; Tick(); pad.Buttons[(int)control] = false; Tick(); }
+        Tick();
+        script.Focus();
+        for (var i = 0; i < 12 && !Note("mod.name").Focused; i++) Press(PhysicalControl.DpadDown);
+        var last = Note("mod.name");
+        Require(form.ActiveControl == last && last.Parent!.Bottom <= last.Parent.Parent!.ClientSize.Height, $"The controller cannot reach the last reason: on {form.ActiveControl?.Name}, row {last.Parent.Top}-{last.Parent.Bottom}, note {last.Top}-{last.Bottom}, page {last.Parent.Parent!.ClientSize.Height}");
+        Press(PhysicalControl.South);
+        Require(File.ReadAllText(Directory.GetFiles(root, "settings.json", SearchOption.AllDirectories).Single()) == before, "A stored value changed.");
+        Capture(form, Path.Combine(output, "conflicts-mods-end.png"));
+
+        adapter.Fails = true;
+        Navigation(form, "Mods").PerformClick();
+        Application.DoEvents();
+        Require(Find<Control>("option:mod.font").Enabled && VisibleStatus(form, "synthetic disk error"), "A failing check broke the page or was not reported.");
+        form.Hide();
+        return new { name = "conflicting-options-greyed-with-reasons", passed = true };
+    }
+
+    private static void SendKeyTo(Control control, Keys key)
+    {
+        typeof(Control).GetMethod("OnKeyDown", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(control, [new KeyEventArgs(key)]);
+        Application.DoEvents();
     }
 
     private static object PlayPageChoices(string root, string output)

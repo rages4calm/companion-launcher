@@ -27,7 +27,9 @@ public sealed partial class CompanionView
     {
         var value = controller.Snapshot.Values[option.Id];
         var card = new StackPanel { Spacing = 8 };
-        card.Children.Add(Text(option.Label, 16));
+        var label = Text(option.Label, 16);
+        label.Name = "option-label:" + option.Id;
+        card.Children.Add(label);
         if (option.Help.Length > 0) card.Children.Add(Text(option.Help, 13, muted));
         Control input;
         Control named;
@@ -53,10 +55,7 @@ public sealed partial class CompanionView
         }
         else if (option.Kind == OptionKind.Choice)
         {
-            var choices = option.Choices!.Select(choice => new ChoiceDisplay(choice)).ToArray();
-            var control = new ComboBox { ItemsSource = choices, SelectedIndex = Array.FindIndex(choices, choice => choice.Item.Value == value.GetString()), HorizontalAlignment = HorizontalAlignment.Stretch };
-            control.SelectionChanged += (_, _) => { if (control.SelectedItem is ChoiceDisplay choice) CommitOption(option, OptionValue.From(choice.Item.Value)); };
-            input = named = control;
+            input = named = ChoiceBox(option, value.GetString());
         }
         else if (option.Kind == OptionKind.Path)
         {
@@ -80,6 +79,9 @@ public sealed partial class CompanionView
         named.Name = "option:" + option.Id;
         editControls.Add(named);
         card.Children.Add(input);
+        // Why the option is greyed out (0.19.0): Tab and the controller can reach it, since they pass the greyed control.
+        var note = new AvailabilityNote { Name = "option-note:" + option.Id, FontSize = 14, Foreground = foreground, TextWrapping = global::Avalonia.Media.TextWrapping.Wrap, IsVisible = false, Padding = new Thickness(6, 4), Margin = new Thickness(-6, -4) };
+        card.Children.Add(note);
         // A refused change explains itself here, beside the option, which keeps its saved value.
         var error = Text(editErrors.TryGetValue(option.Id, out var refused) ? refused : "", 13, errorBrush);
         error.Name = "option-error:" + option.Id;
@@ -94,6 +96,7 @@ public sealed partial class CompanionView
             card.Children.Add(conflict);
         }
         page.Children.Add(new Border { Background = surface, Padding = new Thickness(16), CornerRadius = new CornerRadius(4), Child = card });
+        ShowAvailability(option, named);
     }
 
     /// <summary>Marks Key options on this page bound to the same key (0.12.0): the box edged, and "Also used by …" below it.</summary>
@@ -227,6 +230,8 @@ public sealed partial class CompanionView
             editErrors.Remove(option.Id);
             ShowOptionError(option.Id, null);
             Notify("Saved: " + option.Label + ".");
+            RefreshAvailability();
+            languageShown?.Invoke();
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or JsonException)
         {
