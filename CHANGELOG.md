@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.18.0
+
+For games that are other people's work, such as ROM hacks and translations.
+- **A Credits page (optional).** An adapter that implements `IGameCredits` gets a "Credits" page, last in the sidebar:
+  an intro, buttons that open web pages (https or http only), groups of names with an optional note, names that say
+  what they are credited for, and a closing line. Both shells. Games that do not implement it see no change.
+- The page is read, not chosen from: the D-pad and left stick scroll it to the end, and so do Page Up and Page Down.
+- New public types in Core: `IGameCredits`, `GameCredits`, `CreditGroup`, `CreditEntry`, `CreditLink`.
+- **Tests:** every name shown whole, links, keyboard and simulated-controller scrolling in both shells.
+
 ## 0.17.1
 
 Reported by Breath of Fire from an Android emulator.

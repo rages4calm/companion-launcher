@@ -130,6 +130,7 @@ public sealed partial class LauncherForm : Form
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException) { library = Array.Empty<LibraryDocument>(); }
         if (library.Count > 0) AddNavigation("library", "Manual & extras");
         if (updates is not null) AddNavigation("updates", "Updates");
+        if (controller.Adapter is IGameCredits) AddNavigation("credits", "Credits");
 
         var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Padding = new Padding(32, 20, 28, 8), BackColor = palette.Background };
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 60));
@@ -213,6 +214,7 @@ public sealed partial class LauncherForm : Form
         Activated += (_, _) => ReloadAfterExternalChange();
         KeyPreview = true;
         KeyDown += ReaderKeys;
+        KeyDown += CreditsKeys;
         if (updates is not null) Shown += (_, _) => StartOnUi(StartUpdatesAsync);
     }
 
@@ -313,6 +315,7 @@ public sealed partial class LauncherForm : Form
             else if (key == "jukebox") BuildJukeboxPage();
             else if (key == "language") BuildLanguagePage();
             else if (key == "library") BuildLibraryPage();
+            else if (key == "credits") BuildCreditsPage();
             else if (key.StartsWith("document:", StringComparison.Ordinal)) BuildDocumentPage(key[9..]);
             else BuildOptionsPage(key[8..]);
         }

@@ -142,6 +142,7 @@ internal static class Program
             results.Add(ManyPages(Path.Combine(data, "many"), output));
             results.Add(JukeboxPage(Path.Combine(data, "jukebox"), output));
             results.Add(SectionToolsPage(Path.Combine(data, "section-tools"), output));
+            results.Add(CreditsPage(Path.Combine(data, "credits"), output));
             results.Add(BackdropPage(Path.Combine(data, "backdrop"), output));
             results.Add(UpdatesPage(Path.Combine(data, "updates"), output));
             results.AddRange(KitPages(Path.Combine(data, "kit"), output));
@@ -258,6 +259,58 @@ internal static class Program
         Require(heard.Played.Contains(UiSound.Launch), "Play did not make its launch sound.");
         PumpUntil(() => Action(form, "Play").Enabled && VisibleStatus(form, "Game closed"), "The game started from the controller did not hand back.");
         return new { name = "controller-navigation-prompts-and-sounds", passed = true, sounds = heard.Played.Select(sound => sound.ToString()).ToArray() };
+    }
+
+    /// <summary>0.18.0: the Credits page shows every name whole, opens its links, and scrolls with a controller and the keyboard.</summary>
+    private static object CreditsPage(string root, string output)
+    {
+        Directory.CreateDirectory(root);
+        var engine = Path.Combine(AppContext.BaseDirectory, "Engine", "SampleEngine.exe");
+        using (var without = new LauncherForm(new LauncherController(new ProbeAdapter(Path.Combine(root, "without"), engine)), null, new SimulatedControllerBackend()))
+            Require(!Descendants(without).OfType<Button>().Any(button => button.AccessibleName == "Credits"), "A game without credits got a Credits page.");
+        var adapter = new CreditsProbeAdapter(Path.Combine(root, "with"), engine);
+        var backend = new SimulatedControllerBackend();
+        var opened = new List<Uri>();
+        using var form = new LauncherForm(new LauncherController(adapter), null, backend)
+            { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-32000, -32000), OpenWebPage = opened.Add };
+        form.UseSoundOutput(new RecordingSounds());
+        form.Show();
+        Navigation(form, "Credits").PerformClick();
+        Application.DoEvents();
+        var labels = Descendants(form).OfType<Label>().ToList();
+        foreach (var group in adapter.Credits.Groups)
+            foreach (var text in group.Entries.SelectMany(entry => new[] { entry.Name, entry.Role }).Append(group.Title).Append(group.Note).OfType<string>())
+            {
+                var shown = labels.Where(label => label.Text == text).ToList();
+                Require(shown.Count > 0, "The Credits page does not show: " + text);
+                Require(shown.All(label => TextRenderer.MeasureText(text, label.Font, new Size(label.Width, 0), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height <= label.Height + 2), "Cut off on the Credits page: " + text);
+            }
+        Require(VisibleStatus(form, adapter.Credits.Intro) && VisibleStatus(form, "Thank you."), "The Credits page lacks its intro or closing line.");
+        Capture(form, Path.Combine(output, "credits-page.png"));
+        Action(form, "Their website").PerformClick();
+        Require(opened.SequenceEqual(new[] { adapter.Credits.Links[0].Address }), "The credits link did not open its page.");
+
+        var scroller = (ScrollableControl)labels.Single(label => label.Name == "credits.intro").Parent!;
+        int Offset() => -scroller.AutoScrollPosition.Y;
+        SendKey(form, Keys.PageDown);
+        Require(Offset() > 0, "Page Down did not scroll the credits.");
+        SendKey(form, Keys.Home);
+        Require(Offset() == 0, "Home did not return to the top of the credits.");
+        var clock = TimeSpan.Zero;
+        void Tick() { clock += TimeSpan.FromMilliseconds(40); form.PollPad(clock); Application.DoEvents(); }
+        void Press(PhysicalControl control, ControllerState state) { state.Buttons[(int)control] = true; Tick(); state.Buttons[(int)control] = false; Tick(); }
+        var pad = backend.Connect(new ControllerDeviceInfo("sim-ds", "DualSense Wireless Controller", 0x054c, 0x0ce6, "030000004c050000e60c000000016800", "PS5", "usb"));
+        Tick();
+        Press(PhysicalControl.DpadRight, pad);   // from the sidebar into the page
+        var steps = 0;
+        for (var last = -1; last != Offset() && steps < 60; steps++) { last = Offset(); Press(PhysicalControl.DpadDown, pad); }
+        Require(Offset() + scroller.ClientSize.Height >= scroller.DisplayRectangle.Height - 2, "The D-pad did not reach the end of the credits.");
+        var closing = labels.Single(label => label.Name == "credits.closing");
+        Require(closing.Bottom <= scroller.ClientSize.Height, $"The last line of the credits is cut off at the end: it ends at {closing.Bottom} of {scroller.ClientSize.Height}; scrolled {Offset()} of {scroller.DisplayRectangle.Height}, range {scroller.VerticalScroll.Maximum}, page {scroller.VerticalScroll.LargeChange}, steps {steps}.");
+        Capture(form, Path.Combine(output, "credits-page-end.png"));
+        for (var i = 0; i < 60 && Offset() > 0; i++) Press(PhysicalControl.DpadUp, pad);
+        Require(Offset() == 0, "The D-pad did not return to the top of the credits.");
+        return new { name = "credits-page-names-links-and-scrolling", passed = true, dpadSteps = steps };
     }
 
     private sealed class RecordingSounds : IUiSoundOutput
@@ -1018,6 +1071,19 @@ internal sealed class UpdatableProbeAdapter(string root, string engine, UpdateSo
     public string UpdateDataDirectory => updateData;
     public string? CurrentVersion => "1.0.0";
     public string InstallDirectory => install;
+}
+
+internal sealed class CreditsProbeAdapter(string root, string engine) : ProbeAdapter(root, engine), IGameCredits
+{
+    public GameCredits Credits { get; } = new("This synthetic game was made by nobody.",
+        new[] { new CreditLink("Their website", new Uri("https://example.invalid/site")), new CreditLink("Their credits page", new Uri("https://example.invalid/credits")) },
+        new[]
+        {
+            CreditGroup.Of("Graphics & Maps", Enumerable.Range(1, 14).Select(n => "Artist_" + n).ToArray()),
+            CreditGroup.Of("Translation", "One", "Two & Three") with { Note = "Based on the synthetic work of several people who do not exist, with touchups by a few more of them, and long enough to need a second line:" },
+            CreditGroup.WithRoles("Special Thanks", ("Somebody & the synthetic community", "Synthetic Preview Tool"), ("Solo", "inspiration Ω")),
+            CreditGroup.WithRoles("Soundtrack", Enumerable.Range(1, 40).Select(n => ("Song " + n, "Arranger/Other " + n)).ToArray()),
+        }, "Thank you.");
 }
 
 /// <summary>Adapter for the 0.4.0 pages. Everything is synthetic and lives under the test's own data folder.</summary>

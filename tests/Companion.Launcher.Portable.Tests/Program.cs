@@ -96,6 +96,7 @@ internal static class Program
         checks += PadProbe(output);
         checks += AndroidInputProbe(output);
         checks += SectionToolsProbe(output);
+        checks += CreditsProbe(output);
         checks += KeyProbe(output);
         checks += JukeboxProbe(output);
         checks += KitProbe(output);
@@ -276,6 +277,38 @@ internal static class Program
         using (var image = window.CaptureRenderedFrame()!) image.Save(Path.Combine(output, "android-input-path.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
         window.Close();
         view.Shutdown();
+        return count;
+    }
+
+    /// <summary>0.18.0: the Credits page shows every name, opens its links, and scrolls with a controller.</summary>
+    static int CreditsProbe(string output)
+    {
+        var count = 0;
+        void Check(bool condition, string name) { if (!condition) throw new Exception("FAIL: " + name); count++; }
+        var adapter = new CreditsAdapter(Path.Combine(output, "credits"));
+        var backend = new SimulatedControllerBackend();
+        var opened = new List<Uri>();
+        var view = new CompanionView(new LauncherController(adapter), new DesktopLaunchService(), null, backend) { OpenWebPage = opened.Add };
+        view.UseSoundOutput(new RecordingSounds());
+        var window = new Window { Width = 1120, Height = 800, Content = view };
+        window.Show(); Pump();
+        view.Navigate("credits"); Pump();
+        var shown = view.GetVisualDescendants().OfType<TextBlock>().Select(text => text.Text).ToHashSet();
+        Check(adapter.Credits.Groups.All(group => shown.Contains(group.Title) && (group.Note is null || shown.Contains(group.Note))
+            && group.Entries.All(entry => shown.Contains(entry.Name) && (entry.Role is null || shown.Contains(entry.Role)))) && shown.Contains("Thank you."), "every credited name, role and note is shown");
+        var link = view.GetVisualDescendants().OfType<Button>().Single(button => button.Name == "credits.link:0");
+        link.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, link)); Pump();
+        Check(opened.SequenceEqual(new[] { adapter.Credits.Links[0].Address }), "a credits link opens its page");
+        using (var image = window.CaptureRenderedFrame()!) image.Save(Path.Combine(output, "desktop-credits.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+        var scroller = view.GetVisualDescendants().OfType<ScrollViewer>().Single(viewer => viewer.IsVisualAncestorOf(link));
+        var clock = TimeSpan.Zero;
+        void Tick() { clock += TimeSpan.FromMilliseconds(40); view.PollPad(clock); Pump(); }
+        void Press(PhysicalControl control, ControllerState state) { state.Buttons[(int)control] = true; Tick(); state.Buttons[(int)control] = false; Tick(); }
+        var pad = backend.Connect(new ControllerDeviceInfo("sim-sp", "Nintendo Switch Pro Controller", 0x057e, 0x2009, "030000007e0500000920000000016800", "NINTENDO_SWITCH_PRO", "usb"));
+        Tick();
+        for (var i = 0; i < 60; i++) Press(PhysicalControl.DpadDown, pad);
+        Check(scroller.Offset.Y > 0 && scroller.Offset.Y >= scroller.Extent.Height - scroller.Viewport.Height - 1, "the D-pad reaches the end of the credits");
+        window.Close();
         return count;
     }
 
@@ -656,6 +689,15 @@ sealed class KeysAdapter(string root) : JsonGameAdapterBase(new GameDefinition("
     public override Readiness CheckReady(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values) => new(true, "Ready.");
     public override LaunchPlan BuildLaunchPlan(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values, bool resume) =>
         new(Path.Combine(AppContext.BaseDirectory, "Engine", OperatingSystem.IsWindows() ? "SampleEngine.exe" : "SampleEngine"), ProfileDirectory(profile), Array.Empty<string>());
+}
+
+sealed class CreditsAdapter(string root) : JsonGameAdapterBase(new GameDefinition("credits", "Credits Probe", "Synthetic credits.", Array.Empty<OptionDefinition>()),
+    new[] { new ProfileDescriptor("original", "Original", "original") }, root), IGameCredits
+{
+    public GameCredits Credits { get; } = new("This synthetic game was made by nobody.", [new CreditLink("Their website", new Uri("https://example.invalid/site"))],
+        [CreditGroup.Of("Graphics", "Artist_1", "Artist_2") with { Note = "In no order" }, CreditGroup.WithRoles("Soundtrack", Enumerable.Range(1, 40).Select(n => ("Song " + n, "Arranger " + n)).ToArray())], "Thank you.");
+    public override Readiness CheckReady(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values) => new(true, "Ready.");
+    public override LaunchPlan BuildLaunchPlan(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values, bool resume) => throw new NotSupportedException();
 }
 
 sealed class JukeboxAdapter(string root) : JsonGameAdapterBase(new GameDefinition("jukebox", "Jukebox Probe", "Synthetic jukebox tracks.", Array.Empty<OptionDefinition>()),

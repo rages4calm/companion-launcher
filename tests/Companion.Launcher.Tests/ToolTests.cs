@@ -56,6 +56,23 @@ static class ToolTests
             "a plain joystick is labelled by raw number even when its IDs are a known gamepad's (the game reads it raw)");
         Check(Companion.Launcher.Input.ControllerIdentifier.Identify(plainJoystick, "xbox").LayoutId == "xbox", "the player can still choose another layout for it");
         Check(Companion.Launcher.Input.ControllerLayouts.Menu.Any(item => item.Id == Companion.Launcher.Input.ControllerLayouts.RawJoystick), "the layout menu offers it");
+        // 0.18.0: credits.
+        var credits = new GameCredits("Made by them.", new[] { new CreditLink("Site", new Uri("https://example.invalid/")) },
+            new[] { CreditGroup.Of("Maps", "A", "B"), CreditGroup.WithRoles("Thanks", ("C", "a tool")) with { Note = "note" } });
+        Check(credits.Validated() == credits && credits.Groups[0].Entries[1] is { Name: "B", Role: null } && credits.Groups[1] is { Note: "note" } && credits.Groups[1].Entries[0].Role == "a tool",
+            "credits keep names, order, roles and notes");
+        foreach (var (wrong, label) in new[]
+        {
+            (credits with { Groups = Array.Empty<CreditGroup>() }, "no groups"), (credits with { Groups = new[] { CreditGroup.Of("Maps") } }, "an empty group"),
+            (credits with { Groups = new[] { CreditGroup.Of("Maps", " ") } }, "a blank name"),
+            (credits with { Links = new[] { new CreditLink("x", new Uri("file:///C:/Windows/notepad.exe")) } }, "a link that is not a web page"),
+            (credits with { Links = new[] { new CreditLink("x", new Uri("relative", UriKind.Relative)) } }, "a relative link"),
+        })
+        {
+            var refused = false;
+            try { wrong.Validated(); } catch (ArgumentException) { refused = true; }
+            Check(refused, "credits refuse " + label);
+        }
         return checks;
     }
 }

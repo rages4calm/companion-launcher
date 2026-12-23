@@ -158,6 +158,7 @@ public sealed partial class CompanionView
 
     void MoveFocus(UiCommand direction)
     {
+        if (direction is UiCommand.Up or UiCommand.Down && ScrollCredits(direction == UiCommand.Down ? 1 : -1)) { sounds.Play(UiSound.Move); return; }
         if (Focused() is not { } focus || !PadFocusable(focus)) { FocusFirst(); sounds.Play(UiSound.Move); return; }
         if (direction is UiCommand.Left or UiCommand.Right)
         {

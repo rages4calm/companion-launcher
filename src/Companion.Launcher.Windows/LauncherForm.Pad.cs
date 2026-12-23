@@ -135,6 +135,7 @@ public sealed partial class LauncherForm
     private void MoveFocus(UiCommand direction)
     {
         var focus = ActiveControl is { } active && Focusable(active) ? active : null;
+        if (direction is UiCommand.Up or UiCommand.Down && ScrollCredits(direction == UiCommand.Down ? 1 : -1)) { sounds.Play(UiSound.Move); return; }
         if (focus is null) { FocusFirst(); sounds.Play(UiSound.Move); return; }
         // Values change in place, like a console menu's  < VALUE >  rows.
         if (direction is UiCommand.Left or UiCommand.Right)

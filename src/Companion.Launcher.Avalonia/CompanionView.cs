@@ -107,7 +107,9 @@ public sealed partial class CompanionView : UserControl
         try { library = controller.ReadLibrary(); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException) { library = Array.Empty<LibraryDocument>(); }
         if (library.Count > 0) pages.Add("library", "Manual & extras");
+        if (controller.Adapter is IGameCredits) pages.Add("credits", "Credits");
         KeyDown += ReaderKeys;
+        KeyDown += CreditsKeys;
 
         var brand = Display(controller.Definition.Title, 21, accent);
         brand.Margin = new Thickness(20, 0, 16, 0);

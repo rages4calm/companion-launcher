@@ -261,6 +261,25 @@ public override IReadOnlyList<LibraryDocument> ReadLibrary(ProfileDescriptor pro
 Pages that do not exist are skipped, and a document with no page on disk is not listed. Ship
 only documents you have the right to redistribute; the toolkit never fetches them.
 
+## 5a. Credits (optional, 0.18.0)
+
+Implement `IGameCredits` when the game is other people's work, as a ROM hack or translation is. The launcher then has
+a Credits page.
+
+```csharp
+public GameCredits Credits { get; } = new(
+    "This game is the Example team's work. This port is unofficial.",
+    [new("Their website", new Uri("https://example.org/"))],
+    [
+        CreditGroup.Of("Maps", "First", "Second") with { Note = "Based on the work of Somebody:" },
+        CreditGroup.WithRoles("Special thanks", ("Third", "Map editor")),
+    ],
+    "Thank you.");
+```
+
+Keep the team's own spelling and order. Links must be https or http and open in the player's browser. An empty group
+or a bad link shows an error on the page, so open it once.
+
 ## 6. Updates (optional)
 
 Implement `IUpdatableGame` on the same adapter class to get the Updates page in both shells.
@@ -613,7 +632,7 @@ What they add on top of 0.2.0, and where it lands now:
 - **Settings.** Lagoon's native INI editor maps onto `IniDocument` plus `NativeFileStore`.
   Its edition chooser, X68000 setup and save-copy tools stay game code, exposed as tools.
 
-A migration should bump the pins to 0.17.1 in a branch of that game, build against copied
+A migration should bump the pins to 0.18.0 in a branch of that game, build against copied
 fixtures, prove that settings, save and token paths are unchanged, and replace the released
 launcher only when the owner asks.
 

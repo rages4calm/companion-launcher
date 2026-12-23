@@ -76,6 +76,7 @@ public sealed partial class CompanionView
         switch (id)
         {
             case "controller": BuildController(); return true;
+            case "credits": BuildCredits(); return true;
             case "retroachievements": BuildRetro(); return true;
             case "saves": BuildSaves(); return true;
             case "tools": BuildTools(); return true;
