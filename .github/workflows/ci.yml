@@ -1,5 +1,11 @@
 name: Build and test
-on: [push, pull_request, workflow_dispatch]
+# Mac machines are often not available, so the Mac checks run weekly, by hand and before a release, not on every push.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '20 9 * * 1'
 permissions:
   contents: read
 jobs:
@@ -7,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: ${{ fromJSON(github.event_name == 'schedule' && '["macos-latest"]' || github.event_name == 'workflow_dispatch' && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -28,6 +34,7 @@ jobs:
           name: portable-checks-${{ matrix.os }}
           path: build/portable-ci/*.png
   windows:
+    if: github.event_name != 'schedule'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -37,6 +44,7 @@ jobs:
       - run: dotnet build samples/Companion.Demo -c Release
       - run: dotnet run --project tests/Companion.Launcher.Windows.Tests -c Release -- --output build/windows-ci
   android:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
