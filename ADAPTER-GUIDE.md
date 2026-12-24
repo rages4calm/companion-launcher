@@ -171,6 +171,18 @@ launcher or a terminal elsewhere gets an arbitrary one. Use these helpers:
 - `ScriptLaunch.PowerShell(script)` and `ScriptLaunch.Python(script)` for helper scripts. They give
   Windows PowerShell 5.1 with no profile and its own module path, and Python in UTF-8 mode.
 
+### Long checks (optional, 0.21.0)
+
+`CheckReady` runs on the window's thread and must be quick. If a file needs a long check, such as hashing a disc,
+implement `IBackgroundCheck`:
+
+- `PendingCheck` names the check these settings still need (the file's path, size and time), or returns null. It is
+  asked often, so use `FileHashCache.Find`, which only looks the result up.
+- `RunCheckAsync` does it and remembers the result (`FileHashCache.GetAsync`). Report `OperationProgress` as it goes.
+- `CheckReady` never does the check itself. While it is pending it returns not ready.
+
+For disc games, `DiscImage.Open` and `PlayStationDisc.Read` throw `DiscImageException` with a message for the player.
+
 ## 4. RetroAchievements (optional)
 
 The game's runtime embeds rcheevos and awards achievements. The launcher signs in, stores
@@ -671,7 +683,7 @@ What they add on top of 0.2.0, and where it lands now:
 - **Settings.** Lagoon's native INI editor maps onto `IniDocument` plus `NativeFileStore`.
   Its edition chooser, X68000 setup and save-copy tools stay game code, exposed as tools.
 
-A migration should bump the pins to 0.20.2 in a branch of that game, build against copied
+A migration should bump the pins to 0.21.0 in a branch of that game, build against copied
 fixtures, prove that settings, save and token paths are unchanged, and replace the released
 launcher only when the owner asks.
 

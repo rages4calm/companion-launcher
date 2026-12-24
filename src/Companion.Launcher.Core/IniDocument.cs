@@ -111,6 +111,22 @@ public sealed class IniDocument
         return indexes.Length > 0;
     }
 
+    /// <summary>Removes a section with everything in it, wherever it appears (0.21.0). Returns whether it was there.</summary>
+    public bool RemoveSection(string section)
+    {
+        var removing = false;
+        var keep = new List<string>();
+        foreach (var line in lines)
+        {
+            if (SectionName(line) is { } name) removing = string.Equals(name, section, StringComparison.OrdinalIgnoreCase);
+            if (!removing) keep.Add(line);
+        }
+        if (keep.Count == lines.Count) return false;
+        lines.Clear();
+        lines.AddRange(keep);
+        return true;
+    }
+
     private IEnumerable<(int Index, string Value)> Entries(string section, string key)
     {
         string? current = null;

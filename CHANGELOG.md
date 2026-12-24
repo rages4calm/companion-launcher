@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.21.0
+
+Asked for by the first PlayStation game (psxrecomp).
+- **Long checks in the background (optional).** An adapter that implements `IBackgroundCheck` can have a file checked that
+  takes longer than a window may wait, such as a whole disc. The check starts by itself, the Play page shows how far it
+  is, and choosing another file starts it over. `DirectPlay` runs it before the game starts.
+- **Disc images.** `DiscImage` reads cue sheets, finds the cue of a picked track, names a missing track and reads the
+  track list of a CHD (not its data). `DiscFileSystem` reads files from an ISO 9660 track and `PlayStationDisc` gives the
+  serial and region. `FileHashCache` remembers hashes until the file's path, size or time changes.
+- **PlayStation memory cards.** `PlayStationMemoryCard` lists the saves on a card, reads plain, DexDrive (`.gme`) and PSP
+  (`.vmp`) cards, and writes plain ones. Single saves (`.mcs`, `.psx`) are not read.
+- **psxrecomp controllers.** `PsxRecompInput` has the PlayStation buttons as actions and reads and writes `input.ini`.
+  `ControllerRuntimeFeatures.OneDeadzone` shows one stick deadzone for runtimes that have only one, and
+  `ControllerProfile.DeviceGuid` keeps the SDL GUID a runtime may file a controller under.
+- `TomlDocument` edits typed TOML settings and keeps comments, order and keys it does not know.
+  `IniDocument.RemoveSection` is new.
+- **Fixed (Windows):** `--smoke-test` showed its window on the screen. It is now drawn outside every screen, stays out of
+  the taskbar and never takes the focus.
+- **Tests:** made-up discs, cards and files; the check in both shells with a simulated controller. The Android
+  package was started and used in one game, in LDPlayer; not on a phone.
+
 ## 0.20.2
 
 Five fixes contributed by [g8x0](https://github.com/g8x0).

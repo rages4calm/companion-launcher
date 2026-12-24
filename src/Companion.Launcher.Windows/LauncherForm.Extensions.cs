@@ -337,8 +337,8 @@ public sealed partial class LauncherForm
         }
         string Percent(int value) => value + "%";
         if (features.StickShaping && caps.LeftStick)
-            Slider("controller.left-deadzone", "Left stick deadzone", 0, 60, (int)Math.Round(profile.LeftStick.InnerDeadzone * 100), Percent, value => session.SetLeftStick(session.Profile.LeftStick with { InnerDeadzone = value / 100.0 }));
-        if (features.StickShaping && caps.RightStick)
+            Slider("controller.left-deadzone", features.OneDeadzone ? "Stick deadzone" : "Left stick deadzone", 0, 60, (int)Math.Round(profile.LeftStick.InnerDeadzone * 100), Percent, value => session.SetLeftStick(session.Profile.LeftStick with { InnerDeadzone = value / 100.0 }));
+        if (features.StickShaping && caps.RightStick && !features.OneDeadzone)
             Slider("controller.right-deadzone", "Right stick deadzone", 0, 60, (int)Math.Round(profile.RightStick.InnerDeadzone * 100), Percent, value => session.SetRightStick(session.Profile.RightStick with { InnerDeadzone = value / 100.0 }));
         if (features.Sensitivity && caps.LeftStick)
             Slider("controller.left-sensitivity", "Left stick sensitivity", 25, 300, (int)Math.Round(profile.LeftStick.Sensitivity * 100), Percent, value => session.SetLeftStick(session.Profile.LeftStick with { Sensitivity = value / 100.0 }));

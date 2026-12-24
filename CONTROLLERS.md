@@ -114,6 +114,9 @@ On Apply the adapter's `ExportToRuntime` writes what the runtime actually reads:
 - **snesrecomp ports:** `SnesRecompGamepadMap.Write` produces the 12-name `Controls` line,
   and the samples also write `GamepadDeadzone` from the default profile. Only the default
   profile reaches those keys, because that runtime has no per-device concept.
+- **psxrecomp ports:** `PsxRecompInput.Write` writes `input.ini`: `[mapping]` from the default profile, and
+  `[mapping.<guid>]` for a controller whose SDL GUID is known (`ControllerProfile.DeviceGuid`). Write `[mapping]` first,
+  because the runtime starts a controller's own section from it. Set `OneDeadzone`: that runtime has one stick deadzone.
 - **Any runtime:** `CompanionInputIni.WriteFile` writes `companion-input.ini`, a flat INI
   holding every profile, device key and seat. `runtime/companion_input.h` is a
   single-header C99 reader with no allocation, threads or launcher dependency.

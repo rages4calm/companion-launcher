@@ -168,6 +168,7 @@ public sealed partial class CompanionView : UserControl
         SizeChanged += (_, _) => UpdateResponsiveLayout();
         Navigate("play");
         Notify("Changes save as soon as you make them.");
+        InitializeChecks();
         if (updates is not null) AttachedToVisualTree += (_, _) => { if (!updatesStarted) { updatesStarted = true; _ = StartUpdatesAsync(); } };
     }
 
@@ -260,7 +261,8 @@ public sealed partial class CompanionView : UserControl
         profile.Name = "play.profile";
         profile.FontWeight = FontWeight.Bold;
         foot.Children.Add(profile);
-        foot.Children.Add(Text(readiness.Summary));
+        readinessText = Text(readiness.Summary);
+        foot.Children.Add(readinessText);
         var actions = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
         // One loud action that follows the state: until the game has what it needs it is "Choose …", then Play.
         var first = readiness.Choose.Select(id => controller.Definition.Options.FirstOrDefault(option => option.Id == id)).OfType<OptionDefinition>().FirstOrDefault(option => option.Kind == OptionKind.Path);
@@ -447,6 +449,7 @@ public sealed partial class CompanionView : UserControl
             if (resume is not null) resume.IsEnabled = ready;
         }
         catch (Exception error) { if (play is not null) play.IsEnabled = false; if (resume is not null) resume.IsEnabled = false; Notify(error.Message); }
+        if (!busy && updateOperation is null) UpdateChecks();
     }
     void Try(Action action) { try { action(); } catch (Exception error) { Notify(error.Message); } finally { Refresh(); } }
     void Notify(string message) => Notify(message, false);

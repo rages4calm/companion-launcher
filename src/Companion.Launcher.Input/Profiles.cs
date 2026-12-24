@@ -73,6 +73,8 @@ public sealed record ControllerProfile
     public string Name { get; init; } = "Default";
     /// <summary>Null for the default profile; otherwise <see cref="ControllerDeviceInfo.ProfileKey"/>.</summary>
     public string? DeviceKey { get; init; }
+    /// <summary>SDL's GUID of the controller this profile was last edited with, for runtimes that keep a map per GUID (0.21.0).</summary>
+    public string? DeviceGuid { get; init; }
     /// <summary>"auto" or a layout ID. Visual only.</summary>
     public string Layout { get; init; } = ControllerLayouts.Automatic;
     /// <summary>"custom" layouts choose the diagram here; ignored otherwise.</summary>

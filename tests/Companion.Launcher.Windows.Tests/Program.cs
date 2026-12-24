@@ -32,6 +32,7 @@ internal static class Program
             Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            if (args.Contains("--only-check")) { BackgroundChecks(Path.Combine(data, "check"), output); Console.WriteLine("Background checks passed: " + output); return 0; }
             var adapter = new ProbeAdapter(data, Path.Combine(AppContext.BaseDirectory, "Engine", "SampleEngine.exe"));
             var controller = new LauncherController(adapter);
             using var form = new LauncherForm(controller)
@@ -145,6 +146,7 @@ internal static class Program
             results.Add(SectionToolsPage(Path.Combine(data, "section-tools"), output));
             results.Add(CreditsPage(Path.Combine(data, "credits"), output));
             results.Add(ConflictingOptions(Path.Combine(data, "conflicts"), output));
+            results.Add(BackgroundChecks(Path.Combine(data, "check"), output));
             results.Add(BackdropPage(Path.Combine(data, "backdrop"), output));
             results.Add(UpdatesPage(Path.Combine(data, "updates"), output));
             results.AddRange(KitPages(Path.Combine(data, "kit"), output));
@@ -357,6 +359,44 @@ internal static class Program
         public List<UiSound> Played { get; } = new();
         public void Play(UiSound sound, UiSoundClip clip) { if (clip.Samples.Length > 0) Played.Add(sound); }
         public void Dispose() { }
+    }
+
+    /// <summary>0.21.0: a long check runs by itself, shows its progress, and the page follows its result. A smoke render starts none and stays off every screen.</summary>
+    private static object BackgroundChecks(string root, string output)
+    {
+        var adapter = new CheckAdapter(root);
+        var controller = new LauncherController(adapter);
+        using (var form = new LauncherForm(controller, null, new SimulatedControllerBackend()) { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-32000, -32000) })
+        {
+            form.Show();
+            void Until(Func<bool> done, string what) { for (var n = 0; n < 400 && !done(); n++) { Application.DoEvents(); Thread.Sleep(5); } Require(done(), what); }
+            Application.DoEvents();
+            Require(adapter.Runs == 0 && VisibleStatus(form, "Choose your disc."), "A check ran with nothing to check.");
+            controller.Commit("disc", OptionValue.From("a.cue"));
+            form.Navigate("play");
+            Until(() => VisibleStatus(form, "Checking your disc… 40%"), "The Play page does not show how far the check is.");
+            Require(!Action(form, "Play").Enabled, "Play is on before the check ends.");
+            Capture(form, Path.Combine(output, "check-running.png"));
+            form.Navigate("section:Game");
+            controller.Commit("disc", OptionValue.From("b.cue"));
+            form.Navigate("section:Game");
+            Until(() => adapter.Runs == 2, "Another file did not start the check over.");
+            adapter.Go.Release();
+            Until(() => Descendants(form).Any(control => control.Visible && control.Text == "Checked: it is the right one."), "The settings page does not follow the result.");
+            form.Navigate("play");
+            Require(Action(form, "Play").Enabled && VisibleStatus(form, "Your disc is right.") && adapter.Runs == 2, "The Play page does not follow the result.");
+        }
+        controller.Commit("disc", OptionValue.From("c.cue"));
+        using (var form = new LauncherForm(controller, null, new SimulatedControllerBackend()))
+        {
+            var seen = new List<Rectangle>();
+            form.VisibleChanged += (_, _) => { if (form.Visible) seen.Add(form.Bounds); };
+            form.Move += (_, _) => { if (form.Visible) seen.Add(form.Bounds); };
+            form.RenderSmokeTest(Path.Combine(output, "check-smoke"));
+            Require(seen.Count > 0 && seen.All(bounds => Screen.AllScreens.All(screen => !screen.Bounds.IntersectsWith(bounds))), "The smoke render was on a screen.");
+            Require(adapter.Runs == 2, "The smoke render started a check.");
+        }
+        return new { name = "background-check-and-unseen-smoke-render", passed = true };
     }
 
     /// <summary>0.19.0: settings the game rules out are greyed with their reason, at once, and keep their values.</summary>

@@ -215,7 +215,8 @@ public sealed partial class LauncherForm : Form
         KeyPreview = true;
         KeyDown += ReaderKeys;
         KeyDown += CreditsKeys;
-        if (updates is not null) Shown += (_, _) => StartOnUi(StartUpdatesAsync);
+        InitializeChecks();
+        if (updates is not null) Shown += (_, _) => { if (!unseen) StartOnUi(StartUpdatesAsync); };
     }
 
     /// <summary>The theme's background picture, already faded into the background colour at its opacity
@@ -952,6 +953,7 @@ public sealed partial class LauncherForm : Form
             if (readinessLabel is not null) { readinessLabel.Text = error.Message; readinessLabel.ForeColor = palette.Error; }
         }
         if (updateInstallButton is not null) updateInstallButton.Enabled = CanInstallUpdate(out _);
+        if (!busy) UpdateChecks();
     }
 
     private void Notify(string message, bool error = false)
@@ -1096,7 +1098,7 @@ public sealed partial class LauncherForm : Form
         Directory.CreateDirectory(outputDirectory);
         var images = new List<string>();
         rememberPlacement = false;
-        StartPosition = FormStartPosition.CenterScreen;
+        HideFromScreen();
         Show();
         try
         {
@@ -1165,6 +1167,7 @@ public sealed partial class LauncherForm : Form
             setupCancellation?.Cancel();
             updateOperation?.Cancel();
             if (ownsUpdates) updates?.Dispose();
+            checks?.Dispose();
             DisposeExtensions();
             DisposePad();
             DisposeJukebox();

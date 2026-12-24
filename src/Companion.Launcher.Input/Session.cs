@@ -26,7 +26,11 @@ public interface IControllerAwareGame
     ControllerRuntimeFeatures RuntimeFeatures => new();
 }
 
-public sealed record ControllerRuntimeFeatures(bool Vibration = false, bool StickShaping = true, bool StickInversion = false, bool Sensitivity = false, bool SwapSticks = false, bool TriggerDeadzone = false, bool PerDeviceProfiles = true);
+public sealed record ControllerRuntimeFeatures(bool Vibration = false, bool StickShaping = true, bool StickInversion = false, bool Sensitivity = false, bool SwapSticks = false, bool TriggerDeadzone = false, bool PerDeviceProfiles = true)
+{
+    /// <summary>The runtime has one stick deadzone for every controller and both sticks (0.21.0): the page shows one slider, and it changes every profile.</summary>
+    public bool OneDeadzone { get; init; }
+}
 
 public enum ControllerMode { Test, Remap }
 
@@ -250,7 +254,12 @@ public sealed class ControllerSession : IUndoableExtension, IDisposable
 
     public void SetPrompts(PromptStyle style) => Mutate(value => value with { Prompts = style });
     public void Rename(string name) => Mutate(value => value with { Name = string.IsNullOrWhiteSpace(name) ? value.Name : name.Trim()[..Math.Min(60, name.Trim().Length)] });
-    public void SetLeftStick(StickSettings settings) => Mutate(value => value with { LeftStick = settings });
+    public void SetLeftStick(StickSettings settings)
+    {
+        if (!Features.OneDeadzone) { Mutate(value => value with { LeftStick = settings }); return; }
+        Draft = Draft with { Profiles = Draft.Profiles.Select(value => value with { LeftStick = settings, RightStick = settings }).ToList() };
+        Changed?.Invoke();
+    }
     public void SetRightStick(StickSettings settings) => Mutate(value => value with { RightStick = settings });
     public void SetSwapSticks(bool swap) => Mutate(value => value with { SwapSticks = swap });
     public void SetTriggers(TriggerSettings settings) => Mutate(value => value with { Triggers = settings });
@@ -265,7 +274,11 @@ public sealed class ControllerSession : IUndoableExtension, IDisposable
 
     public void ClearBinding(string actionId, int slot) => Mutate(value => BindingEditor.Clear(value, actionId, slot));
     public void RestoreBinding(string actionId) => Mutate(value => BindingEditor.RestoreDefault(value, Actions.First(action => action.Id == actionId)));
-    public void RestoreDefaults() => Mutate(value => BindingEditor.RestoreAll(value, Actions) with { Layout = value.Layout, Prompts = value.Prompts, Name = value.Name });
+    public void RestoreDefaults()
+    {
+        Mutate(value => BindingEditor.RestoreAll(value, Actions) with { Layout = value.Layout, Prompts = value.Prompts, Name = value.Name });
+        if (Features.OneDeadzone) SetLeftStick(new());
+    }
 
     /// <summary>Deletes the selected device's own profile so it falls back to the default again.</summary>
     public void ForgetDeviceProfile()
@@ -288,6 +301,7 @@ public sealed class ControllerSession : IUndoableExtension, IDisposable
         var target = Profile;
         if (SelectedDevice is { } device && Features.PerDeviceProfiles && target.DeviceKey is null)
             target = target with { Id = "device-" + device.ProfileKey.Replace(':', '-'), DeviceKey = device.ProfileKey, Name = device.Name };
+        if (target.DeviceKey is not null && SelectedDevice is { Guid.Length: > 0 } connected && connected.ProfileKey == target.DeviceKey) target = target with { DeviceGuid = connected.Guid };
         var next = change(target);
         var profiles = Draft.Profiles.Where(value => value.Id != next.Id).Append(next).OrderBy(value => value.DeviceKey is null ? 0 : 1).ThenBy(value => value.Name, StringComparer.Ordinal).ToList();
         Draft = Draft with { Profiles = profiles };

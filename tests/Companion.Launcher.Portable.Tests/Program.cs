@@ -25,11 +25,12 @@ internal static class Program
     static int Main(string[] args)
     {
         AppBuilder.Configure<ProbeApp>().UseSkia().WithInterFont().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
-        var output = Path.GetFullPath(args.Length == 2 && args[0] == "--output" ? args[1] : Path.Combine("build", "portable-smoke", Guid.NewGuid().ToString("N")));
+        var output = Path.GetFullPath(args.Length >= 2 && args[0] == "--output" ? args[1] : Path.Combine("build", "portable-smoke", Guid.NewGuid().ToString("N")));
         if (Directory.Exists(output)) throw new IOException("Use a fresh output directory.");
         Environment.SetEnvironmentVariable(CompanionView.SilentVariable, "1");   // never play sounds on the machine running the tests
         CompanionView.ReduceMotion = true;   // headless time does not run transitions; capture the settled stage
         Directory.CreateDirectory(output);
+        if (args.Contains("--only-check")) { Console.WriteLine("Background checks passed: " + CheckProbe(output)); return 0; }
         var adapter = new ProbeAdapter(Path.Combine(output, "data"));
         var controller = new LauncherController(adapter);
         var view = new CompanionView(controller, new DesktopLaunchService());
@@ -99,6 +100,7 @@ internal static class Program
         checks += CreditsProbe(output);
         checks += ConflictsProbe(output);
         checks += ShortScreenProbe(output);
+        checks += CheckProbe(output);
         checks += KeyProbe(output);
         checks += JukeboxProbe(output);
         checks += KitProbe(output);
@@ -384,6 +386,30 @@ internal static class Program
     }
 
     /// <summary>0.19.0: settings the game rules out are greyed with their reason, at once, and keep their values.</summary>
+    static int CheckProbe(string output)
+    {
+        var checks = 0;
+        void Check(bool condition, string name) { if (!condition) throw new Exception("FAIL: " + name); checks++; }
+        var adapter = new CheckAdapter(Path.Combine(output, "check"));
+        var controller = new LauncherController(adapter);
+        var view = new CompanionView(controller, new DesktopLaunchService());
+        var window = new Window { Width = 1120, Height = 800, Content = view };
+        window.Show(); Pump();
+        bool Says(string text) => window.GetVisualDescendants().OfType<TextBlock>().Any(block => block.IsVisible && block.Text?.Contains(text) == true);
+        void Until(Func<bool> done, string name) { for (var n = 0; n < 400 && !done(); n++) { Pump(); Thread.Sleep(5); } Check(done(), name); }
+        Check(adapter.Runs == 0 && Says("Choose your disc."), "no check with nothing to check");
+        controller.Commit("disc", OptionValue.From("a.cue"));
+        view.Navigate("play");
+        Until(() => Says("Checking your disc… 40%"), "the Play page shows how far the check is");
+        view.Navigate("section:Game"); Pump();
+        adapter.Go.Release();
+        Until(() => Says("Checked: it is the right one."), "the settings page follows the result");
+        view.Navigate("play"); Pump();
+        Check(window.GetVisualDescendants().OfType<Button>().Single(button => button.Name == "play").IsEnabled && adapter.Runs == 1, "and so does Play");
+        window.Close();
+        return checks;
+    }
+
     static int ConflictsProbe(string output)
     {
         var count = 0;

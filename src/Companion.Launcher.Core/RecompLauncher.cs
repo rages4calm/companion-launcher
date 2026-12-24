@@ -206,6 +206,10 @@ public static class DirectPlay
     public static int? Run(LauncherController controller, TextWriter? log = null)
     {
         ArgumentNullException.ThrowIfNull(controller);
+        // A check the player's files still need (IBackgroundCheck) runs first; it is remembered for the next start.
+        if (controller.Adapter is IBackgroundCheck check && check.PendingCheck(controller.Profile, controller.Snapshot.Values) is not null)
+            try { check.RunCheckAsync(controller.Profile, controller.Snapshot.Values, null, CancellationToken.None).GetAwaiter().GetResult(); }
+            catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException) { log?.WriteLine(error.Message); }
         var readiness = controller.GetReadiness();
         if (!readiness.Ready) { log?.WriteLine("Not ready to play: " + readiness.Summary); return null; }
         var plan = controller.BuildLaunchPlan(false);

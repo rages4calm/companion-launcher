@@ -13,6 +13,7 @@ void Throws<T>(Action action, string label) where T : Exception
     throw new Exception("FAIL: " + label + " did not throw " + typeof(T).Name);
 }
 
+if (args.Contains("--playstation")) { Console.WriteLine("PlayStation checks passed: " + await PlayStationTests.Run(temporary)); return 0; }
 var adapter = new TestAdapter(temporary);
 var controller = new LauncherController(adapter);
 Check(!controller.HasChanges && controller.Snapshot.Values["volume"].GetInt32() == 80, "declared defaults and clean draft");
@@ -151,12 +152,14 @@ checks += kitChecks.Core + kitChecks.RetroAchievements + kitChecks.Controllers;
 var musicLanguageChecks = await MusicLanguageTests.RunAsync(temporary);
 checks += musicLanguageChecks;
 var padSoundChecks = PadSoundTests.Run(temporary) + PadSoundTests.AndroidInput() + PadSoundTests.BackButtons(temporary) + await ToolTests.Run() + AvailabilityTests.Run(temporary) + await PickedImportTests.Run(temporary);
+var playStationChecks = await PlayStationTests.Run(temporary);
+checks += playStationChecks;
 checks += padSoundChecks;
 var jukeboxChecks = JukeboxTests.Run(exe);
 var sdlJoystickChecks = SdlJoystickTests.Run();
 if (sdlJoystickChecks > 0) checks += sdlJoystickChecks;
 checks += jukeboxChecks;
-Console.WriteLine(JsonSerializer.Serialize(new { passed = true, checks, updaterChecks, musicLanguageChecks, padSoundChecks, jukeboxChecks, sdlJoystickChecks = sdlJoystickChecks < 0 ? "skipped: set COMPANION_TEST_SDL3 to a folder with SDL3" : sdlJoystickChecks.ToString(), coreHelperChecks = kitChecks.Core, retroAchievementsChecks = kitChecks.RetroAchievements, controllerChecks = kitChecks.Controllers, data = temporary }));
+Console.WriteLine(JsonSerializer.Serialize(new { passed = true, checks, updaterChecks, musicLanguageChecks, padSoundChecks, jukeboxChecks, playStationChecks, sdlJoystickChecks = sdlJoystickChecks < 0 ? "skipped: set COMPANION_TEST_SDL3 to a folder with SDL3" : sdlJoystickChecks.ToString(), coreHelperChecks = kitChecks.Core, retroAchievementsChecks = kitChecks.RetroAchievements, controllerChecks = kitChecks.Controllers, data = temporary }));
 return 0;
 
 class TestAdapter : JsonGameAdapterBase

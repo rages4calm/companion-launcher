@@ -357,8 +357,8 @@ public sealed partial class CompanionView
         {
             panel.Children.Add(LabeledSwitch(name, text, value, on => { quietEdit = true; try { set(on); } finally { quietEdit = false; } Refresh(); }));
         }
-        if (features.StickShaping && caps.LeftStick) Slider("controller.left-deadzone", "Left stick deadzone", 0, 60, (int)Math.Round(profile.LeftStick.InnerDeadzone * 100), v => session.SetLeftStick(session.Profile.LeftStick with { InnerDeadzone = v / 100.0 }));
-        if (features.StickShaping && caps.RightStick) Slider("controller.right-deadzone", "Right stick deadzone", 0, 60, (int)Math.Round(profile.RightStick.InnerDeadzone * 100), v => session.SetRightStick(session.Profile.RightStick with { InnerDeadzone = v / 100.0 }));
+        if (features.StickShaping && caps.LeftStick) Slider("controller.left-deadzone", features.OneDeadzone ? "Stick deadzone" : "Left stick deadzone", 0, 60, (int)Math.Round(profile.LeftStick.InnerDeadzone * 100), v => session.SetLeftStick(session.Profile.LeftStick with { InnerDeadzone = v / 100.0 }));
+        if (features.StickShaping && caps.RightStick && !features.OneDeadzone) Slider("controller.right-deadzone", "Right stick deadzone", 0, 60, (int)Math.Round(profile.RightStick.InnerDeadzone * 100), v => session.SetRightStick(session.Profile.RightStick with { InnerDeadzone = v / 100.0 }));
         if (features.Sensitivity && caps.LeftStick) Slider("controller.left-sensitivity", "Left stick sensitivity", 25, 300, (int)Math.Round(profile.LeftStick.Sensitivity * 100), v => session.SetLeftStick(session.Profile.LeftStick with { Sensitivity = v / 100.0 }));
         if (features.Sensitivity && caps.RightStick) Slider("controller.right-sensitivity", "Right stick sensitivity", 25, 300, (int)Math.Round(profile.RightStick.Sensitivity * 100), v => session.SetRightStick(session.Profile.RightStick with { Sensitivity = v / 100.0 }));
         if (features.TriggerDeadzone && caps.AnalogTriggers)
