@@ -591,7 +591,8 @@ public ControllerRuntimeFeatures RuntimeFeatures => new(Vibration: false, StickS
 
 - `IGameSaves`: list save files or folders. The launcher zips them to `BackupDirectory`
   before each Play (keeping `KeepBackups` automatic snapshots), and the Saves page backs
-  up and restores on demand. Restore first backs up what it replaces.
+  up and restores on demand. Restore first backs up what it replaces. After the game folder moved, a backup goes into the
+  current save locations, matched by position: always list the same ones in the same order, missing ones too.
 - `IGameTools`: game-owned actions (soundtrack import, language packs, save copies, edition
   rebuilds) on a Tools page, so adapters never reach into a shell's controls. See 8a for results,
   placing tools on a section's page, and section intros.
