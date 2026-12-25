@@ -7,6 +7,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Companion.Launcher.Core;
 
 namespace Companion.Launcher.Avalonia;
@@ -178,18 +179,40 @@ public sealed partial class CompanionView
         var kicker = Text(string.Join("\u2009", (string.IsNullOrWhiteSpace(theme.Kicker) ? "Companion" : theme.Kicker!).ToUpperInvariant().ToCharArray()), 12, ruleBrush);
         kicker.FontWeight = FontWeight.Bold;
         lockup.Children.Add(kicker);
-        if (logoArt is not null) lockup.Children.Add(new Image { Source = logoArt, MaxHeight = 150, MaxWidth = 560, HorizontalAlignment = HorizontalAlignment.Left, Stretch = Stretch.Uniform });
+        Image? logo = null;
+        TextBlock? title = null;
+        if (logoArt is not null) lockup.Children.Add(logo = new Image { Name = "play.logo", Source = logoArt, MaxHeight = 150, MaxWidth = 560, HorizontalAlignment = HorizontalAlignment.Left, Stretch = Stretch.Uniform });
         else
         {
-            var title = Display(controller.Definition.Title, controller.Definition.Title.Length > 26 ? 34 : 42);
+            title = Display(controller.Definition.Title, controller.Definition.Title.Length > 26 ? 34 : 42);
             title.Name = "play.title";
             lockup.Children.Add(title);
         }
-        lockup.Children.Add(new Border { Width = 56, Height = 3, Background = ruleBrush, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 6) });
-        if (!string.IsNullOrWhiteSpace(controller.Definition.Description)) lockup.Children.Add(Text(controller.Definition.Description, 15, muted));
-        foot.Margin = new Thickness(0, 14, 0, 0);
+        var rule = new Border { Width = 56, Height = 3, Background = ruleBrush, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 6) };
+        lockup.Children.Add(rule);
+        TextBlock? description = null;
+        if (!string.IsNullOrWhiteSpace(controller.Definition.Description)) lockup.Children.Add(description = Text(controller.Definition.Description, 15, muted));
         lockup.Children.Add(foot);
         stage.Children.Add(lockup);
+
+        // On a short screen the logo gives way until the status line and Play fit above the fold. The kicker, rule and
+        // description go, and so does the profile's name, which the box above the stage shows anyway.
+        var profileName = foot.Children.FirstOrDefault(child => child.Name == "play.profile");
+        fitStage = () =>
+        {
+            var low = Short;
+            kicker.IsVisible = rule.IsVisible = !low;
+            if (description is not null) description.IsVisible = !low;
+            if (profileName is not null) profileName.IsVisible = !low;
+            lockup.Margin = low ? new Thickness(40, 12, 40, 8) : new Thickness(40, 48, 40, 32);
+            lockup.VerticalAlignment = low ? VerticalAlignment.Center : VerticalAlignment.Stretch;
+            foot.Margin = new Thickness(0, low ? 0 : 14, 0, 0);
+            var room = pageScroll.Bounds.Height;
+            stage.MinHeight = low ? Math.Min(400, room) : 400;
+            if (title is not null) title.FontSize = low ? 26 : controller.Definition.Title.Length > 26 ? 34 : 42;
+            if (logo is not null) logo.MaxHeight = low ? Math.Clamp(room - lockup.Margin.Top - lockup.Margin.Bottom - lockup.Spacing - foot.Bounds.Height, 32, 150) : 150;
+        };
+        foot.SizeChanged += (_, _) => { if (stage.IsAttachedToVisualTree()) fitStage?.Invoke(); };
 
         if (!ReduceMotion)
         {

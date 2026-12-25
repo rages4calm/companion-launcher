@@ -8,7 +8,7 @@ import json
 import re
 from pathlib import Path
 
-VERSION = "0.20.0"
+VERSION = "0.20.1"
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -276,7 +276,7 @@ RecompLauncher, never the built-in updater.
   <PropertyGroup><OutputType>{"Exe" if platform == "android" else "WinExe"}</OutputType><TargetFramework>{"net10.0-android" if platform == "android" else "net8.0"}</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><RestorePackagesWithLockFile>true</RestorePackagesWithLockFile><AssemblyName>{game_id}.Companion</AssemblyName>{android_properties}</PropertyGroup>
   <ItemGroup>
 {package_refs}
-    <PackageReference Include="{external}" Version="12.1.4" />
+    <PackageReference Include="{external}" Version="12.1.6" />
   </ItemGroup>
 </Project>
 '''

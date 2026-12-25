@@ -98,6 +98,7 @@ internal static class Program
         checks += SectionToolsProbe(output);
         checks += CreditsProbe(output);
         checks += ConflictsProbe(output);
+        checks += ShortScreenProbe(output);
         checks += KeyProbe(output);
         checks += JukeboxProbe(output);
         checks += KitProbe(output);
@@ -310,6 +311,75 @@ internal static class Program
         for (var i = 0; i < 60; i++) Press(PhysicalControl.DpadDown, pad);
         Check(scroller.Offset.Y > 0 && scroller.Offset.Y >= scroller.Extent.Height - scroller.Viewport.Height - 1, "the D-pad reaches the end of the credits");
         window.Close();
+        return count;
+    }
+
+    /// <summary>0.20.1: on phones held sideways the status line and Play are on screen without scrolling.</summary>
+    static int ShortScreenProbe(string output)
+    {
+        var count = 0;
+        void Check(bool condition, string name) { if (!condition) throw new Exception("FAIL: " + name); count++; }
+        // A plain tall picture stands in for a game's logo: its height is what used to push Play down.
+        var logo = Path.Combine(output, "short-logo.png");
+        using (var drawn = new Avalonia.Media.Imaging.RenderTargetBitmap(new PixelSize(600, 300)))
+        {
+            using (var context = drawn.CreateDrawingContext()) context.FillRectangle(Avalonia.Media.Brushes.SteelBlue, new Rect(0, 0, 600, 300));
+            drawn.Save(logo, new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+        }
+        foreach (var withLogo in new[] { true, false })
+        {
+            var adapter = new ShortScreenAdapter(Path.Combine(output, "short-" + withLogo), withLogo ? logo : null);
+            var clock = TimeSpan.Zero;
+            var backend = new FedControllerBackend("Android", () => clock);
+            // As on a phone, with sound: the "Sounds" switch takes room in the bars. This output only records.
+            Environment.SetEnvironmentVariable(CompanionView.SilentVariable, null);
+            CompanionView view;
+            try { view = new CompanionView(new LauncherController(adapter), new DesktopLaunchService(), null, backend, new RecordingSounds()); }
+            finally { Environment.SetEnvironmentVariable(CompanionView.SilentVariable, "1"); }
+            var window = new Window { Width = 1120, Height = 800, Content = view };
+            window.Show(); Pump();
+            T Find<T>(string name) where T : Control => view.GetVisualDescendants().OfType<T>().Single(control => control.Name == name);
+            void Fits(string size)
+            {
+                Pump();
+                var scroll = Find<Grid>("play.stage").FindAncestorOfType<ScrollViewer>()!;
+                foreach (var control in new Control[] { Find<Button>("play"), view.GetVisualDescendants().OfType<TextBlock>().First(block => block.Text == ShortScreenAdapter.Summary && block.IsEffectivelyVisible) })
+                {
+                    var at = control.TranslatePoint(default, scroll)!.Value;
+                    Check(scroll.Offset.Y == 0 && at.Y >= 0 && at.Y + control.Bounds.Height <= scroll.Bounds.Height, $"{control.Name ?? "status line"} is on screen at {size}, logo {withLogo}");
+                }
+                var bar = view.Bounds.Width < 700 ? "footer" : "rail";
+                foreach (var name in new[] { "undo", "status", "profiles", bar + ".sounds-switch", bar + ".version", bar + ".check-updates" })
+                {
+                    var control = Find<Control>(name); var at = control.TranslatePoint(default, view)!.Value;
+                    Check(at.X >= 0 && at.Y >= 0 && at.X + control.Bounds.Width <= view.Bounds.Width && at.Y + control.Bounds.Height <= view.Bounds.Height, $"{name} is inside the window at {size}");
+                }
+                if (bar == "footer")
+                {
+                    var undo = Find<Button>("undo"); var block = Find<StackPanel>("footer");
+                    Check(undo.TranslatePoint(new Point(undo.Bounds.Width, 0), view)!.Value.X <= block.TranslatePoint(default, view)!.Value.X, $"undo and the version block do not overlap at {size}");
+                }
+            }
+            var sizes = new[] { (640, 360), (800, 360), (915, 412), (1067, 576), (690, 600), (1280, 679) };
+            foreach (var (width, height) in sizes)
+            {
+                window.Width = width; window.Height = height;
+                Fits($"{width}x{height}");
+                using var image = window.CaptureRenderedFrame()!; image.Save(Path.Combine(output, $"short-{width}x{height}-{(withLogo ? "logo" : "title")}.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+            }
+            backend.Connect(new ControllerDeviceInfo("7", "Wireless Controller", 0x054c, 0x0ce6, AndroidGamepad.Guid(0x054c, 0x0ce6, false), "UNKNOWN", Api: "Android"));
+            clock += TimeSpan.FromMilliseconds(40); view.PollPad(clock); Pump();
+            Check(view.ControllerPrompts.Count > 0, "a controller shows its prompts");
+            foreach (var (width, height) in sizes) { window.Width = width; window.Height = height; Fits($"{width}x{height} with a controller"); }
+            window.Width = 640; window.Height = 360; Pump();
+            using (var image = window.CaptureRenderedFrame()!) image.Save(Path.Combine(output, $"short-controller-{withLogo}.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+            view.Navigate("section:General"); Pump();
+            using (var image = window.CaptureRenderedFrame()!) image.Save(Path.Combine(output, $"short-options-{withLogo}.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+            window.Width = 1120; window.Height = 800; view.Navigate("play"); Pump();
+            Check(view.GetVisualDescendants().OfType<TextBlock>().Any(block => block.Text == ShortScreenAdapter.Words && block.IsEffectivelyVisible) && Find<TextBlock>("play.profile").IsVisible, "a tall window gets the full stage back");
+            if (withLogo) Check(Find<Image>("play.logo").Bounds.Height == 150, "and the logo its full height");
+            window.Close(); view.Shutdown();
+        }
         return count;
     }
 
@@ -841,6 +911,31 @@ sealed class ChoosingAdapter(string root, string? font) : JsonGameAdapterBase(ne
         File.Exists(values["game.rom"].GetString() ?? "") ? new(true, "Ready.") : new(false, "Choose your ROM.") { Choose = ["game.rom"] };
     public override LaunchPlan BuildLaunchPlan(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values, bool resume) =>
         new(Path.Combine(AppContext.BaseDirectory, "Engine", OperatingSystem.IsWindows() ? "SampleEngine.exe" : "SampleEngine"), ProfileDirectory(profile), Array.Empty<string>());
+}
+
+/// <summary>A game with a logo, an updater and long words on its Play page, for the short-screen layout.</summary>
+sealed class ShortScreenAdapter(string root, string? logo) : JsonGameAdapterBase(new GameDefinition("short-screen", "Short Screen Probe", Words,
+    new[] { new OptionDefinition("fullscreen", "General", "Fullscreen", OptionKind.Boolean, OptionValue.From(true), "Fill the screen.") })
+    { Branding = LauncherTheme.Default with { Logo = logo } }, new[] { new ProfileDescriptor("original", "Original", "original") }, root), IUpdatableGame
+{
+    public const string Words = "A synthetic game whose description takes up a line or two above the Play button.";
+    public const string Summary = "Ready to play. Everything the game needs was found.";
+    public UpdateSource UpdateSource
+    {
+        get
+        {
+            // An empty local feed: the updater's button is there and nothing is asked of the network.
+            Directory.CreateDirectory(DataRoot);
+            var feed = Path.Combine(DataRoot, "feed.json");
+            if (!File.Exists(feed)) File.WriteAllText(feed, "[]");
+            var platform = UpdatePlatform.Current ?? "win-x64";
+            return new UpdateSource("owner", "probe", new Dictionary<string, string> { [platform] = "probe-{version}-" + platform + ".zip" }, "probe-launcher") { FeedOverride = new Uri(Path.GetFullPath(feed)) };
+        }
+    }
+    public string UpdateDataDirectory => Path.Combine(DataRoot, "short-screen");
+    public string? CurrentVersion => "1.0.0";
+    public override Readiness CheckReady(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values) => new(true, Summary);
+    public override LaunchPlan BuildLaunchPlan(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values, bool resume) => throw new NotSupportedException();
 }
 
 sealed class UpdatableProbe(string root, UpdateSource source, string updateData, string install) : JsonGameAdapterBase(ProbeAdapter.Game, ProbeAdapter.Profiles2, root), IUpdatableGame

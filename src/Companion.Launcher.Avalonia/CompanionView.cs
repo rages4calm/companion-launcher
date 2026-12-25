@@ -22,16 +22,22 @@ public sealed partial class CompanionView : UserControl
     readonly StackPanel page = new() { Spacing = 12, Margin = new Thickness(20) };
     readonly StackPanel rail = new() { Spacing = 2, Margin = new Thickness(0, 20, 0, 16) };
     TextBlock? headerTitle;
-    readonly StackPanel footer = new() { Spacing = 8, Margin = new Thickness(16) };
+    readonly Grid footer = new() { ColumnDefinitions = new ColumnDefinitions("*,Auto"), RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto"), Margin = new Thickness(16) };
+    readonly Grid top = new() { ColumnDefinitions = new ColumnDefinitions("*,*"), RowDefinitions = new RowDefinitions("Auto,Auto") };
+    readonly StackPanel header = new() { Spacing = 8, Margin = new Thickness(20, 16) };
+    readonly WrapPanel footerActions = new() { Orientation = Orientation.Horizontal };
+    readonly ScrollViewer pageScroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     readonly TextBlock status = new() { Name = "status", TextWrapping = TextWrapping.Wrap };
     readonly ComboBox profiles = new() { Name = "profiles", MinWidth = 160, HorizontalAlignment = HorizontalAlignment.Stretch };
     readonly ComboBox navigation = new() { Name = "navigation", HorizontalAlignment = HorizontalAlignment.Stretch };
     readonly Dictionary<string, string> pages = new();
-    readonly Grid layout = new() { ColumnDefinitions = new ColumnDefinitions("220,*"), RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto") };
+    readonly Grid layout = new() { ColumnDefinitions = new ColumnDefinitions("220,*"), RowDefinitions = new RowDefinitions("Auto,*,Auto") };
     readonly IBrush background, surface, foreground, muted, accent;
     readonly IBrush errorBrush = new SolidColorBrush(Color.Parse("#FFA6A2"));
     readonly IBrush successBrush = new SolidColorBrush(Color.Parse("#9EDBB3"));
-    Control? railHost, compactVersion;
+    Control? railHost;
+    StackPanel? compactVersion;
+    Action? fitStage;
     readonly List<Control> editControls = new();
     Button? play, resume;
     CancellationTokenSource? setup;
@@ -126,12 +132,12 @@ public sealed partial class CompanionView : UserControl
         host.Children.Add(railFooter);
         host.Children.Add(new ScrollViewer { Content = rail, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
         railHost = host;
-        Grid.SetRowSpan(host, 4); layout.Children.Add(host);
-        var header = new StackPanel { Spacing = 8, Margin = new Thickness(20, 16) };
+        Grid.SetRowSpan(host, 3); layout.Children.Add(host);
         headerTitle = Display(controller.Definition.Title, 22);
         header.Children.Add(headerTitle);
         header.Children.Add(profiles);
-        Place(header, 1, 0);
+        top.Children.Add(header);
+        Place(top, 1, 0);
         profiles.ItemsSource = controller.Profiles.Select(profile => new ProfileItem(profile)).ToArray();
         profiles.SelectedIndex = 0;
         profiles.SelectionChanged += (_, _) =>
@@ -146,17 +152,18 @@ public sealed partial class CompanionView : UserControl
         navigation.SelectedIndex = 0;
         navigation.SelectionChanged += (_, _) => { if (navigation.SelectedItem is PageItem item && item.Id != current) Navigate(item.Id); };
         navigation.Margin = new Thickness(20, 0);
-        Place(navigation, 1, 1);
-        Place(new ScrollViewer { Content = page, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled }, 1, 2);
+        top.Children.Add(navigation);
+        pageScroll.Content = page;
+        pageScroll.SizeChanged += (_, _) => fitStage?.Invoke();
+        Place(pageScroll, 1, 1);
         footer.Children.Add(status);
         footer.Children.Add(promptBar);   // controller prompts, while a controller is connected (0.11.0)
-        var actions = new WrapPanel { Orientation = Orientation.Horizontal };
         // Changes save the moment they are made; this takes the last one back.
         undo = Button("Undo last change", "undo", UndoLastChange);
-        actions.Children.Add(undo); footer.Children.Add(actions);
+        footerActions.Children.Add(undo); footer.Children.Add(footerActions);
         compactVersion = VersionBlock("footer");
         footer.Children.Add(compactVersion);
-        Place(footer, 1, 3);
+        Place(footer, 1, 2);
         Content = layout;
         SizeChanged += (_, _) => UpdateResponsiveLayout();
         Navigate("play");
@@ -169,7 +176,7 @@ public sealed partial class CompanionView : UserControl
     TextBlock Text(string value, double size = 14, IBrush? color = null) => new() { Text = value, FontSize = size, Foreground = color ?? foreground, TextWrapping = TextWrapping.Wrap };
     Button Button(string text, string name, Action click)
     {
-        var button = new Button { Name = name, Content = text, Padding = new Thickness(16, 10), Margin = new Thickness(0, 0, 8, 4), MinHeight = 44, HorizontalContentAlignment = HorizontalAlignment.Center };
+        var button = new Button { Name = name, Content = text, Padding = new Thickness(16, 10), Margin = new Thickness(0, 0, 8, 4), MinHeight = 44, HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center };
         button.Click += (_, _) =>
         {
             // Sidebar links make the page sound (only when the page changes); every other button the accept sound.
@@ -180,6 +187,9 @@ public sealed partial class CompanionView : UserControl
         return button;
     }
 
+    /// <summary>Too low for the full stage: phones held sideways, small windows, or an open on-screen keyboard.</summary>
+    bool Short => Bounds.Height is > 0 and < 680;
+
     void UpdateResponsiveLayout()
     {
         var compact = Bounds.Width < 700;
@@ -187,6 +197,34 @@ public sealed partial class CompanionView : UserControl
         if (compactVersion is not null) compactVersion.IsVisible = compact;
         navigation.IsVisible = compact;
         layout.ColumnDefinitions[0].Width = new GridLength(compact ? 0 : 220);
+
+        // Low and wide: the bars above and below the page take one line where they can, so the page keeps the height.
+        // Controls only move within their grids, never between parents, so a box being typed in keeps the focus.
+        var low = Short && Bounds.Width >= 640;
+        if (headerTitle is not null) headerTitle.IsVisible = current != "play" && !low;   // the stage already names the game
+        header.Margin = low ? new Thickness(20, 6) : new Thickness(20, 16);
+        navigation.Margin = low ? new Thickness(0, 6, 20, 6) : new Thickness(20, 0);
+        var beside = low && compact;
+        Grid.SetColumnSpan(header, beside ? 1 : 2);
+        Grid.SetRow(navigation, beside ? 0 : 1); Grid.SetColumn(navigation, beside ? 1 : 0); Grid.SetColumnSpan(navigation, beside ? 1 : 2);
+        footer.Margin = low ? new Thickness(20, 6) : new Thickness(16);
+        // With the sidebar shown, Undo fits beside the status line; without it, beside the version and update button.
+        var undoBeside = low && !compact;
+        Grid.SetColumnSpan(status, undoBeside ? 1 : 2);
+        status.VerticalAlignment = undoBeside ? VerticalAlignment.Center : VerticalAlignment.Stretch;
+        Grid.SetRow(promptBar, 1); Grid.SetColumnSpan(promptBar, 2);
+        promptBar.Margin = new Thickness(0, low ? 2 : 8, 0, 0);
+        Grid.SetRow(footerActions, undoBeside ? 0 : 2); Grid.SetColumn(footerActions, undoBeside ? 1 : 0); Grid.SetColumnSpan(footerActions, low ? 1 : 2);
+        footerActions.Margin = new Thickness(0, undoBeside ? 0 : low ? 2 : 8, 0, 0);
+        if (compactVersion is not null)
+        {
+            Grid.SetRow(compactVersion, beside ? 2 : 3); Grid.SetColumn(compactVersion, beside ? 1 : 0); Grid.SetColumnSpan(compactVersion, beside ? 1 : 2);
+            compactVersion.Orientation = beside ? Orientation.Horizontal : Orientation.Vertical;
+            compactVersion.Spacing = beside ? 12 : 6;
+            compactVersion.Margin = new Thickness(0, beside ? 2 : 8, 0, 0);
+            foreach (var child in compactVersion.Children) child.VerticalAlignment = beside ? VerticalAlignment.Center : VerticalAlignment.Stretch;
+        }
+        fitStage?.Invoke();
     }
 
     public void Navigate(string id)
@@ -198,8 +236,7 @@ public sealed partial class CompanionView : UserControl
         current = id;
         navigation.SelectedIndex = pages.Keys.ToList().IndexOf(id);
         MarkRail(id);
-        if (headerTitle is not null) headerTitle.IsVisible = id != "play";   // the stage already names the game
-        page.Children.Clear(); editControls.Clear(); unavailable.Clear(); availability = null; languageShown = null; play = resume = null; updateDetail = null; updateProgress = null;
+        page.Children.Clear(); editControls.Clear(); unavailable.Clear(); availability = null; languageShown = null; play = resume = null; updateDetail = null; updateProgress = null; fitStage = null;
         readerBitmap?.Dispose(); readerBitmap = null;
         if (id != "library") reading = null;
         try
@@ -220,6 +257,7 @@ public sealed partial class CompanionView : UserControl
         var readiness = controller.GetReadiness();
         var foot = new StackPanel { Spacing = 6 };
         var profile = Text(controller.Profile.Title, 17, accent);
+        profile.Name = "play.profile";
         profile.FontWeight = FontWeight.Bold;
         foot.Children.Add(profile);
         foot.Children.Add(Text(readiness.Summary));

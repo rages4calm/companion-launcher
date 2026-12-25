@@ -330,7 +330,7 @@ public sealed partial class CompanionView
     }
 
     /// <summary>The version line and "Check for updates" button; one copy sits in the rail, one in the compact footer.</summary>
-    Control VersionBlock(string name)
+    StackPanel VersionBlock(string name)
     {
         var block = new StackPanel { Name = name, Spacing = 6 };
         if (SoundSwitch(name) is { } soundSwitch) block.Children.Add(soundSwitch);

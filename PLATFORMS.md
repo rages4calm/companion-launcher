@@ -4,7 +4,7 @@ The Windows Forms shell remains separate; its control/layout code was not replac
 by the portable host. Core additions are additive. The Windows regression suite
 checks real Apply/Play/Resume/setup controls and synthetic native child processes.
 
-The Avalonia 12.1.4 host shares the same core and is used by Linux, macOS and
+The Avalonia 12.1.6 host shares the same core and is used by Linux, macOS and
 Android. Desktop uses `DesktopLaunchService`. Android injects
 `AndroidActivityLaunchService`, which launches only the in-package activity and
 route registered by the host. It forwards arguments/session directory through
@@ -25,7 +25,7 @@ is not configured. No broad storage permission is requested. ROM conversion,
 Storage Access Framework file picking and native engine libraries belong to the
 game integration; no engine or general ROM converter is part of this SDK.
 
-The portable host uses Avalonia 12.1.4 and its current native graphics dependencies.
+The portable host uses Avalonia 12.1.6 and its current native graphics dependencies.
 Android 16-KiB page compatibility is checked with the build/emulator; an older
 2.88.9 Skia dependency was rejected during testing because Android showed a
 compatibility warning. The Windows Forms host has no Avalonia dependency.

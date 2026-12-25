@@ -37,6 +37,8 @@ Branding = new LauncherTheme("#0B1316", "#16242A", "#F2B544", "#EEF2EE", "#93A7A
   and without either it draws a soft glow in the accent colour.
 - The stage eases in once when the page opens. Windows skips it when animations are off;
   Avalonia hosts can set `CompanionView.ReduceMotion`.
+- On screens under 680 high (phones held sideways) Avalonia hosts shrink the logo and leave out the kicker, rule and
+  description, so the status line and Play are visible without scrolling (0.20.1).
 - Pick a palette from the game's own materials (box, title screen, in-game menus) rather than the default
   violet: the default is deliberately plain so a game that sets nothing still looks finished.
 - `samples/Companion.Demo` shows a full theme with synthetic art (`scripts/make_demo_keyart.py`).
@@ -665,7 +667,7 @@ What they add on top of 0.2.0, and where it lands now:
 - **Settings.** Lagoon's native INI editor maps onto `IniDocument` plus `NativeFileStore`.
   Its edition chooser, X68000 setup and save-copy tools stay game code, exposed as tools.
 
-A migration should bump the pins to 0.20.0 in a branch of that game, build against copied
+A migration should bump the pins to 0.20.1 in a branch of that game, build against copied
 fixtures, prove that settings, save and token paths are unchanged, and replace the released
 launcher only when the owner asks.
 

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.20.1
+
+Both found by the Breath of Fire III port. Avalonia (Android, Linux, macOS) launchers only.
+- **Fixed: Play was off screen on phones held sideways.** On screens under 680 high the logo shrinks to the space there
+  is, the kicker, rule and description are left out, and the bars above and below the page take one line where they
+  fit. The status line and Play are visible without scrolling from 360 high.
+- **Fixed: the Android launcher used the processor while doing nothing.** Avalonia 12.1.4 fired Android timers without
+  pause (AvaloniaUI/Avalonia pull request 22496). The packages now use **Avalonia 12.1.6**. A game's own
+  `Avalonia.Android` or `Avalonia.Desktop` reference must move to 12.1.6 too.
+- **Fixed:** button labels sat slightly above the middle of their buttons.
+- **Tests:** layout checked in a headless window at 640x360, 915x412 and 1067x576. The timer fix was not run on a device here.
+
 ## 0.20.0
 
 Asked for by a Breath of Fire player with an AYN Odin 3.
