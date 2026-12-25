@@ -709,6 +709,18 @@ internal static class Program
         turbo.Begin();
         Press(turbo, Keys.Tab);
         Require(Saved("hotkeys.turbo") == "Tab" && !turbo.Capturing, "Tab could not be bound.");
+        // The numpad shares its key codes with the keys beside it: Enter always, the rest while Num Lock is off.
+        string Typed(Keys key, bool extended)
+        {
+            a.Begin();
+            SendMessage(a.Handle, 0x0100, (nint)key, 1 | (extended ? 1 << 24 : 0));   // WM_KEYDOWN, as Windows sends it
+            Application.DoEvents();
+            return Saved("keys.a");
+        }
+        Require(Typed(Keys.Return, true) == "Keypad Enter" && Typed(Keys.Return, false) == "Return", "The two Enter keys are not told apart: got " + Saved("keys.a") + ".");
+        Require(Typed(Keys.Left, false) == "Keypad 4" && Typed(Keys.Left, true) == "Left", "Numpad 4 without Num Lock is not told apart from Left.");
+        Require(Typed(Keys.Clear, false) == "Keypad 5" && Typed(Keys.Delete, false) == "Keypad ." && Typed(Keys.Delete, true) == "Delete" && Typed(Keys.NumPad4, false) == "Keypad 4",
+            "A numpad key was saved as another key.");
         form.Hide();
         return new { name = "key-bindings", passed = true };
     }
@@ -1068,6 +1080,9 @@ internal static class Program
             foreach (var descendant in Descendants(child)) yield return descendant;
         }
     }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern nint SendMessage(nint window, uint message, nint wParam, nint lParam);
 
     private static void SendKey(Form form, Keys key)
     {
