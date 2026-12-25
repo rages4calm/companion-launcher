@@ -652,6 +652,28 @@ static class KitTests
         Check(session.Draft.Extra?.ContainsKey("future") == true, "unknown fields from newer tools are preserved");
         Throws<InvalidDataException>(() => ControllerConfigurationJson.Parse("{\"profiles\":[]}"), "document without a default profile refused");
 
+        // A document that cannot be read (damaged, or from a newer launcher) must not keep the launcher from opening.
+        var unreadableRoot = Path.Combine(root, "unreadable-controllers");
+        var unreadable = new ControllerGame(unreadableRoot, unreadableRoot, actions);
+        var unreadablePath = unreadable.ControllerConfigurationPath(gameProfile);
+        Directory.CreateDirectory(Path.GetDirectoryName(unreadablePath)!);
+        foreach (var text in new[] { "", "{\"schemaVersion\":1,\"profiles\":[", "{\"schemaVersion\":99,\"profiles\":[]}", ControllerConfigurationJson.Serialize(session.Draft).Replace("\"prompts\": \"", "\"prompts\": \"new-") })
+        {
+            File.WriteAllText(unreadablePath, text);
+            ControllerSession opened;
+            try { opened = new ControllerSession(unreadable, gameProfile, new SimulatedControllerBackend()); }
+            catch (Exception error) { throw new Exception("FAIL: an unreadable controller document keeps the launcher from opening: " + error.Message); }
+            Check(opened.Profile.BindingsFor("snes.a").Count > 0 && !opened.HasChanges, "an unreadable controller document opens with the default controls");
+            opened.Reload();
+            opened.SetPrompts(PromptStyle.Xbox);
+            Throws<InvalidOperationException>(() => opened.Apply(), "nothing is saved over an unreadable controller document");
+            Check(File.ReadAllText(unreadablePath) == text, "an unreadable controller document is left as it is");
+            File.WriteAllText(unreadablePath, ControllerConfigurationJson.Serialize(session.Draft));
+            opened.Reload();
+            Check(opened.Draft.Profiles.Count == session.Draft.Profiles.Count, "the document is used again once it can be read");
+            opened.Dispose();
+        }
+
         // Golden runtime file shared with the C header test.
         var golden = GoldenConfiguration(actions);
         var goldenText = CompanionInputIni.Write(golden, actions);
