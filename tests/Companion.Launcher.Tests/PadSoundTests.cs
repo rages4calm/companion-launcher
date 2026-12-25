@@ -4,6 +4,44 @@ using Companion.Launcher.Input;
 /// <summary>0.11.0: interface sounds, controller navigation and the RecompLauncher environment, all synthetic.</summary>
 static class PadSoundTests
 {
+    /// <summary>--play backs the saves up first, like Play in the window. The synthetic game overwrites its save when it runs.</summary>
+    static int DirectPlayBackups(string root)
+    {
+        var checks = 0;
+        void Check(bool condition, string label) { if (!condition) throw new Exception("FAIL: " + label); checks++; }
+        (SavingGame Game, string Save, string Log) Play(string name, bool backup = true, bool blocked = false)
+        {
+            var folder = Path.Combine(root, name);
+            var game = new SavingGame(folder) { BackupBeforePlay = backup };
+            var save = Path.Combine(game.Saves, "slot1.sav");
+            Directory.CreateDirectory(game.Saves);
+            File.WriteAllText(save, "before playing");
+            if (blocked) File.WriteAllText(game.Backups, "a file where the backup folder should be");
+            var log = new StringWriter();
+            Check(DirectPlay.Run(new LauncherController(game), log) == 0 && File.ReadAllText(save) != "before playing", $"--play runs the game ({name})");
+            return (game, save, log.ToString());
+        }
+        var played = Play("backed-up");
+        var made = SaveBackups.List(played.Game.Backups);
+        Check(made.Count == 1 && made[0].Automatic, "--play makes an automatic save backup");
+        SaveBackups.Restore(made[0], new[] { played.Game.Saves }, played.Game.Backups);
+        Check(File.ReadAllText(played.Save) == "before playing", "--play backs up before the game starts, not after");
+        Check(!Directory.Exists(Play("opted-out", backup: false).Game.Backups), "--play makes no backup for a game that opted out");
+        Check(Play("blocked", blocked: true).Log.Contains("save backup failed"), "a failed backup is logged and the game still starts");
+        return checks;
+    }
+
+    sealed class SavingGame(string root) : TestAdapter(root), IGameSaves
+    {
+        public string Saves => Path.Combine(DataRoot, "saves");
+        public string Backups => Path.Combine(DataRoot, "save-backups");
+        public bool BackupBeforePlay { get; init; } = true;
+        public IReadOnlyList<string> SaveSources(ProfileDescriptor profile) => new[] { Saves };
+        public string BackupDirectory(ProfileDescriptor profile) => Backups;
+        public override LaunchPlan BuildLaunchPlan(ProfileDescriptor profile, IReadOnlyDictionary<string, System.Text.Json.JsonElement> values, bool resume) =>
+            new(Path.Combine(AppContext.BaseDirectory, "Engine", OperatingSystem.IsWindows() ? "SampleEngine.exe" : "SampleEngine"), DataRoot, new[] { "--receipt", Path.Combine(Saves, "slot1.sav") });
+    }
+
     public static int Run(string temporary)
     {
         var checks = 0;
@@ -109,6 +147,7 @@ static class PadSoundTests
         Check(DirectPlay.IsRequested(Array.Empty<string>(), Env(("RECOMPLAUNCHER", "1"), ("RECOMPLAUNCHER_MODE", "bigpicture"))), "Big Picture asks for direct play");
         Check(!DirectPlay.IsRequested(new[] { "--play", "--smoke-test" }, none) && !DirectPlay.IsRequested(new[] { "--launcher" }, Env(("RECOMPLAUNCHER", "1"), ("RECOMPLAUNCHER_MODE", "bigpicture"))),
             "a smoke test, or --launcher, always opens the window");
+        checks += DirectPlayBackups(Path.Combine(temporary, "direct-play"));
         // A player who set the game up before installing it through RecompLauncher keeps their files (copied, not moved).
         var oldRoot = Path.Combine(temporary, "user-root");
         Directory.CreateDirectory(Path.Combine(oldRoot, "adopt-game", "original", "saves"));

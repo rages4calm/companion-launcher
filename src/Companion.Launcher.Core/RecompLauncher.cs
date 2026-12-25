@@ -208,8 +208,18 @@ public static class DirectPlay
         ArgumentNullException.ThrowIfNull(controller);
         var readiness = controller.GetReadiness();
         if (!readiness.Ready) { log?.WriteLine("Not ready to play: " + readiness.Summary); return null; }
-        using var game = ProcessGameRuntime.Start(controller.BuildLaunchPlan(false));
+        var plan = controller.BuildLaunchPlan(false);
+        BackUpSaves(controller, log);
+        using var game = ProcessGameRuntime.Start(plan);
         game.WaitForExitAsync().GetAwaiter().GetResult();
         return game.ExitCode;
+    }
+
+    /// <summary>The same automatic backup Play makes in the window. A failed one is logged and does not stop the game.</summary>
+    private static void BackUpSaves(LauncherController controller, TextWriter? log)
+    {
+        if (controller.Adapter is not IGameSaves saves || !saves.BackupBeforePlay) return;
+        try { SaveBackups.Create(saves.SaveSources(controller.Profile), saves.BackupDirectory(controller.Profile), automatic: true, saves.KeepBackups); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException) { log?.WriteLine("The save backup failed: " + error.Message); }
     }
 }
