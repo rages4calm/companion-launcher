@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.20.4
+
+A shorter wait after Play. Asked for by the Breath of Fire III port.
+- **Save backups before Play are quicker.** When no save changed (same names, sizes and times) since the newest automatic
+  backup, no new copy is made. Each file is read once instead of twice, and big files that are compressed already, like
+  most save states, are stored without packing them again. `SaveBackups.Create` returns the existing backup when it is
+  still current. The first Play after updating makes one more copy, because older backups do not record the times.
+- **Windows: the launcher leaves the game's files alone while a game runs.** It asked the adapter's `CheckReady` twice a
+  second; now it only looks whether the game is still running, and checks again when the game ends or the window is used.
+
 ## 0.20.3
 
 Three fixes contributed by [g8x0](https://github.com/g8x0).

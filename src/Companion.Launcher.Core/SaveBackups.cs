@@ -15,13 +15,19 @@ public static class SaveBackups
     private const string ManifestName = "companion-save-manifest.json";
     private const long MaximumTotalBytes = 512L * 1024 * 1024;
 
+    /// <summary>
+    /// Copies the save files, or returns null when there are none. Since 0.20.4 an automatic backup is not made again while
+    /// the files have the same names, sizes and times as in the newest automatic one: that one is returned.
+    /// </summary>
     public static SaveBackupEntry? Create(IReadOnlyList<string> sources, string backupDirectory, bool automatic, int keepAutomatic = 10, DateTimeOffset? now = null)
     {
         var files = Collect(sources);
         if (files.Count == 0) return null;
         if (files.Sum(file => file.Info.Length) > MaximumTotalBytes) throw new IOException("The save files are too large to back up automatically.");
+        if (automatic && Unchanged(files, sources.Count, backupDirectory) is { } same) return same;
         Directory.CreateDirectory(backupDirectory);
-        var stamp = (now ?? DateTimeOffset.Now).ToString("yyyyMMdd-HHmmss-fff");
+        var created = now ?? DateTimeOffset.Now;
+        var stamp = created.ToString("yyyyMMdd-HHmmss-fff");
         var name = (automatic ? "auto-" : "manual-") + stamp + ".zip";
         var target = Path.Combine(backupDirectory, name);
         var temporary = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -33,18 +39,74 @@ public static class SaveBackups
                 foreach (var (place, info, relative) in files)
                 {
                     var entryName = $"{manifest.Count:000}/{(relative.Length == 0 ? info.Name : relative)}";
-                    archive.CreateEntryFromFile(info.FullName, entryName, CompressionLevel.Optimal);
-                    using var stream = info.OpenRead();
-                    manifest.Add(new { entry = entryName, source = info.FullName, place, path = relative, sha256 = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant(), size = info.Length });
+                    var sha256 = Pack(archive, info, entryName);
+                    manifest.Add(new { entry = entryName, source = info.FullName, place, path = relative, sha256, size = info.Length, modified = info.LastWriteTimeUtc.Ticks });
                 }
                 using var writer = new StreamWriter(archive.CreateEntry(ManifestName).Open());
-                writer.Write(JsonSerializer.Serialize(new { schemaVersion = 1, automatic, created = (now ?? DateTimeOffset.Now).ToString("O"), places = sources.Count, files = manifest }));
+                writer.Write(JsonSerializer.Serialize(new { schemaVersion = 1, automatic, created = created.ToString("O"), places = sources.Count, files = manifest }));
             }
             File.Move(temporary, target);
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
         if (automatic) Prune(backupDirectory, keepAutomatic);
-        return List(backupDirectory).First(entry => entry.Name == name);
+        return new(target, name, created, automatic, new FileInfo(target).Length, files.Count);
+    }
+
+    /// <summary>Adds a file to the archive and returns its SHA-256, reading it once. Like CreateEntryFromFile it keeps the time and, outside Windows, the permissions.</summary>
+    private static string Pack(ZipArchive archive, FileInfo info, string entryName)
+    {
+        using var source = new FileStream(info.FullName, FileMode.Open, FileAccess.Read, FileShare.Read, 1);
+        var entry = archive.CreateEntry(entryName, Level(source));
+        var time = info.LastWriteTime;
+        entry.LastWriteTime = time.Year is < 1980 or > 2107 ? new DateTime(1980, 1, 1) : time;
+        if (!OperatingSystem.IsWindows()) entry.ExternalAttributes |= (0x8000 | (int)File.GetUnixFileMode(info.FullName)) << 16;
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        using var packed = entry.Open();
+        var buffer = new byte[128 * 1024];
+        for (int read; (read = source.Read(buffer)) > 0;)
+        {
+            hash.AppendData(buffer, 0, read);
+            packed.Write(buffer, 0, read);
+        }
+        return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
+    }
+
+    /// <summary>Small files are packed well. Of a big one a piece from its middle is tried: a save state that is compressed already is only stored.</summary>
+    private static CompressionLevel Level(FileStream source)
+    {
+        const int Piece = 64 * 1024;
+        if (source.Length < 4 * Piece) return CompressionLevel.Optimal;
+        var sample = new byte[Piece];
+        source.Position = source.Length / 2;
+        source.ReadExactly(sample);
+        source.Position = 0;
+        using var tried = new MemoryStream();
+        using (var deflate = new DeflateStream(tried, CompressionLevel.Fastest, leaveOpen: true)) deflate.Write(sample);
+        return tried.Length > Piece * 9 / 10 ? CompressionLevel.NoCompression : CompressionLevel.Fastest;
+    }
+
+    /// <summary>The newest automatic backup when it holds exactly these files as they are now, or null. Backups from before 0.20.4 do not say.</summary>
+    private static SaveBackupEntry? Unchanged(List<(int Place, FileInfo Info, string Relative)> files, int places, string backupDirectory)
+    {
+        if (!Directory.Exists(backupDirectory)) return null;
+        // The names hold the time, so the newest is the last one; the others need not be opened.
+        var newest = Directory.EnumerateFiles(backupDirectory, "auto-*.zip").Max(StringComparer.Ordinal);
+        if (newest is null) return null;
+        try
+        {
+            using var archive = ZipFile.OpenRead(newest);
+            if (archive.GetEntry(ManifestName) is not { } manifest) return null;
+            using var document = JsonDocument.Parse(manifest.Open());
+            var root = document.RootElement;
+            var kept = root.GetProperty("files");
+            if (root.GetProperty("places").GetInt32() != places || kept.GetArrayLength() != files.Count) return null;
+            foreach (var ((place, info, relative), file) in files.Zip(kept.EnumerateArray()))
+                if (file.GetProperty("source").GetString() != info.FullName || file.GetProperty("place").GetInt32() != place ||
+                    file.GetProperty("path").GetString() != relative || file.GetProperty("size").GetInt64() != info.Length ||
+                    file.GetProperty("modified").GetInt64() != info.LastWriteTimeUtc.Ticks || archive.GetEntry(file.GetProperty("entry").GetString()!) is null) return null;
+            return new(newest, Path.GetFileName(newest), DateTimeOffset.Parse(root.GetProperty("created").GetString()!), true, new FileInfo(newest).Length, files.Count);
+        }
+        catch (Exception error) when (error is InvalidDataException or JsonException or IOException or UnauthorizedAccessException or KeyNotFoundException or FormatException or InvalidOperationException) { return null; }
     }
 
     public static IReadOnlyList<SaveBackupEntry> List(string backupDirectory)

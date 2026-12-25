@@ -70,7 +70,11 @@ static class PickedImportTests
         Directory.Delete(backups, recursive: true);
         var imported = SaveBackups.Import(carried, backups);
         Check(imported.Name.StartsWith("imported-", StringComparison.Ordinal) && imported.FileCount == 1, "a carried backup is added back");
-        for (var i = 0; i < 3; i++) SaveBackups.Create(new[] { saves }, backups, automatic: true, keepAutomatic: 1, now: DateTimeOffset.Now.AddMinutes(i + 1));
+        for (var i = 0; i < 3; i++)
+        {
+            File.WriteAllText(Path.Combine(saves, "slot1.srm"), new string('x', i + 10));   // unchanged saves would not be backed up again
+            SaveBackups.Create(new[] { saves }, backups, automatic: true, keepAutomatic: 1, now: DateTimeOffset.Now.AddMinutes(i + 1));
+        }
         Check(SaveBackups.List(backups).Any(entry => entry.Name == imported.Name), "automatic pruning never removes the player's imported backup");
         var damaged = Path.Combine(temporary, "damaged.zip");
         File.Copy(carried, damaged);

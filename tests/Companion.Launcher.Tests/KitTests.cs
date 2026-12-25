@@ -97,7 +97,11 @@ static class KitTests
         var t0 = DateTimeOffset.Parse("2026-01-01T00:00:00Z");
         Check(SaveBackups.Create(new[] { Path.Combine(root, "no-saves") }, backups, automatic: true) is null, "nothing to back up creates nothing");
         var original = SaveBackups.Create(new[] { saves }, backups, automatic: false, now: t0)!;
-        for (var n = 1; n <= 4; n++) SaveBackups.Create(new[] { saves }, backups, automatic: true, keepAutomatic: 2, now: t0.AddMinutes(n));
+        for (var n = 1; n <= 4; n++)
+        {
+            File.SetLastWriteTimeUtc(Path.Combine(saves, "slot", "1.srm"), t0.UtcDateTime.AddMinutes(n));
+            SaveBackups.Create(new[] { saves }, backups, automatic: true, keepAutomatic: 2, now: t0.AddMinutes(n));
+        }
         var listed = SaveBackups.List(backups);
         Check(listed.Count(entry => entry.Automatic) == 2 && listed.Any(entry => entry.Name == original.Name), "automatic backups pruned, manual kept");
         File.WriteAllText(Path.Combine(saves, "slot", "1.srm"), "second");
@@ -115,6 +119,7 @@ static class KitTests
         Check(!File.Exists(Path.Combine(root, "outside.txt")), "hostile restore wrote nothing");
         MovedBackups(Path.Combine(root, "moved-backups"));
         StoppedRestore(Path.Combine(root, "stopped-restore"));
+        UnchangedSaves(Path.Combine(root, "unchanged-saves"));
 
         // Presets and extensions: presets edit the draft only; extensions apply with options; RecompLauncher detection.
         var adapter = new FeatureAdapter(Path.Combine(root, "feature"));
@@ -697,6 +702,50 @@ static class KitTests
             Bindings = new Dictionary<string, List<string>>(configuration.DefaultProfile.Bindings) { ["snes.y"] = new() { "north" }, ["snes.x"] = new() { "west" } },
         };
         return configuration with { Profiles = new() { configuration.DefaultProfile, device }, Players = new() { new(1, "045e:028e:xbox-360-controller", device.Id) } };
+    }
+
+    /// <summary>0.20.4: an automatic backup is only made when a save changed, and packing keeps every byte, whatever the file is like.</summary>
+    static void UnchangedSaves(string root)
+    {
+        var saves = Path.Combine(root, "saves");
+        var backups = Path.Combine(root, "backups");
+        Directory.CreateDirectory(saves);
+        var packed = new byte[1_500_000];
+        new Random(5).NextBytes(packed);   // like a compressed save state
+        var contents = new Dictionary<string, byte[]> { ["card.mcd"] = new byte[131072], ["empty.sav"] = Array.Empty<byte>(), ["plain.state"] = new byte[1_500_000], ["packed.state"] = packed };
+        foreach (var (name, bytes) in contents) File.WriteAllBytes(Path.Combine(saves, name), bytes);
+        var minute = 0;
+        var t0 = DateTimeOffset.Parse("2026-01-01T00:00:00Z");
+        SaveBackupEntry Auto() => SaveBackups.Create(new[] { saves }, backups, automatic: true, now: t0.AddMinutes(++minute))!;
+        int Count() => Directory.GetFiles(backups, "*.zip").Length;
+
+        var first = Auto();
+        Check(first == SaveBackups.List(backups).Single() && first.FileCount == 4, "a new backup is described as the list describes it");
+        using (var zip = ZipFile.OpenRead(first.Path))
+        {
+            ZipArchiveEntry Entry(string name) => zip.Entries.Single(entry => entry.FullName.EndsWith("/" + name, StringComparison.Ordinal));
+            Check(Entry("packed.state").CompressedLength >= packed.Length && Entry("plain.state").CompressedLength < 100_000 && Entry("card.mcd").CompressedLength < 10_000, "only a file that is compressed already is stored as it is");
+        }
+        Check(Auto() == first && Count() == 1, "unchanged saves are not packed again before the next session");
+        Check(SaveBackups.Create(new[] { saves }, backups, automatic: false, now: t0.AddMinutes(++minute)) is { Automatic: false } && Count() == 2, "a backup asked for by hand is always made");
+        Check(Auto() == first, "a backup made by hand does not stand in for the automatic one");
+
+        var card = Path.Combine(saves, "card.mcd");
+        var time = File.GetLastWriteTimeUtc(card);
+        File.SetLastWriteTimeUtc(card, time.AddSeconds(1));
+        Check(Auto() != first && Count() == 3, "a save of the same size written later is backed up");
+        File.AppendAllText(card, "x"); File.SetLastWriteTimeUtc(card, time.AddSeconds(1));
+        Auto(); Check(Count() == 4, "a save of another size is backed up");
+        File.Move(card, Path.Combine(saves, "card2.mcd"));
+        Auto(); Check(Count() == 5, "a renamed save is backed up");
+        File.Delete(Path.Combine(saves, "empty.sav"));
+        var last = Auto(); Check(Count() == 6 && last.FileCount == 3, "a removed save is noticed");
+        File.WriteAllText(last.Path, "damaged");
+        Auto(); Check(Count() == 7, "a damaged newest backup does not count as a copy");
+
+        foreach (var file in Directory.GetFiles(saves)) File.WriteAllText(file, "played on");
+        SaveBackups.Restore(first, new[] { saves }, backups);
+        Check(contents.All(pair => File.ReadAllBytes(Path.Combine(saves, pair.Key)).AsSpan().SequenceEqual(pair.Value)), "every restored save is the same, byte for byte");
     }
 
     /// <summary>A restore that cannot replace every file puts the saves back as they were, never a mix of old and new.</summary>

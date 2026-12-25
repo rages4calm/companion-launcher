@@ -593,7 +593,7 @@ public ControllerRuntimeFeatures RuntimeFeatures => new(Vibration: false, StickS
 ## 8. Saves, tools, presets and diagnostics (optional)
 
 - `IGameSaves`: list save files or folders. The launcher zips them to `BackupDirectory`
-  before each Play (keeping `KeepBackups` automatic snapshots), and the Saves page backs
+  before each Play when a file changed since the last automatic one (keeping `KeepBackups` of them), and the Saves page backs
   up and restores on demand. Restore first backs up what it replaces. After the game folder moved, a backup goes into the
   current save locations, matched by position: always list the same ones in the same order, missing ones too.
 - `IGameTools`: game-owned actions (soundtrack import, language packs, save copies, edition
@@ -671,7 +671,7 @@ What they add on top of 0.2.0, and where it lands now:
 - **Settings.** Lagoon's native INI editor maps onto `IniDocument` plus `NativeFileStore`.
   Its edition chooser, X68000 setup and save-copy tools stay game code, exposed as tools.
 
-A migration should bump the pins to 0.20.3 in a branch of that game, build against copied
+A migration should bump the pins to 0.20.4 in a branch of that game, build against copied
 fixtures, prove that settings, save and token paths are unchanged, and replace the released
 launcher only when the owner asks.
 

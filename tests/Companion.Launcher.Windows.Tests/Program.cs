@@ -136,6 +136,7 @@ internal static class Program
             form.Hide();
             results.Add(PathsAndSwitches(Path.Combine(data, "paths"), output));
             results.Add(NoReleasesYet(Path.Combine(data, "no-releases"), output));
+            results.Add(QuietWhilePlaying(Path.Combine(data, "playing")));
             results.Add(PlayPageChoices(Path.Combine(data, "play-choices"), output));
             results.Add(ControllerNavigation(Path.Combine(data, "pad"), output));
             results.Add(NumberSteps(Path.Combine(data, "steps"), output));
@@ -298,6 +299,29 @@ internal static class Program
         Press(PhysicalControl.DpadRight, pad);
         Require(Saved("game.speed") == 4, $"One press right moved a number with no step from 3 to {Saved("game.speed")}.");
         return new { name = "number-steps-with-controller-and-arrows", passed = true, simulated = true };
+    }
+
+    /// <summary>0.20.4: while a game runs the launcher does not keep looking at its files; it does when the window is used and when the game ends.</summary>
+    private static object QuietWhilePlaying(string root)
+    {
+        Directory.CreateDirectory(root);
+        var adapter = new ProbeAdapter(root, Path.Combine(AppContext.BaseDirectory, "Engine", "SampleEngine.exe")) { WaitFile = Path.Combine(root, "running.txt") };
+        using var form = new LauncherForm(new LauncherController(adapter)) { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-32000, -32000) };
+        form.Show();
+        Action(form, "Play").PerformClick();
+        var id = 0;
+        PumpUntil(() => File.Exists(adapter.WaitFile) && int.TryParse(File.ReadAllText(adapter.WaitFile), out id), "The synthetic game did not start.");
+        using var game = Process.GetProcessById(id);
+        try
+        {
+            var before = adapter.ReadyCalls;
+            var timer = Stopwatch.StartNew();
+            PumpUntil(() => timer.Elapsed > TimeSpan.FromSeconds(1.7), "");
+            Require(adapter.ReadyCalls == before && !Action(form, "Play").Enabled, $"The game's files were looked at {adapter.ReadyCalls - before} times while it ran.");
+        }
+        finally { game.Kill(); }
+        PumpUntil(() => Action(form, "Play").Enabled && VisibleStatus(form, "The game closed"), "The launcher did not notice that the game ended.");
+        return new { name = "quiet-while-a-game-runs", passed = true };
     }
 
     /// <summary>0.18.0: the Credits page shows every name whole, opens its links, and scrolls with a controller and the keyboard.</summary>
@@ -1172,12 +1196,21 @@ internal class ProbeAdapter : JsonGameAdapterBase
         ApplyCalls++;
     }
 
-    public override Readiness CheckReady(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values) =>
-        new(Ready, Ready ? "Synthetic game data ready." : "Synthetic game data needs setup.");
+    public int ReadyCalls { get; private set; }
+
+    /// <summary>When set, Play starts a game that keeps running and writes its process number here.</summary>
+    public string? WaitFile { get; init; }
+
+    public override Readiness CheckReady(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values)
+    {
+        ReadyCalls++;
+        return new(Ready, Ready ? "Synthetic game data ready." : "Synthetic game data needs setup.");
+    }
 
     public override LaunchPlan BuildLaunchPlan(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values, bool resume)
     {
         PlanCalls.Add(resume);
+        if (WaitFile is not null) return new(engine, Path.GetDirectoryName(engine)!, new[] { "--wait", WaitFile });
         return new(engine, Path.GetDirectoryName(engine)!, new[] { "--receipt", resume ? ResumeReceipt : NormalReceipt, resume ? "resume" : "normal", "value with spaces" });
     }
 
