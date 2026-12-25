@@ -71,6 +71,7 @@ public static class SaveBackups
     /// <summary>
     /// Restores the files recorded in a backup after snapshotting the current saves. They go back to their original paths,
     /// or, when the game was moved or the backup comes from another PC, to the same places in the current save locations.
+    /// When a file cannot be replaced, those already replaced are put back and the error is thrown.
     /// </summary>
     public static SaveBackupEntry? Restore(SaveBackupEntry backup, IReadOnlyList<string> sources, string backupDirectory)
     {
@@ -92,13 +93,34 @@ public static class SaveBackups
             if (Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant() != sha) throw new InvalidDataException("This backup is damaged; nothing was restored.");
         }
         var safety = Create(sources, backupDirectory, automatic: false);
-        foreach (var (entry, target, _) in plan)
+        var replaced = new List<(string Target, string? Old)>();
+        try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            var temporary = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            try { entry.ExtractToFile(temporary); File.Move(temporary, target, overwrite: true); }
-            finally { if (File.Exists(temporary)) File.Delete(temporary); }
+            foreach (var (entry, target, _) in plan)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                var temporary = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                var old = File.Exists(target) ? target + "." + Guid.NewGuid().ToString("N") + ".tmp" : null;
+                try
+                {
+                    entry.ExtractToFile(temporary);
+                    if (old is not null) { File.Move(target, old); replaced.Add((target, old)); }
+                    File.Move(temporary, target);
+                    if (old is null) replaced.Add((target, null));
+                }
+                finally { if (File.Exists(temporary)) File.Delete(temporary); }
+            }
         }
+        catch
+        {
+            // One file could not be replaced (open in another program, …): all or nothing, never a mix of old and new saves.
+            foreach (var (target, old) in replaced)
+                if (old is null) File.Delete(target); else File.Move(old, target, overwrite: true);
+            throw;
+        }
+        foreach (var old in replaced.Select(file => file.Old).OfType<string>())
+            try { File.SetAttributes(old, FileAttributes.Normal); File.Delete(old); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }   // restored all the same
         return safety;
     }
 

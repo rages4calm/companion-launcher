@@ -114,6 +114,7 @@ static class KitTests
         Throws<InvalidDataException>(() => SaveBackups.Restore(hostileEntry, new[] { saves }, backups), "backup cannot write outside the save roots");
         Check(!File.Exists(Path.Combine(root, "outside.txt")), "hostile restore wrote nothing");
         MovedBackups(Path.Combine(root, "moved-backups"));
+        StoppedRestore(Path.Combine(root, "stopped-restore"));
 
         // Presets and extensions: presets edit the draft only; extensions apply with options; RecompLauncher detection.
         var adapter = new FeatureAdapter(Path.Combine(root, "feature"));
@@ -670,6 +671,29 @@ static class KitTests
             Bindings = new Dictionary<string, List<string>>(configuration.DefaultProfile.Bindings) { ["snes.y"] = new() { "north" }, ["snes.x"] = new() { "west" } },
         };
         return configuration with { Profiles = new() { configuration.DefaultProfile, device }, Players = new() { new(1, "045e:028e:xbox-360-controller", device.Id) } };
+    }
+
+    /// <summary>A restore that cannot replace every file puts the saves back as they were, never a mix of old and new.</summary>
+    static void StoppedRestore(string root)
+    {
+        var saves = Path.Combine(root, "saves");
+        var backups = Path.Combine(root, "backups");
+        string Save(string name) => Path.Combine(saves, name);
+        string[] Texts() => new[] { "1.srm", "3.srm" }.Select(name => File.ReadAllText(Save(name))).ToArray();
+        Directory.CreateDirectory(saves);
+        foreach (var name in new[] { "0.srm", "1.srm", "2.srm", "3.srm" }) File.WriteAllText(Save(name), "old");
+        var backup = SaveBackups.Create(new[] { saves }, backups, automatic: false)!;
+        foreach (var name in new[] { "1.srm", "3.srm" }) File.WriteAllText(Save(name), "new");
+        File.Delete(Save("0.srm"));
+        File.Delete(Save("2.srm"));
+        Directory.CreateDirectory(Save("2.srm"));   // the third file cannot be put back while this is in its place
+        try { SaveBackups.Restore(backup, new[] { saves }, backups); Check(false, "a restore that cannot replace a file reports it"); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        Check(Texts().SequenceEqual(new[] { "new", "new" }) && !File.Exists(Save("0.srm")), "a restore that stops half-way leaves the saves as they were");
+        Directory.Delete(Save("2.srm"));
+        SaveBackups.Restore(backup, new[] { saves }, backups);
+        Check(Texts().SequenceEqual(new[] { "old", "old" }) && File.Exists(Save("0.srm")) && File.Exists(Save("2.srm")), "the same backup restores once nothing is in the way");
+        Check(Directory.GetFiles(saves).Length == 4, "a restore leaves no temporary files");
     }
 
     /// <summary>A backup stays restorable when the game folder moves, or when it is carried to another PC.</summary>
