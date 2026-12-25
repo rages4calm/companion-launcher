@@ -124,6 +124,14 @@ static class PlayStationTests
         File.WriteAllBytes(file, big);
         Check((await FileHasher.ComputeAsync(file)).Crc32 == RomIdentity.Crc32(big).ToString("x8") && (await FileHasher.ComputeAsync(file, 5, 1000)).Crc32 == RomIdentity.Crc32(big.AsSpan(5, 1000)).ToString("x8"), "the fast CRC agrees with the plain one");
 
+        var all = await FileHasher.ComputeAsync(file);
+        Check(await FileHasher.ComputeAsync(file, kinds: FileHashKinds.Sha1) == all with { Crc32 = "", Md5 = "" } &&
+              await FileHasher.ComputeAsync(file, kinds: FileHashKinds.Crc32 | FileHashKinds.Md5) == all with { Sha1 = "" }, "only the hashes asked for");
+        var some = Path.Combine(root, "cache", "some.json");
+        Check((await new FileHashCache(some).GetAsync(file, kinds: FileHashKinds.Sha1)).Md5 == "" && new FileHashCache(some).Find(file) is null &&
+              new FileHashCache(some).Find(file, kinds: FileHashKinds.Sha1)?.Sha1 == all.Sha1, "the cache knows which hashes it has");
+        Check(await new FileHashCache(some).GetAsync(file) == all && new FileHashCache(some).Find(file) == all, "missing hashes are added to the known ones");
+
         var store = Path.Combine(root, "cache", "hashes.json");
         var queue = new System.Collections.Concurrent.ConcurrentQueue<Action>();
         var game = new Checker(file, new FileHashCache(store));

@@ -179,6 +179,8 @@ implement `IBackgroundCheck`:
 - `PendingCheck` names the check these settings still need (the file's path, size and time), or returns null. It is
   asked often, so use `FileHashCache.Find`, which only looks the result up.
 - `RunCheckAsync` does it and remembers the result (`FileHashCache.GetAsync`). Report `OperationProgress` as it goes.
+- Pass `kinds: FileHashKinds.Sha1` (or the ones you compare) to `Find`, `GetAsync` and `FileHasher.ComputeAsync`. The default
+  computes all three hashes, which takes longer on a disc. Hashes that were not asked for are empty.
 - `CheckReady` never does the check itself. While it is pending it returns not ready.
 
 For disc games, `DiscImage.Open` and `PlayStationDisc.Read` throw `DiscImageException` with a message for the player.

@@ -3,8 +3,12 @@ using System.Text.Json;
 
 namespace Companion.Launcher.Core;
 
-/// <summary>Size and hashes of a file, or of one part of it. Hashes are lower-case hex.</summary>
+/// <summary>Size and hashes of a file, or of one part of it. Hashes are lower-case hex; one that was not asked for is empty.</summary>
 public sealed record FileHashes(long Size, string Crc32, string Md5, string Sha1);
+
+/// <summary>Which hashes to compute (0.21.2). Each one costs time on a big file: ask only for those that are compared.</summary>
+[Flags]
+public enum FileHashKinds { Crc32 = 1, Md5 = 2, Sha1 = 4, All = Crc32 | Md5 | Sha1 }
 
 /// <summary>Hashes big files (disc images) in pieces, with progress and without holding them in memory (0.21.0).</summary>
 public static class FileHasher
@@ -13,27 +17,30 @@ public static class FileHasher
 
     /// <param name="offset">Where to start, for a track inside a bigger file.</param>
     /// <param name="length">How many bytes; null is to the end.</param>
-    public static async Task<FileHashes> ComputeAsync(string path, long offset = 0, long? length = null, IProgress<double>? progress = null, CancellationToken cancellationToken = default)
+    /// <param name="kinds">Which hashes; the others are left empty.</param>
+    public static async Task<FileHashes> ComputeAsync(string path, long offset = 0, long? length = null, IProgress<double>? progress = null, CancellationToken cancellationToken = default, FileHashKinds kinds = FileHashKinds.All)
     {
+        if ((kinds & FileHashKinds.All) == 0 || (kinds & ~FileHashKinds.All) != 0) throw new ArgumentOutOfRangeException(nameof(kinds));
         await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, BlockSize, FileOptions.Asynchronous | FileOptions.SequentialScan);
         var total = length ?? file.Length - offset;
         if (offset < 0 || total < 0 || offset + total > file.Length) throw new InvalidDataException("The file is shorter than it should be.");
         file.Position = offset;
-        using var md5 = IncrementalHash.CreateHash(HashAlgorithmName.MD5);
-        using var sha1 = IncrementalHash.CreateHash(HashAlgorithmName.SHA1);
+        using var md5 = kinds.HasFlag(FileHashKinds.Md5) ? IncrementalHash.CreateHash(HashAlgorithmName.MD5) : null;
+        using var sha1 = kinds.HasFlag(FileHashKinds.Sha1) ? IncrementalHash.CreateHash(HashAlgorithmName.SHA1) : null;
         var crc = 0xffffffffu;
         var buffer = new byte[BlockSize];
         for (long done = 0; done < total;)
         {
             var read = await file.ReadAsync(buffer.AsMemory(0, (int)Math.Min(BlockSize, total - done)), cancellationToken).ConfigureAwait(false);
             if (read == 0) throw new InvalidDataException("The file is shorter than it should be.");
-            md5.AppendData(buffer, 0, read);
-            sha1.AppendData(buffer, 0, read);
-            crc = Update(crc, buffer.AsSpan(0, read));
+            md5?.AppendData(buffer, 0, read);
+            sha1?.AppendData(buffer, 0, read);
+            if (kinds.HasFlag(FileHashKinds.Crc32)) crc = Update(crc, buffer.AsSpan(0, read));
             done += read;
             progress?.Report((double)done / total);
         }
-        return new(total, (~crc).ToString("x8"), Convert.ToHexString(md5.GetHashAndReset()).ToLowerInvariant(), Convert.ToHexString(sha1.GetHashAndReset()).ToLowerInvariant());
+        static string Hex(IncrementalHash? hash) => hash is null ? "" : Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
+        return new(total, kinds.HasFlag(FileHashKinds.Crc32) ? (~crc).ToString("x8") : "", Hex(md5), Hex(sha1));
     }
 
     // Eight bytes at a time: table n holds the CRC of a byte followed by n zero bytes.
@@ -84,7 +91,14 @@ public sealed class FileHashCache
     public string FilePath { get; }
     public FileHashCache(string filePath) => FilePath = Path.GetFullPath(filePath);
 
-    public FileHashes? Find(string path, long offset = 0, long? length = null)
+    /// <summary>The remembered hashes, or null when one of <paramref name="kinds"/> is not known. Others may be known too, or empty.</summary>
+    public FileHashes? Find(string path, long offset = 0, long? length = null, FileHashKinds kinds = FileHashKinds.All) =>
+        Known(path, offset, length) is { } known && (kinds & ~Kinds(known)) == 0 ? known : null;
+
+    private static FileHashKinds Kinds(FileHashes hashes) =>
+        (hashes.Crc32.Length > 0 ? FileHashKinds.Crc32 : 0) | (hashes.Md5.Length > 0 ? FileHashKinds.Md5 : 0) | (hashes.Sha1.Length > 0 ? FileHashKinds.Sha1 : 0);
+
+    private FileHashes? Known(string path, long offset, long? length)
     {
         if (Stamp(path) is not { } stamp) return null;
         var size = length ?? stamp.Size - offset;
@@ -92,11 +106,16 @@ public sealed class FileHashCache
     }
 
     /// <summary>The remembered hashes, or new ones, remembered for next time.</summary>
-    public async Task<FileHashes> GetAsync(string path, long offset = 0, long? length = null, IProgress<double>? progress = null, CancellationToken cancellationToken = default)
+    public async Task<FileHashes> GetAsync(string path, long offset = 0, long? length = null, IProgress<double>? progress = null, CancellationToken cancellationToken = default, FileHashKinds kinds = FileHashKinds.All)
     {
-        if (Find(path, offset, length) is { } known) return known;
         var before = Stamp(path);
-        var hashes = await FileHasher.ComputeAsync(path, offset, length, progress, cancellationToken).ConfigureAwait(false);
+        var known = Known(path, offset, length);
+        var missing = known is null ? kinds : kinds & ~Kinds(known);
+        if (known is not null && missing == 0) return known;
+        var hashes = await FileHasher.ComputeAsync(path, offset, length, progress, cancellationToken, missing).ConfigureAwait(false);
+        if (known is not null && before == Stamp(path))   // only what was missing was computed
+            hashes = new(hashes.Size, hashes.Crc32 + (missing.HasFlag(FileHashKinds.Crc32) ? "" : known.Crc32),
+                hashes.Md5 + (missing.HasFlag(FileHashKinds.Md5) ? "" : known.Md5), hashes.Sha1 + (missing.HasFlag(FileHashKinds.Sha1) ? "" : known.Sha1));
         if (before is { } stamp && stamp == Stamp(path))   // not when the file changed meanwhile
             lock (gate)
             {
