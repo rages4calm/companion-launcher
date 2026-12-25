@@ -121,8 +121,17 @@ public static class KeyNames
     public static IReadOnlyList<string> SplitList(string? list) =>
         (list ?? "").Split(',').Select(item => item.Trim()).Select(item => item.Length == 0 ? None : item).ToArray();
 
-    /// <summary>Joins single values back into a comma list.</summary>
-    public static string JoinList(IEnumerable<string> values) => string.Join(",", values);
+    /// <summary>
+    /// Joins single values back into a comma list. The comma key itself has no spelling in one (it would read as two empty
+    /// entries and move every key after it), so it is refused with a message for the player.
+    /// </summary>
+    public static string JoinList(IEnumerable<string> values)
+    {
+        var items = values.ToArray();
+        if (items.FirstOrDefault(item => item.Contains(',')) is { } comma)
+            throw new InvalidOperationException($"\"{Display(comma)}\" cannot be used here, because the game separates these keys with commas. Choose another key.");
+        return string.Join(",", items);
+    }
 
     /// <summary>
     /// For each <see cref="OptionKind.Key"/> option among <paramref name="options"/> (shells pass one page's options),
