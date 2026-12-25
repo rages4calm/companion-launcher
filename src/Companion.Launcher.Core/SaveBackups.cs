@@ -26,10 +26,8 @@ public static class SaveBackups
         if (files.Sum(file => file.Info.Length) > MaximumTotalBytes) throw new IOException("The save files are too large to back up automatically.");
         if (automatic && Unchanged(files, sources.Count, backupDirectory) is { } same) return same;
         Directory.CreateDirectory(backupDirectory);
-        var created = now ?? DateTimeOffset.Now;
-        var stamp = created.ToString("yyyyMMdd-HHmmss-fff");
-        var name = (automatic ? "auto-" : "manual-") + stamp + ".zip";
-        var target = Path.Combine(backupDirectory, name);
+        var (created, target) = FreeName(backupDirectory, automatic ? "auto-" : "manual-", now ?? DateTimeOffset.Now);
+        var name = Path.GetFileName(target);
         var temporary = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
@@ -50,6 +48,17 @@ public static class SaveBackups
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
         if (automatic) Prune(backupDirectory, keepAutomatic);
         return new(target, name, created, automatic, new FileInfo(target).Length, files.Count);
+    }
+
+    /// <summary>The name of a new backup: its time, moved on by a millisecond while another backup has that name.</summary>
+    private static (DateTimeOffset Time, string Path) FreeName(string directory, string prefix, DateTimeOffset time)
+    {
+        while (true)
+        {
+            var path = Path.Combine(directory, prefix + time.ToString("yyyyMMdd-HHmmss-fff") + ".zip");
+            if (!File.Exists(path)) return (time, path);
+            time = time.AddMilliseconds(1);
+        }
     }
 
     /// <summary>Adds a file to the archive and returns its SHA-256, reading it once. Like CreateEntryFromFile it keeps the time and, outside Windows, the permissions.</summary>
@@ -250,8 +259,8 @@ public static class SaveBackups
         catch (Exception error) when (error is JsonException or KeyNotFoundException or FormatException or InvalidOperationException)
         { throw new InvalidDataException("That file is not a save backup from this launcher.", error); }
         Directory.CreateDirectory(backupDirectory);
-        var name = "imported-" + (now ?? DateTimeOffset.Now).ToString("yyyyMMdd-HHmmss-fff") + ".zip";
-        var target = Path.Combine(backupDirectory, name);
+        var (_, target) = FreeName(backupDirectory, "imported-", now ?? DateTimeOffset.Now);
+        var name = Path.GetFileName(target);
         var temporary = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try { File.Copy(zipPath, temporary); File.Move(temporary, target); }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }

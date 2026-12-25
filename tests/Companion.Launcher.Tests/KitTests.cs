@@ -743,6 +743,11 @@ static class KitTests
         File.WriteAllText(last.Path, "damaged");
         Auto(); Check(Count() == 7, "a damaged newest backup does not count as a copy");
 
+        var same = Enumerable.Range(0, 3).Select(_ => SaveBackups.Create(new[] { saves }, backups, automatic: false, now: t0)!).ToArray();
+        Check(same.Select(entry => entry.Path).Distinct().Count() == 3 && same.All(entry => File.Exists(entry.Path)) && same[2].Created > same[0].Created, "backups made in the same millisecond do not get in each other's way");
+        var imported = Enumerable.Range(0, 2).Select(_ => SaveBackups.Import(first.Path, backups, t0).Path).ToArray();
+        Check(imported[0] != imported[1], "nor do backups brought back in the same millisecond");
+
         foreach (var file in Directory.GetFiles(saves)) File.WriteAllText(file, "played on");
         SaveBackups.Restore(first, new[] { saves }, backups);
         Check(contents.All(pair => File.ReadAllBytes(Path.Combine(saves, pair.Key)).AsSpan().SequenceEqual(pair.Value)), "every restored save is the same, byte for byte");

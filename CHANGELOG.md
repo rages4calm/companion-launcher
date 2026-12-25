@@ -9,6 +9,8 @@ A shorter wait after Play. Asked for by the Breath of Fire III port.
   still current. The first Play after updating makes one more copy, because older backups do not record the times.
 - **Windows: the launcher leaves the game's files alone while a game runs.** It asked the adapter's `CheckReady` twice a
   second; now it only looks whether the game is still running, and checks again when the game ends or the window is used.
+- **Fixed:** two save backups made in the same millisecond got the same name, and the second one failed. A restore makes a
+  backup first, so it could stop with an error.
 
 ## 0.20.3
 
