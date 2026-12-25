@@ -669,6 +669,10 @@ static class KitTests
             opened.SetPrompts(PromptStyle.Xbox);
             Throws<InvalidOperationException>(() => opened.Apply(), "nothing is saved over an unreadable controller document");
             Check(File.ReadAllText(unreadablePath) == text, "an unreadable controller document is left as it is");
+            var launcher = new LauncherController(new FeatureAdapter(Path.Combine(root, "unreadable-launcher")));
+            launcher.AddExtension(opened);
+            Throws<InvalidOperationException>(() => launcher.CommitExtensions(), "the launcher reports a control change it cannot save");
+            Check(!launcher.HasChanges && File.ReadAllText(unreadablePath) == text, "a control change that cannot be saved is dropped, so the game can still be played");
             File.WriteAllText(unreadablePath, ControllerConfigurationJson.Serialize(session.Draft));
             opened.Reload();
             Check(opened.Draft.Profiles.Count == session.Draft.Profiles.Count, "the document is used again once it can be read");
@@ -716,6 +720,18 @@ static class KitTests
         SaveBackups.Restore(backup, new[] { saves }, backups);
         Check(Texts().SequenceEqual(new[] { "old", "old" }) && File.Exists(Save("0.srm")) && File.Exists(Save("2.srm")), "the same backup restores once nothing is in the way");
         Check(Directory.GetFiles(saves).Length == 4, "a restore leaves no temporary files");
+
+        // A file listed twice (its folder, and the file itself) is replaced twice: going back must end at the player's own.
+        var last = Path.Combine(root, "last.srm");
+        File.WriteAllText(last, "old");
+        var sources = new[] { saves, Save("1.srm"), last };
+        var twice = SaveBackups.Create(sources, backups, automatic: false)!;
+        File.WriteAllText(Save("1.srm"), "new");
+        File.Delete(last);
+        Directory.CreateDirectory(last);
+        try { SaveBackups.Restore(twice, sources, backups); Check(false, "a restore that cannot replace the last file reports it"); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        Check(File.ReadAllText(Save("1.srm")) == "new" && Directory.GetFiles(saves).Length == 4, "a file listed twice goes back to the player's own save");
     }
 
     /// <summary>A backup stays restorable when the game folder moves, or when it is carried to another PC.</summary>

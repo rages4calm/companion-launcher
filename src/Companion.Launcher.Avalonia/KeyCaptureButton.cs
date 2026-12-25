@@ -99,7 +99,7 @@ public sealed class KeyCaptureButton : Button
             return;   // Enter and Space reach the button and start listening
         }
         e.Handled = true;
-        if (SdlName(e.Key) is not { } name) return;
+        if ((NumpadName(e.PhysicalKey) ?? SdlName(e.Key)) is not { } name) return;
         var modifiers = e.KeyModifiers;
         Finish(capture.Down(name,
             modifiers.HasFlag(KeyModifiers.Control) && !name.EndsWith("Ctrl", StringComparison.Ordinal),
@@ -111,7 +111,7 @@ public sealed class KeyCaptureButton : Button
     {
         if (capture is null) return;
         e.Handled = true;
-        if (SdlName(e.Key) is { } name) Finish(capture.Up(name));
+        if ((NumpadName(e.PhysicalKey) ?? SdlName(e.Key)) is { } name) Finish(capture.Up(name));
     }
 
     void Finish(KeyCaptureResult result)
@@ -119,6 +119,28 @@ public sealed class KeyCaptureButton : Button
         if (result.Outcome == KeyCaptureOutcome.Cancelled) Cancel();
         else if (result.Outcome == KeyCaptureOutcome.Bound) { Commit(result.Value!); Sound?.Invoke(UiSound.Accept); }
     }
+
+    /// <summary>
+    /// The numpad's name for a key, by where it sits on the keyboard, or null for any other key. Its Enter always, and the rest
+    /// while Num Lock is off, arrive as the <see cref="Key"/> of the keys beside the numpad.
+    /// </summary>
+    static string? NumpadName(PhysicalKey key) => key switch
+    {
+        PhysicalKey.NumPadEnter => "Keypad Enter",
+        PhysicalKey.NumPadDecimal => "Keypad .",
+        PhysicalKey.NumPadEqual => "Keypad =",
+        PhysicalKey.NumPad0 => "Keypad 0",
+        PhysicalKey.NumPad1 => "Keypad 1",
+        PhysicalKey.NumPad2 => "Keypad 2",
+        PhysicalKey.NumPad3 => "Keypad 3",
+        PhysicalKey.NumPad4 => "Keypad 4",
+        PhysicalKey.NumPad5 => "Keypad 5",
+        PhysicalKey.NumPad6 => "Keypad 6",
+        PhysicalKey.NumPad7 => "Keypad 7",
+        PhysicalKey.NumPad8 => "Keypad 8",
+        PhysicalKey.NumPad9 => "Keypad 9",
+        _ => null
+    };
 
     /// <summary>The SDL key name for an Avalonia key, or null for one SDL has no stable name for.</summary>
     public static string? SdlName(Key key)

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.20.3
+
+Three fixes contributed by [g8x0](https://github.com/g8x0).
+- **Fixed:** a save restore that failed half-way (a save open in another program) left a mix of old and new saves. The
+  saves now go back to how they were, and the error is shown. Read-only saves can be restored too.
+- **Fixed:** numpad keys were bound as other keys: numpad Enter as Enter, and the rest, with Num Lock off, as the arrows,
+  Home and so on. They are now saved under their own `Keypad ...` names, in the Windows and the Avalonia launcher.
+- **Fixed:** a damaged `controllers.json` kept the launcher from opening. It now opens with the game's existing controls or
+  the defaults, says which file is damaged and leaves it untouched (`ControllerSession.Problem`).
+
 ## 0.20.2
 
 Five fixes contributed by [g8x0](https://github.com/g8x0).

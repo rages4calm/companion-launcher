@@ -114,8 +114,10 @@ public static class SaveBackups
         catch
         {
             // One file could not be replaced (open in another program, …): all or nothing, never a mix of old and new saves.
-            foreach (var (target, old) in replaced)
-                if (old is null) File.Delete(target); else File.Move(old, target, overwrite: true);
+            // Newest first: a file listed twice (a folder and a file in it) was replaced twice, and its first copy is the player's.
+            foreach (var (target, old) in Enumerable.Reverse(replaced))
+                try { if (old is null) File.Delete(target); else File.Move(old, target, overwrite: true); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }   // still put the others back
             throw;
         }
         foreach (var old in replaced.Select(file => file.Old).OfType<string>())

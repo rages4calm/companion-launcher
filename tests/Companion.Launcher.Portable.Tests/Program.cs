@@ -151,6 +151,18 @@ internal static class Program
         Check(Saved("keys.a") == "Right Shift" && Conflict("keys.select").IsVisible && !Conflict("keys.b").IsVisible, "a modifier binds alone and conflicts follow");
         Press(a, Key.Delete);
         Check(Saved("keys.a") == "None" && a.Content as string == "None", "Delete clears when not listening");
+        // The numpad's Enter, and its digits while Num Lock is off, arrive as the keys beside it: the key's place tells them apart.
+        string Typed(Key key, PhysicalKey place)
+        {
+            a.Begin(); Pump();
+            a.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = key, PhysicalKey = place, Source = a });
+            Pump();
+            return Saved("keys.a");
+        }
+        Check(Typed(Key.Enter, PhysicalKey.NumPadEnter) == "Keypad Enter" && Typed(Key.Enter, PhysicalKey.Enter) == "Return", "the two Enter keys are told apart");
+        Check(Typed(Key.Left, PhysicalKey.NumPad4) == "Keypad 4" && Typed(Key.Left, PhysicalKey.ArrowLeft) == "Left", "numpad 4 without Num Lock is not Left");
+        Check(Typed(Key.Clear, PhysicalKey.NumPad5) == "Keypad 5" && Typed(Key.Delete, PhysicalKey.NumPadDecimal) == "Keypad ." && Typed(Key.NumPad4, PhysicalKey.NumPad4) == "Keypad 4", "numpad keys keep their own names");
+        a.Clear(); Pump();
         var save = Box("hotkeys.save1");
         save.Begin(); Pump();
         Press(save, Key.LeftCtrl, KeyModifiers.Control);
