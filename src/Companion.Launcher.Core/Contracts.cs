@@ -71,6 +71,10 @@ public sealed record OptionDefinition(
     /// such as a player's control ("Right Shift").</summary>
     public bool KeyChords { get; init; }
 
+    /// <summary>For <see cref="OptionKind.Integer"/>: how far one press of an arrow, or of left or right on a controller, moves
+    /// the number (default 1). Typed numbers are not rounded: an adapter that takes only whole steps still refuses the others.</summary>
+    public int? Step { get; init; }
+
     /// <summary>
     /// A keyboard key (0.12.0): the player clicks it (or presses South on a controller), then presses the key. Stored as an
     /// SDL key name, "None" when cleared. <paramref name="chords"/> allows Ctrl/Shift/Alt combinations, for hotkeys.

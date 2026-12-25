@@ -83,7 +83,9 @@ Option kinds the shells render:
     option per slot, split on read and joined on write.
   - Values read from a game file in another spelling (`Ctrl+r`) are valid as they are. The
     shells save the canonical spelling (`Ctrl+R`) only when the player changes a key.
-- `Integer`, `Choice`, `Text` as before.
+- `Integer`: set `Step` when the game takes only every so many numbers (25, 50, 75, ...), so that one press of an arrow or
+  of the D-pad gives the next one it takes. Typed numbers are not rounded; refuse a wrong one in `ValidateCustom`.
+- `Choice`, `Text` as before.
 
 The draft API (`SetOption`, `Apply`, `Reload`, `HasChanges`) is still there for code that
 uses it.

@@ -138,6 +138,7 @@ internal static class Program
             results.Add(NoReleasesYet(Path.Combine(data, "no-releases"), output));
             results.Add(PlayPageChoices(Path.Combine(data, "play-choices"), output));
             results.Add(ControllerNavigation(Path.Combine(data, "pad"), output));
+            results.Add(NumberSteps(Path.Combine(data, "steps"), output));
             results.Add(KeyBindings(Path.Combine(data, "keys"), output));
             results.Add(ManyPages(Path.Combine(data, "many"), output));
             results.Add(JukeboxPage(Path.Combine(data, "jukebox"), output));
@@ -260,6 +261,43 @@ internal static class Program
         Require(heard.Played.Contains(UiSound.Launch), "Play did not make its launch sound.");
         PumpUntil(() => Action(form, "Play").Enabled && VisibleStatus(form, "Game closed"), "The game started from the controller did not hand back.");
         return new { name = "controller-navigation-prompts-and-sounds", passed = true, sounds = heard.Played.Select(sound => sound.ToString()).ToArray() };
+    }
+
+    /// <summary>
+    /// Asked for by Final Fantasy Mystic Quest, whose Enemy HP % goes in steps of 25: one press of the D-pad or of the
+    /// box's arrows moves a number by its own step, so a player with a controller can change it. Simulated controller.
+    /// </summary>
+    private static object NumberSteps(string root, string output)
+    {
+        Directory.CreateDirectory(root);
+        var adapter = new ProbeAdapter(root, Path.Combine(AppContext.BaseDirectory, "Engine", "SampleEngine.exe"),
+            new OptionDefinition("game.hp", "Game", "Enemy HP %", OptionKind.Integer, OptionValue.From(200), "In steps of 25.", Minimum: 25, Maximum: 400) { Step = 25 },
+            new OptionDefinition("game.speed", "Game", "Speed", OptionKind.Integer, OptionValue.From(3), Minimum: 1, Maximum: 9));
+        var controller = new LauncherController(adapter);
+        var backend = new SimulatedControllerBackend();
+        using var form = new LauncherForm(controller, null, backend) { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-32000, -32000) };
+        form.Show();
+        Application.DoEvents();
+        var clock = TimeSpan.Zero;
+        void Tick() { clock += TimeSpan.FromMilliseconds(40); form.PollPad(clock); Application.DoEvents(); }
+        void Press(PhysicalControl control, ControllerState state) { state.Buttons[(int)control] = true; Tick(); state.Buttons[(int)control] = false; Tick(); }
+        var pad = backend.Connect(new ControllerDeviceInfo("sim-steps", "Xbox 360 Controller", 0x045e, 0x028e, "0300fa675e0400008e02000014017801", "XBOX360", "usb"));
+        Tick();
+        Navigation(form, "Game").PerformClick();
+        NumericUpDown Box(string id) => Descendants(form).OfType<NumericUpDown>().Single(box => box.Name == "option:" + id);
+        int Saved(string id) => adapter.ReadSettings(controller.Profile).Values[id].GetInt32();
+
+        Box("game.hp").Select();
+        Press(PhysicalControl.DpadRight, pad);
+        Require(Saved("game.hp") == 225, $"One press right moved a number with steps of 25 from 200 to {Saved("game.hp")}.");
+        Box("game.hp").DownButton();
+        Require(Saved("game.hp") == 200, $"The box's down arrow moved a number with steps of 25 from 225 to {Saved("game.hp")}.");
+        for (var i = 0; i < 12; i++) { Box("game.hp").Select(); Press(PhysicalControl.DpadRight, pad); }
+        Require(Saved("game.hp") == 400, $"A number with steps of 25 did not stop at its maximum of 400, but at {Saved("game.hp")}.");
+        Box("game.speed").Select();
+        Press(PhysicalControl.DpadRight, pad);
+        Require(Saved("game.speed") == 4, $"One press right moved a number with no step from 3 to {Saved("game.speed")}.");
+        return new { name = "number-steps-with-controller-and-arrows", passed = true, simulated = true };
     }
 
     /// <summary>0.18.0: the Credits page shows every name whole, opens its links, and scrolls with a controller and the keyboard.</summary>
