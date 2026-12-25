@@ -82,7 +82,8 @@ Option kinds the shells render:
     Jump."). Nothing is refused, because some games mean it.
   - `KeyNames.Normalize`, `Display`, `Same`, `SplitList` and `JoinList` help an adapter read and
     write files. A comma list such as snesrecomp's `Load = Shift+F1,...,Shift+F10` is one `Key`
-    option per slot, split on read and joined on write.
+    option per slot, split on read and joined on write. `JoinList` refuses the comma key, which such a list cannot
+    hold; let its message reach the shell.
   - Values read from a game file in another spelling (`Ctrl+r`) are valid as they are. The
     shells save the canonical spelling (`Ctrl+R`) only when the player changes a key.
 - `Integer`: set `Step` when the game takes only every so many numbers (25, 50, 75, ...), so that one press of an arrow or

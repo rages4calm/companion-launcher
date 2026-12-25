@@ -170,6 +170,12 @@ static class PadSoundTests
               KeyNames.Display("Z") == "Z" && KeyNames.Display("Keypad +") == "Numpad +" && KeyNames.Display("Shift+=") == "Shift+=", "readable names");
         Check(KeyNames.Same("ctrl+r", "Ctrl+R") && !KeyNames.Same("None", "None"), "same key, case aside; None matches nothing");
         Check(KeyNames.SplitList("Shift+F1, ,Shift+F3").SequenceEqual(new[] { "Shift+F1", "None", "Shift+F3" }) && KeyNames.JoinList(new[] { "A", "B" }) == "A,B", "comma lists");
+        foreach (var comma in new[] { ",", "Shift+," })
+        {
+            var refusal = "";
+            try { KeyNames.JoinList(new[] { "F1", comma, "F3" }); } catch (InvalidOperationException error) { refusal = error.Message; }
+            Check(refusal.Contains(comma), $"{comma} is refused in a comma list: it would move every key after it");
+        }
         var single = new KeyCapture(chords: false);
         Check(single.Down("Escape", false, false, false).Outcome == KeyCaptureOutcome.Cancelled, "Escape cancels");
         Check(single.Down("Right Shift", false, true, false) == new KeyCaptureResult(KeyCaptureOutcome.Bound, "Right Shift"), "a single key takes a modifier at once");
