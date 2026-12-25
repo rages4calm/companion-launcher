@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Companion.Launcher.Core;
 
 namespace Companion.Launcher.Input;
@@ -30,6 +31,8 @@ public sealed record ControllerRuntimeFeatures(bool Vibration = false, bool Stic
 {
     /// <summary>The runtime has one stick deadzone for every controller and both sticks (0.21.0): the page shows one slider, and it changes every profile.</summary>
     public bool OneDeadzone { get; init; }
+    /// <summary>The stick settings the game comes with (0.21.1), for a first start and "Restore default controls". 10% deadzone when not given.</summary>
+    public StickSettings DefaultStick { get; init; } = new();
 }
 
 public enum ControllerMode { Test, Remap }
@@ -71,6 +74,11 @@ public sealed class ControllerSession : IUndoableExtension, IDisposable
     /// <summary>True when the document did not exist and was built from the runtime's existing files or defaults.</summary>
     public bool Migrated { get; private set; }
     public string StorePath => store.FilePath;
+    /// <summary>
+    /// Why the saved document cannot be used (damaged, or written by a newer launcher), or null. The controls then start from
+    /// the runtime's existing files or the defaults, and <see cref="Apply"/> refuses, so the document stays as it is.
+    /// </summary>
+    public string? Problem { get; private set; }
 
     public ControllerMode Mode { get; set; } = ControllerMode.Test;
     public int Seat { get; set; } = 1;
@@ -86,10 +94,31 @@ public sealed class ControllerSession : IUndoableExtension, IDisposable
 
     private (ControllerConfiguration, string) Load()
     {
-        var (configuration, currentRevision) = store.Read();
+        var (configuration, currentRevision) = Read();
         if (configuration is not null) { Migrated = false; return (Normalize(configuration), currentRevision); }
-        Migrated = true;
-        return (Normalize(game.ImportExisting(profile) ?? ControllerConfiguration.CreateDefault(Actions)), currentRevision);
+        Migrated = Problem is null;
+        return (Normalize(game.ImportExisting(profile) ?? CreateDefault()), currentRevision);
+    }
+
+    private ControllerConfiguration CreateDefault()
+    {
+        var configuration = ControllerConfiguration.CreateDefault(Actions);
+        return configuration with { Profiles = configuration.Profiles.Select(value => value with { LeftStick = Features.DefaultStick, RightStick = Features.DefaultStick }).ToList() };
+    }
+
+    private (ControllerConfiguration?, string Revision) Read()
+    {
+        try
+        {
+            var read = store.Read();
+            Problem = null;
+            return read;
+        }
+        catch (Exception error) when (error is JsonException or InvalidDataException)
+        {
+            Problem = $"The saved controller settings cannot be read, so changes made here are not saved. {error.Message} To start again, delete {store.FilePath}.";
+            return (null, "unreadable");
+        }
     }
 
     /// <summary>Adds bindings for actions declared after the document was written; never removes the player's choices.</summary>
@@ -113,7 +142,8 @@ public sealed class ControllerSession : IUndoableExtension, IDisposable
     {
         var errors = Validate();
         if (errors.Count > 0) throw new SettingsValidationException(errors);
-        var (_, current) = store.Read();
+        var (_, current) = Read();
+        if (Problem is not null) throw new InvalidOperationException(Problem);
         if (current != revision) throw new SettingsConflictException();
         var copy = Draft.DeepCopy();
         game.ExportToRuntime(profile, copy);
@@ -138,7 +168,7 @@ public sealed class ControllerSession : IUndoableExtension, IDisposable
     private void Reload(bool force)
     {
         // Window activation reloads often; skip when nothing changed on disk and nothing is pending.
-        if (!force && !HasChanges && store.Read().Revision == revision) return;
+        if (!force && !HasChanges && Read().Revision == revision) return;
         CancelCapture();
         (saved, revision) = Load();
         savedJson = ControllerConfigurationJson.Serialize(saved);
@@ -276,8 +306,8 @@ public sealed class ControllerSession : IUndoableExtension, IDisposable
     public void RestoreBinding(string actionId) => Mutate(value => BindingEditor.RestoreDefault(value, Actions.First(action => action.Id == actionId)));
     public void RestoreDefaults()
     {
-        Mutate(value => BindingEditor.RestoreAll(value, Actions) with { Layout = value.Layout, Prompts = value.Prompts, Name = value.Name });
-        if (Features.OneDeadzone) SetLeftStick(new());
+        Mutate(value => BindingEditor.RestoreAll(value, Actions) with { Layout = value.Layout, Prompts = value.Prompts, Name = value.Name, LeftStick = Features.DefaultStick, RightStick = Features.DefaultStick });
+        if (Features.OneDeadzone) SetLeftStick(Features.DefaultStick);
     }
 
     /// <summary>Deletes the selected device's own profile so it falls back to the default again.</summary>

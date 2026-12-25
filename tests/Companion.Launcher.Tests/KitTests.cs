@@ -114,6 +114,7 @@ static class KitTests
         Throws<InvalidDataException>(() => SaveBackups.Restore(hostileEntry, new[] { saves }, backups), "backup cannot write outside the save roots");
         Check(!File.Exists(Path.Combine(root, "outside.txt")), "hostile restore wrote nothing");
         MovedBackups(Path.Combine(root, "moved-backups"));
+        StoppedRestore(Path.Combine(root, "stopped-restore"));
 
         // Presets and extensions: presets edit the draft only; extensions apply with options; RecompLauncher detection.
         var adapter = new FeatureAdapter(Path.Combine(root, "feature"));
@@ -652,6 +653,32 @@ static class KitTests
         Check(session.Draft.Extra?.ContainsKey("future") == true, "unknown fields from newer tools are preserved");
         Throws<InvalidDataException>(() => ControllerConfigurationJson.Parse("{\"profiles\":[]}"), "document without a default profile refused");
 
+        // A document that cannot be read (damaged, or from a newer launcher) must not keep the launcher from opening.
+        var unreadableRoot = Path.Combine(root, "unreadable-controllers");
+        var unreadable = new ControllerGame(unreadableRoot, unreadableRoot, actions);
+        var unreadablePath = unreadable.ControllerConfigurationPath(gameProfile);
+        Directory.CreateDirectory(Path.GetDirectoryName(unreadablePath)!);
+        foreach (var text in new[] { "", "{\"schemaVersion\":1,\"profiles\":[", "{\"schemaVersion\":99,\"profiles\":[]}", ControllerConfigurationJson.Serialize(session.Draft).Replace("\"prompts\": \"", "\"prompts\": \"new-") })
+        {
+            File.WriteAllText(unreadablePath, text);
+            ControllerSession opened;
+            try { opened = new ControllerSession(unreadable, gameProfile, new SimulatedControllerBackend()); }
+            catch (Exception error) { throw new Exception("FAIL: an unreadable controller document keeps the launcher from opening: " + error.Message); }
+            Check(opened.Profile.BindingsFor("snes.a").Count > 0 && !opened.HasChanges, "an unreadable controller document opens with the default controls");
+            opened.Reload();
+            opened.SetPrompts(PromptStyle.Xbox);
+            Throws<InvalidOperationException>(() => opened.Apply(), "nothing is saved over an unreadable controller document");
+            Check(File.ReadAllText(unreadablePath) == text, "an unreadable controller document is left as it is");
+            var launcher = new LauncherController(new FeatureAdapter(Path.Combine(root, "unreadable-launcher")));
+            launcher.AddExtension(opened);
+            Throws<InvalidOperationException>(() => launcher.CommitExtensions(), "the launcher reports a control change it cannot save");
+            Check(!launcher.HasChanges && File.ReadAllText(unreadablePath) == text, "a control change that cannot be saved is dropped, so the game can still be played");
+            File.WriteAllText(unreadablePath, ControllerConfigurationJson.Serialize(session.Draft));
+            opened.Reload();
+            Check(opened.Draft.Profiles.Count == session.Draft.Profiles.Count, "the document is used again once it can be read");
+            opened.Dispose();
+        }
+
         // Golden runtime file shared with the C header test.
         var golden = GoldenConfiguration(actions);
         var goldenText = CompanionInputIni.Write(golden, actions);
@@ -670,6 +697,41 @@ static class KitTests
             Bindings = new Dictionary<string, List<string>>(configuration.DefaultProfile.Bindings) { ["snes.y"] = new() { "north" }, ["snes.x"] = new() { "west" } },
         };
         return configuration with { Profiles = new() { configuration.DefaultProfile, device }, Players = new() { new(1, "045e:028e:xbox-360-controller", device.Id) } };
+    }
+
+    /// <summary>A restore that cannot replace every file puts the saves back as they were, never a mix of old and new.</summary>
+    static void StoppedRestore(string root)
+    {
+        var saves = Path.Combine(root, "saves");
+        var backups = Path.Combine(root, "backups");
+        string Save(string name) => Path.Combine(saves, name);
+        string[] Texts() => new[] { "1.srm", "3.srm" }.Select(name => File.ReadAllText(Save(name))).ToArray();
+        Directory.CreateDirectory(saves);
+        foreach (var name in new[] { "0.srm", "1.srm", "2.srm", "3.srm" }) File.WriteAllText(Save(name), "old");
+        var backup = SaveBackups.Create(new[] { saves }, backups, automatic: false)!;
+        foreach (var name in new[] { "1.srm", "3.srm" }) File.WriteAllText(Save(name), "new");
+        File.Delete(Save("0.srm"));
+        File.Delete(Save("2.srm"));
+        Directory.CreateDirectory(Save("2.srm"));   // the third file cannot be put back while this is in its place
+        try { SaveBackups.Restore(backup, new[] { saves }, backups); Check(false, "a restore that cannot replace a file reports it"); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        Check(Texts().SequenceEqual(new[] { "new", "new" }) && !File.Exists(Save("0.srm")), "a restore that stops half-way leaves the saves as they were");
+        Directory.Delete(Save("2.srm"));
+        SaveBackups.Restore(backup, new[] { saves }, backups);
+        Check(Texts().SequenceEqual(new[] { "old", "old" }) && File.Exists(Save("0.srm")) && File.Exists(Save("2.srm")), "the same backup restores once nothing is in the way");
+        Check(Directory.GetFiles(saves).Length == 4, "a restore leaves no temporary files");
+
+        // A file listed twice (its folder, and the file itself) is replaced twice: going back must end at the player's own.
+        var last = Path.Combine(root, "last.srm");
+        File.WriteAllText(last, "old");
+        var sources = new[] { saves, Save("1.srm"), last };
+        var twice = SaveBackups.Create(sources, backups, automatic: false)!;
+        File.WriteAllText(Save("1.srm"), "new");
+        File.Delete(last);
+        Directory.CreateDirectory(last);
+        try { SaveBackups.Restore(twice, sources, backups); Check(false, "a restore that cannot replace the last file reports it"); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        Check(File.ReadAllText(Save("1.srm")) == "new" && Directory.GetFiles(saves).Length == 4, "a file listed twice goes back to the player's own save");
     }
 
     /// <summary>A backup stays restorable when the game folder moves, or when it is carried to another PC.</summary>

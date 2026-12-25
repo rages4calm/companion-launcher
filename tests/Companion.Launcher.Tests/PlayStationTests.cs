@@ -185,7 +185,9 @@ static class PlayStationTests
         public IReadOnlyList<InputActionDefinition> InputActions { get; } = PsxRecompInput.Actions(rightStick: false, stickPresses: false);
         public string ControllerConfigurationPath(ProfileDescriptor profile) => Path.Combine(Folder, "controllers.json");
         public void ExportToRuntime(ProfileDescriptor profile, ControllerConfiguration configuration) { }
-        public ControllerRuntimeFeatures RuntimeFeatures => new() { OneDeadzone = true };
+        public ControllerRuntimeFeatures RuntimeFeatures => new() { OneDeadzone = One, DefaultStick = Stick };
+        public bool One = true;
+        public StickSettings Stick = new();
     }
 
     static void Pads()
@@ -224,6 +226,17 @@ static class PlayStationTests
             Check(session.Profile.DeviceGuid == "0300aa" && session.Draft.Profiles.All(profile => profile.LeftStick.InnerDeadzone == 0.2), "a controller's own profile knows its GUID");
             session.RestoreDefaults();
             Check(session.Draft.Profiles.All(profile => profile.LeftStick.InnerDeadzone == 0.1), "and the defaults are for every controller too");
+
+            foreach (var one in new[] { true, false })
+            {
+                game.One = one;
+                game.Stick = new(InnerDeadzone: 0.24);
+                using var own24 = new ControllerSession(game, new("p", "P", "p"), new SimulatedControllerBackend());
+                Check(own24.Profile.LeftStick.InnerDeadzone == 0.24 && own24.Profile.RightStick.InnerDeadzone == 0.24 && !own24.HasChanges, "a first start has the game's own deadzone");
+                own24.SetLeftStick(own24.Profile.LeftStick with { InnerDeadzone = 0.4 });
+                own24.RestoreDefaults();
+                Check(own24.Profile.LeftStick.InnerDeadzone == 0.24 && own24.Profile.RightStick.InnerDeadzone == 0.24 && !own24.HasChanges, "restoring the defaults brings the game's own deadzone back");
+            }
         }
         finally { Directory.Delete(game.Folder, true); }
     }

@@ -171,7 +171,7 @@ launcher or a terminal elsewhere gets an arbitrary one. Use these helpers:
 - `ScriptLaunch.PowerShell(script)` and `ScriptLaunch.Python(script)` for helper scripts. They give
   Windows PowerShell 5.1 with no profile and its own module path, and Python in UTF-8 mode.
 
-### Long checks (optional, 0.21.0)
+### Long checks (optional, 0.21.1)
 
 `CheckReady` runs on the window's thread and must be quick. If a file needs a long check, such as hashing a disc,
 implement `IBackgroundCheck`:
@@ -683,7 +683,7 @@ What they add on top of 0.2.0, and where it lands now:
 - **Settings.** Lagoon's native INI editor maps onto `IniDocument` plus `NativeFileStore`.
   Its edition chooser, X68000 setup and save-copy tools stay game code, exposed as tools.
 
-A migration should bump the pins to 0.21.0 in a branch of that game, build against copied
+A migration should bump the pins to 0.21.1 in a branch of that game, build against copied
 fixtures, prove that settings, save and token paths are unchanged, and replace the released
 launcher only when the owner asks.
 

@@ -189,6 +189,7 @@ public sealed partial class LauncherForm
             : session.Devices.Count == 0 ? "No controller detected. Connect one to test it, or edit the default profile below." : null;
         if (backend?.IsSimulated == true) page.Controls.Add(palette.Label("SIMULATED CONTROLLERS (test fixture, not hardware)", 9, palette.Accent));
         if (status is not null) page.Controls.Add(palette.Label(status, 10, palette.Muted));
+        if (session.Problem is { } problem) page.Controls.Add(palette.Label(problem, 10, palette.Error));
 
         var bar = Actions();
         bar.Controls.Add(Choice("Controller", "controller.device",

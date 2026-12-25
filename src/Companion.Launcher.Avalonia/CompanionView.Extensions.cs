@@ -180,6 +180,7 @@ public sealed partial class CompanionView
             : !backend.Available ? backend.UnavailableReason ?? "Live controller testing is not available."
             : session.Devices.Count == 0 ? "No controller detected. Connect one to test it, or edit the default profile below." : null;
         if (status is not null) page.Children.Add(Text(status, 13, muted));
+        if (session.Problem is { } problem) page.Children.Add(Text(problem, 13, accent));
 
         var wrap = new WrapPanel();
         void Add(Func<StackPanel, ComboBox> make) { var holder = new StackPanel(); make(holder); wrap.Children.Add(holder); }

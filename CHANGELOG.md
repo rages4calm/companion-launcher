@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.21.1
+
+- The three fixes of 0.20.3 (below): save restores, numpad keys and damaged controller settings.
+- **New:** `ControllerRuntimeFeatures.DefaultStick`, the stick settings a game comes with (10% deadzone when not given).
+  "Restore default controls" and a first start use it.
+
 ## 0.21.0
 
 Asked for by the first PlayStation game (psxrecomp).
@@ -20,6 +26,16 @@ Asked for by the first PlayStation game (psxrecomp).
   the taskbar and never takes the focus.
 - **Tests:** made-up discs, cards and files; the check in both shells with a simulated controller. The Android
   package was started and used in one game, in LDPlayer; not on a phone.
+
+## 0.20.3
+
+Three fixes contributed by [g8x0](https://github.com/g8x0).
+- **Fixed:** a save restore that failed half-way (a save open in another program) left a mix of old and new saves. The
+  saves now go back to how they were, and the error is shown. Read-only saves can be restored too.
+- **Fixed:** numpad keys were bound as other keys: numpad Enter as Enter, and the rest, with Num Lock off, as the arrows,
+  Home and so on. They are now saved under their own `Keypad ...` names, in the Windows and the Avalonia launcher.
+- **Fixed:** a damaged `controllers.json` kept the launcher from opening. It now opens with the game's existing controls or
+  the defaults, says which file is damaged and leaves it untouched (`ControllerSession.Problem`).
 
 ## 0.20.2
 

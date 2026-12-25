@@ -77,6 +77,16 @@ public sealed class KeyCaptureBox : Control
     // While listening, no shortcut of the window (or its parents) may take the key first: it goes to OnKeyDown.
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData) => !Capturing && base.ProcessCmdKey(ref msg, keyData);
 
+    /// <summary>The numpad's name for the key message being handled, or null when it came from another key.</summary>
+    private string? numpad;
+
+    protected override bool ProcessKeyEventArgs(ref Message m)
+    {
+        numpad = NumpadName((Keys)(int)m.WParam, extended: ((long)m.LParam & 1 << 24) != 0);
+        try { return base.ProcessKeyEventArgs(ref m); }
+        finally { numpad = null; }
+    }
+
     protected override void OnKeyDown(KeyEventArgs e)
     {
         e.Handled = e.SuppressKeyPress = true;
@@ -89,7 +99,7 @@ public sealed class KeyCaptureBox : Control
             return;
         }
         swallowUp = false;
-        if (SdlName(e.KeyCode) is not { } name) return;   // a key SDL has no stable name for: keep listening
+        if ((numpad ?? SdlName(e.KeyCode)) is not { } name) return;   // a key SDL has no stable name for: keep listening
         var result = capture.Down(name, e.Control && !name.EndsWith("Ctrl", StringComparison.Ordinal),
             e.Shift && !name.EndsWith("Shift", StringComparison.Ordinal), e.Alt && !name.EndsWith("Alt", StringComparison.Ordinal));
         Finish(result);
@@ -140,6 +150,27 @@ public sealed class KeyCaptureBox : Control
 
     [DllImport("user32.dll")] private static extern short GetKeyState(int virtualKey);
     private static bool Down(Keys key) => (GetKeyState((int)key) & 0x8000) != 0;
+
+    /// <summary>
+    /// Windows sends the numpad's Enter, and its other keys while Num Lock is off, with the codes of the keys beside it. Only
+    /// the message's "extended" bit tells them apart: set for the numpad's Enter, and clear for the rest of the numpad.
+    /// </summary>
+    private static string? NumpadName(Keys key, bool extended) => (key, extended) switch
+    {
+        (Keys.Return, true) => "Keypad Enter",
+        (Keys.Insert, false) => "Keypad 0",
+        (Keys.End, false) => "Keypad 1",
+        (Keys.Down, false) => "Keypad 2",
+        (Keys.PageDown, false) => "Keypad 3",
+        (Keys.Left, false) => "Keypad 4",
+        (Keys.Clear, false) => "Keypad 5",
+        (Keys.Right, false) => "Keypad 6",
+        (Keys.Home, false) => "Keypad 7",
+        (Keys.Up, false) => "Keypad 8",
+        (Keys.PageUp, false) => "Keypad 9",
+        (Keys.Delete, false) => "Keypad .",
+        _ => null
+    };
 
     /// <summary>The SDL key name for a WinForms key, or null for one SDL has no stable name for.</summary>
     public static string? SdlName(Keys key, bool released = false)

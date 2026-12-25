@@ -117,6 +117,7 @@ On Apply the adapter's `ExportToRuntime` writes what the runtime actually reads:
 - **psxrecomp ports:** `PsxRecompInput.Write` writes `input.ini`: `[mapping]` from the default profile, and
   `[mapping.<guid>]` for a controller whose SDL GUID is known (`ControllerProfile.DeviceGuid`). Write `[mapping]` first,
   because the runtime starts a controller's own section from it. Set `OneDeadzone`: that runtime has one stick deadzone.
+  If the game comes with another deadzone than 10%, give it in `ControllerRuntimeFeatures.DefaultStick`.
 - **Any runtime:** `CompanionInputIni.WriteFile` writes `companion-input.ini`, a flat INI
   holding every profile, device key and seat. `runtime/companion_input.h` is a
   single-header C99 reader with no allocation, threads or launcher dependency.
