@@ -74,6 +74,7 @@ public static class OptionValidation
             if (option.Kind == OptionKind.Choice && (option.Choices is not { Count: > 0 } || option.Choices.Select(c => c.Value).Distinct(StringComparer.Ordinal).Count() != option.Choices.Count))
                 throw new ArgumentException($"Choices must be nonempty and unique: {option.Id}");
             if (option.KeyChords && option.Kind != OptionKind.Key) throw new ArgumentException($"Only a Key option can allow chords: {option.Id}");
+            if (option.Step is { } step && (option.Kind != OptionKind.Integer || step < 1)) throw new ArgumentException($"Only an Integer option can have a step, of 1 or more: {option.Id}");
             if (option.Picker is not null && option.Kind != OptionKind.Path) throw new ArgumentException($"Only a Path option can have a picker: {option.Id}");
             if (option.Picker?.Extensions is { } extensions && extensions.Any(extension => !Regex.IsMatch(extension ?? "", "^[a-z0-9]{1,10}\\z")))
                 throw new ArgumentException($"Picker extensions must be lowercase letters or digits without the dot: {option.Id}");

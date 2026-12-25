@@ -33,7 +33,7 @@ public sealed partial class LauncherForm
         else switch (option.Kind)
         {
             case OptionKind.Integer:
-                var number = new NumericUpDown { Minimum = option.Minimum ?? int.MinValue, Maximum = option.Maximum ?? int.MaxValue, BackColor = palette.Surface, ForeColor = palette.Text, BorderStyle = BorderStyle.FixedSingle };
+                var number = new NumericUpDown { Minimum = option.Minimum ?? int.MinValue, Maximum = option.Maximum ?? int.MaxValue, Increment = option.Step ?? 1, BackColor = palette.Surface, ForeColor = palette.Text, BorderStyle = BorderStyle.FixedSingle };
                 number.Value = Math.Clamp(value.GetInt32(), number.Minimum, number.Maximum);
                 number.ValueChanged += (_, _) => CommitOption(option, JsonSerializer.SerializeToElement((int)number.Value));
                 input = number;

@@ -194,6 +194,13 @@ static class KitTests
         controller.SelectProfile("second");
         Check(!controller.CanUndo, "switching profiles forgets the undo list");
 
+        // A number can move by more than one; the step belongs to numbers and must move them.
+        var stepped = new OptionDefinition("hp", "Game", "Enemy HP %", OptionKind.Integer, OptionValue.From(200), Minimum: 25, Maximum: 400) { Step = 25 };
+        void Define(OptionDefinition option) => OptionValidation.ValidateDefinition(new GameDefinition("steps", "Steps", "", new[] { option }), new[] { new ProfileDescriptor("a", "A", "a") });
+        Define(stepped);
+        Throws<ArgumentException>(() => Define(stepped with { Step = 0 }), "a step of nothing refused");
+        Throws<ArgumentException>(() => Define(new OptionDefinition("on", "Game", "On", OptionKind.Boolean, OptionValue.From(true)) { Step = 25 }), "a step on an option that is not a number refused");
+
         // Two-choice On/Off options render as switches; path options validate their picker.
         var choice = new OptionDefinition("vsync", "Display", "VSync", OptionKind.Choice, OptionValue.From("1"), Choices: new[] { new ChoiceItem("0", "Off"), new ChoiceItem("1", "On") });
         Check(choice.IsOnOffChoice(out var on, out var off) && on == "1" && off == "0", "an On/Off choice is recognised with its stored values");

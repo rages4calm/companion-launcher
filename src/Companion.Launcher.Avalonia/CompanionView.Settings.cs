@@ -45,7 +45,7 @@ public sealed partial class CompanionView
         }
         else if (option.Kind == OptionKind.Integer)
         {
-            var control = new NumericUpDown { Minimum = option.Minimum ?? int.MinValue, Maximum = option.Maximum ?? int.MaxValue, Value = value.GetInt32(), Increment = 1, FormatString = "0", HorizontalAlignment = HorizontalAlignment.Stretch };
+            var control = new NumericUpDown { Minimum = option.Minimum ?? int.MinValue, Maximum = option.Maximum ?? int.MaxValue, Value = value.GetInt32(), Increment = option.Step ?? 1, FormatString = "0", HorizontalAlignment = HorizontalAlignment.Stretch };
             control.ValueChanged += (_, _) =>
             {
                 if (control.Value is not { } number || decimal.Truncate(number) != number) ShowOptionError(option.Id, option.Label + ": enter a whole number.");
