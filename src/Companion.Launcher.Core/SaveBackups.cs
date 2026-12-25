@@ -30,15 +30,15 @@ public static class SaveBackups
             var manifest = new List<object>();
             using (var archive = ZipFile.Open(temporary, ZipArchiveMode.Create))
             {
-                foreach (var (root, info, relative) in files)
+                foreach (var (place, info, relative) in files)
                 {
-                    var entryName = $"{manifest.Count:000}/{relative.Replace('\\', '/')}";
+                    var entryName = $"{manifest.Count:000}/{(relative.Length == 0 ? info.Name : relative)}";
                     archive.CreateEntryFromFile(info.FullName, entryName, CompressionLevel.Optimal);
                     using var stream = info.OpenRead();
-                    manifest.Add(new { entry = entryName, source = info.FullName, sha256 = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant(), size = info.Length });
+                    manifest.Add(new { entry = entryName, source = info.FullName, place, path = relative, sha256 = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant(), size = info.Length });
                 }
                 using var writer = new StreamWriter(archive.CreateEntry(ManifestName).Open());
-                writer.Write(JsonSerializer.Serialize(new { schemaVersion = 1, automatic, created = (now ?? DateTimeOffset.Now).ToString("O"), files = manifest }));
+                writer.Write(JsonSerializer.Serialize(new { schemaVersion = 1, automatic, created = (now ?? DateTimeOffset.Now).ToString("O"), places = sources.Count, files = manifest }));
             }
             File.Move(temporary, target);
         }
@@ -68,7 +68,10 @@ public static class SaveBackups
         return result.OrderByDescending(entry => entry.Created).ToArray();
     }
 
-    /// <summary>Restores the files recorded in a backup to their original paths after snapshotting the current saves.</summary>
+    /// <summary>
+    /// Restores the files recorded in a backup after snapshotting the current saves. They go back to their original paths,
+    /// or, when the game was moved or the backup comes from another PC, to the same places in the current save locations.
+    /// </summary>
     public static SaveBackupEntry? Restore(SaveBackupEntry backup, IReadOnlyList<string> sources, string backupDirectory)
     {
         var allowedRoots = sources.Select(source => Path.GetFullPath(source)).ToArray();
@@ -78,8 +81,8 @@ public static class SaveBackups
         foreach (var file in document.RootElement.GetProperty("files").EnumerateArray())
         {
             var target = Path.GetFullPath(file.GetProperty("source").GetString()!);
-            if (!allowedRoots.Any(root => target == root || target.StartsWith(root.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
-                throw new InvalidDataException("This backup names a file outside the game's save locations.");
+            if (!allowedRoots.Any(root => target == root || Inside(target, root)))
+                target = MovedTarget(document.RootElement, file, allowedRoots) ?? throw new InvalidDataException("This backup names a file outside the game's save locations.");
             var entry = archive.GetEntry(file.GetProperty("entry").GetString()!) ?? throw new InvalidDataException("This backup is incomplete.");
             plan.Add((entry, target, file.GetProperty("sha256").GetString()!));
         }
@@ -97,6 +100,44 @@ public static class SaveBackups
             finally { if (File.Exists(temporary)) File.Delete(temporary); }
         }
         return safety;
+    }
+
+    private static bool Inside(string path, string root) =>
+        path.StartsWith(root.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Where a file recorded outside the current save locations belongs now, or null when the backup does not say or names
+    /// a path outside them. "place" is the save location it came from, "path" the file in it (empty: the location is a file).
+    /// </summary>
+    private static string? MovedTarget(JsonElement manifest, JsonElement file, string[] roots)
+    {
+        if (!file.TryGetProperty("place", out var place)) return OlderTarget(manifest, file, roots);
+        if (!place.TryGetInt32(out var index) || index < 0 || index >= roots.Length || !file.TryGetProperty("path", out var path) ||
+            !manifest.TryGetProperty("places", out var places) || places.GetInt32() != roots.Length) return null;
+        var root = roots[index];
+        var target = Path.GetFullPath(Path.Combine(root, path.GetString()!));
+        if (target == root) return Directory.Exists(root) ? null : root;
+        return Inside(target, root) && !File.Exists(root) ? target : null;
+    }
+
+    /// <summary>
+    /// Backups made up to 0.20.0 record only full paths. With one save folder that is enough: every file must come from
+    /// one old folder of the same name, which its path gives once the part in the entry name is taken off.
+    /// </summary>
+    private static string? OlderTarget(JsonElement manifest, JsonElement file, string[] roots)
+    {
+        static (string Folder, string Path)? Split(JsonElement file)
+        {
+            var source = file.GetProperty("source").GetString()!.Replace('\\', '/');
+            var entry = file.GetProperty("entry").GetString()!;
+            var path = entry[(entry.IndexOf('/') + 1)..];
+            return source.EndsWith("/" + path, StringComparison.Ordinal) ? (source[..^(path.Length + 1)], path) : null;
+        }
+        if (roots.Length != 1 || Split(file) is not { } old) return null;
+        if (!string.Equals(old.Folder[(old.Folder.LastIndexOf('/') + 1)..], Path.GetFileName(roots[0].TrimEnd(Path.DirectorySeparatorChar)), StringComparison.OrdinalIgnoreCase)) return null;
+        if (manifest.GetProperty("files").EnumerateArray().Any(other => Split(other)?.Folder != old.Folder)) return null;
+        var target = Path.GetFullPath(Path.Combine(roots[0], old.Path));
+        return Inside(target, roots[0]) ? target : null;
     }
 
     /// <summary>
@@ -141,16 +182,18 @@ public static class SaveBackups
         foreach (var old in List(directory).Where(entry => entry.Automatic && !entry.Name.StartsWith("imported-", StringComparison.Ordinal)).Skip(Math.Max(1, keep))) File.Delete(old.Path);
     }
 
-    private static List<(string Root, FileInfo Info, string Relative)> Collect(IReadOnlyList<string> sources)
+    /// <summary>Every save file, with the position of its save location in <paramref name="sources"/> and its path in it (empty when the location is the file).</summary>
+    private static List<(int Place, FileInfo Info, string Relative)> Collect(IReadOnlyList<string> sources)
     {
-        var files = new List<(string, FileInfo, string)>();
-        foreach (var source in sources.Select(Path.GetFullPath))
+        var files = new List<(int, FileInfo, string)>();
+        for (var place = 0; place < sources.Count; place++)
         {
-            if (File.Exists(source)) files.Add((source, new FileInfo(source), Path.GetFileName(source)));
+            var source = Path.GetFullPath(sources[place]);
+            if (File.Exists(source)) files.Add((place, new FileInfo(source), ""));
             else if (Directory.Exists(source))
                 foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
                     if (!file.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) && !file.EndsWith(".lock", StringComparison.OrdinalIgnoreCase))
-                        files.Add((source, new FileInfo(file), Path.GetRelativePath(source, file)));
+                        files.Add((place, new FileInfo(file), Path.GetRelativePath(source, file).Replace('\\', '/')));
         }
         return files;
     }

@@ -113,6 +113,7 @@ static class KitTests
         var hostileEntry = SaveBackups.List(backups).Single(entry => entry.Name == "hostile.zip");
         Throws<InvalidDataException>(() => SaveBackups.Restore(hostileEntry, new[] { saves }, backups), "backup cannot write outside the save roots");
         Check(!File.Exists(Path.Combine(root, "outside.txt")), "hostile restore wrote nothing");
+        MovedBackups(Path.Combine(root, "moved-backups"));
 
         // Presets and extensions: presets edit the draft only; extensions apply with options; RecompLauncher detection.
         var adapter = new FeatureAdapter(Path.Combine(root, "feature"));
@@ -648,6 +649,54 @@ static class KitTests
             Bindings = new Dictionary<string, List<string>>(configuration.DefaultProfile.Bindings) { ["snes.y"] = new() { "north" }, ["snes.x"] = new() { "west" } },
         };
         return configuration with { Profiles = new() { configuration.DefaultProfile, device }, Players = new() { new(1, "045e:028e:xbox-360-controller", device.Id) } };
+    }
+
+    /// <summary>A backup stays restorable when the game folder moves, or when it is carried to another PC.</summary>
+    static void MovedBackups(string root)
+    {
+        static void Put(string path, string text) { Directory.CreateDirectory(Path.GetDirectoryName(path)!); File.WriteAllText(path, text); }
+        var backups = Path.Combine(root, "backups");
+        string[] Places(string folder) => new[] { Path.Combine(root, folder, "replays"), Path.Combine(root, folder, "saves"), Path.Combine(root, folder, "options.sav") };
+        // The first place is still empty when the backup is made: the others must not be taken for it.
+        Put(Path.Combine(root, "old", "saves", "slot", "1.srm"), "first");
+        Put(Path.Combine(root, "old", "options.sav"), "fast text");
+        var backup = SaveBackups.Create(Places("old"), backups, automatic: false)!;
+        Directory.Move(Path.Combine(root, "old"), Path.Combine(root, "new"));
+        File.WriteAllText(Path.Combine(root, "new", "saves", "slot", "1.srm"), "second");
+        File.Delete(Path.Combine(root, "new", "options.sav"));
+        SaveBackups.Restore(backup, Places("new"), backups);
+        Check(File.ReadAllText(Path.Combine(root, "new", "saves", "slot", "1.srm")) == "first", "a backup made before the game folder moved restores into the new one");
+        Check(File.ReadAllText(Path.Combine(root, "new", "options.sav")) == "fast text", "a single save file goes back to its new place too");
+        Check(!Directory.Exists(Path.Combine(root, "old")) && !Directory.Exists(Path.Combine(root, "new", "replays")), "nothing is written to the old folder or to another save location");
+        Throws<InvalidDataException>(() => SaveBackups.Restore(backup, Places("new")[..2], backups), "a backup of other save locations refused");
+
+        // Backups made up to 0.20.0 hold only the full path; with one save folder, that is enough.
+        SaveBackupEntry Written(string name, object files, int? places = null)
+        {
+            using (var archive = ZipFile.Open(Path.Combine(backups, name), ZipArchiveMode.Create))
+            {
+                foreach (var entry in new[] { "000/slot/1.srm", "001/2.srm" })
+                    using (var writer = new StreamWriter(archive.CreateEntry(entry).Open())) writer.Write("older");
+                using var manifest = new StreamWriter(archive.CreateEntry("companion-save-manifest.json").Open());
+                manifest.Write(JsonSerializer.Serialize(new { schemaVersion = 1, automatic = false, created = "2026-01-01T00:00:00Z", places, files }));
+            }
+            return SaveBackups.List(backups).Single(entry => entry.Name == name);
+        }
+        var sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes("older"))).ToLowerInvariant();
+        var saves = Path.Combine(root, "new", "saves");
+        object Old(string entry, string source) => new { entry, source, sha256 = sha, size = 5 };
+        SaveBackups.Restore(Written("older.zip", new[] { Old("000/slot/1.srm", @"Q:\Games\Old\saves\slot\1.srm"), Old("001/2.srm", @"Q:\Games\Old\saves\2.srm") }), new[] { saves }, backups);
+        Check(File.ReadAllText(Path.Combine(saves, "slot", "1.srm")) == "older" && File.ReadAllText(Path.Combine(saves, "2.srm")) == "older", "an older backup restores into the moved game's save folder");
+        File.WriteAllText(Path.Combine(saves, "slot", "1.srm"), "kept");
+        Throws<InvalidDataException>(() => SaveBackups.Restore(Written("older-two.zip", new[] { Old("000/slot/1.srm", @"Q:\Games\Old\saves\slot\1.srm"), Old("001/2.srm", @"Q:\Games\Other\saves\2.srm") }), new[] { saves }, backups),
+            "an older backup of two folders refused: it does not say which is which");
+        Throws<InvalidDataException>(() => SaveBackups.Restore(Written("older-other.zip", new[] { Old("001/2.srm", @"Q:\Games\Old\screenshots\2.srm") }), new[] { saves }, backups), "an older backup of another folder refused");
+
+        // Whatever a backup names, only the save locations are written.
+        foreach (var (path, place) in new[] { ("../../escaped.srm", 0), (Path.Combine(root, "escaped.srm"), 0), ("", 0), ("2.srm", 1), ("2.srm", -1) })
+            Throws<InvalidDataException>(() => SaveBackups.Restore(Written(Guid.NewGuid().ToString("N") + ".zip",
+                new[] { new { entry = "001/2.srm", source = @"Q:\Games\Old\saves\2.srm", place, path, sha256 = sha, size = 5 } }, places: 1), new[] { saves }, backups), $"a backup naming '{path}' in place {place} refused");
+        Check(File.ReadAllText(Path.Combine(saves, "slot", "1.srm")) == "kept" && !Directory.EnumerateFiles(root, "escaped*", SearchOption.AllDirectories).Any(), "refused backups wrote nothing");
     }
 
     // ---------------------------------------------------------------- fixtures
