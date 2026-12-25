@@ -32,7 +32,8 @@ public static class SnesRecompGamepadMap
         PhysicalControl.LeftShoulder => shoulderAsLb ? "Lb" : "L1", PhysicalControl.RightShoulder => shoulderAsLb ? "Rb" : "R1",
         PhysicalControl.LeftTrigger => "L2", PhysicalControl.RightTrigger => "R2",
         PhysicalControl.DpadUp => "DpadUp", PhysicalControl.DpadDown => "DpadDown", PhysicalControl.DpadLeft => "DpadLeft", PhysicalControl.DpadRight => "DpadRight",
-        _ => throw new NotSupportedException($"The snesrecomp pad map has no name for {PhysicalControls.PositionName(control)}."),
+        // InvalidOperationException, so a shell shows it and keeps the saved binding, like every other refused change.
+        _ => throw new InvalidOperationException($"The snesrecomp pad map has no name for {PhysicalControls.PositionName(control)}. Choose a button, trigger or stick click."),
     };
 
     public static bool Supports(PhysicalControl control) => Names.ContainsValue(control);

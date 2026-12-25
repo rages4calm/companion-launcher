@@ -513,6 +513,20 @@ static class KitTests
         var custom = SnesRecompGamepadMap.Read("DpadUp, DpadDown, DpadLeft, DpadRight, Back, Start, A, B, Y, X, Lb, Rb", ids);
         Check(custom["snes.a"][0] == "south" && custom["snes.b"][0] == "east" && custom["snes.l"][0] == "left-shoulder", "existing Controls line imported (Lb read as L1)");
         Throws<FormatException>(() => SnesRecompGamepadMap.Read("A, B", ids), "short Controls line refused");
+        // A stick direction has no name there. The refusal must be one the shells show, not one that ends the launcher.
+        var stickRoot = Path.Combine(root, "stick-direction");
+        Directory.CreateDirectory(stickRoot);
+        var stickIni = Path.Combine(stickRoot, "config.ini");
+        File.WriteAllText(stickIni, "[GamepadMap]\nControls = " + SnesRecompGamepadMap.DefaultControls + "\n");
+        using (var stickSession = new ControllerSession(new ControllerGame(stickRoot, stickRoot, actions), new ProfileDescriptor("original", "Original", "original"), new SimulatedControllerBackend()))
+        {
+            var launcher = new LauncherController(new FeatureAdapter(Path.Combine(stickRoot, "data")));
+            launcher.AddExtension(stickSession);
+            var iniBefore = File.ReadAllText(stickIni);
+            stickSession.Assign("snes.up", new PadBinding(PhysicalControl.LeftStickUp), 0, ConflictPolicy.Replace);
+            Throws<InvalidOperationException>(() => launcher.CommitExtensions(), "a stick direction the runtime cannot name is refused");
+            Check(stickSession.Profile.BindingsFor("snes.up")[0].Control == PhysicalControl.DpadUp && !stickSession.HasChanges && File.ReadAllText(stickIni) == iniBefore, "the refused stick direction leaves the saved binding in place");
+        }
 
         // Diagrams: hit testing and fit are size independent (DPI robustness), fallback layouts keep a diagram.
         foreach (var diagram in ControllerDiagrams.All)
