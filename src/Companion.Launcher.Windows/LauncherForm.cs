@@ -918,10 +918,11 @@ public sealed partial class LauncherForm : Form
             Notify(failedExit is { } code ? $"The game closed unexpectedly (exit code {code})." + (DiagnosticsDirectory() is { } logs ? " Logs: " + logs : "")
                 : "Game closed. Your progress is ready to view.", failedExit is not null);
         }
-        RefreshActions();
+        // While a game runs nothing can be started, so its files are not looked at twice a second (0.20.4). They are when it ends.
+        RefreshActions(lookAtGame: runningGames.Count == 0);
     }
 
-    private void RefreshActions()
+    private void RefreshActions(bool lookAtGame = true)
     {
         var busy = setupCancellation is not null || updateOperation is not null;
         if (!busy) CommitExtensionsNow();
@@ -930,6 +931,8 @@ public sealed partial class LauncherForm : Form
         if (railCheckButton is not null) railCheckButton.Enabled = !busy;
         profiles.Enabled = !busy && runningGames.Count == 0;
         foreach (var entry in navigationButtons) entry.Value.Enabled = !busy;
+        if (updateInstallButton is not null) updateInstallButton.Enabled = CanInstallUpdate(out _);
+        if (!lookAtGame) return;
         try
         {
             var readiness = controller.GetReadiness();
@@ -952,7 +955,6 @@ public sealed partial class LauncherForm : Form
             if (resumeButton is not null) resumeButton.Enabled = false;
             if (readinessLabel is not null) { readinessLabel.Text = error.Message; readinessLabel.ForeColor = palette.Error; }
         }
-        if (updateInstallButton is not null) updateInstallButton.Enabled = CanInstallUpdate(out _);
         if (!busy) UpdateChecks();
     }
 

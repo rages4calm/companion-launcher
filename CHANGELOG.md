@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.21.2
+
+- The quicker start of 0.20.4 (below): save backups before Play, and a launcher that leaves the game's files alone while it runs.
+- **New:** `FileHasher.ComputeAsync` and `FileHashCache` take `kinds:` (`FileHashKinds`), so a game that compares only
+  SHA-1 does not wait for the others. All three are computed when it is not given. Hashes not asked for are empty.
+
 ## 0.21.1
 
 - The three fixes of 0.20.3 (below): save restores, numpad keys and damaged controller settings.
@@ -26,6 +32,18 @@ Asked for by the first PlayStation game (psxrecomp).
   the taskbar and never takes the focus.
 - **Tests:** made-up discs, cards and files; the check in both shells with a simulated controller. The Android
   package was started and used in one game, in LDPlayer; not on a phone.
+
+## 0.20.4
+
+A shorter wait after Play. Asked for by the Breath of Fire III port.
+- **Save backups before Play are quicker.** When no save changed (same names, sizes and times) since the newest automatic
+  backup, no new copy is made. Each file is read once instead of twice, and big files that are compressed already, like
+  most save states, are stored without packing them again. `SaveBackups.Create` returns the existing backup when it is
+  still current. The first Play after updating makes one more copy, because older backups do not record the times.
+- **Windows: the launcher leaves the game's files alone while a game runs.** It asked the adapter's `CheckReady` twice a
+  second; now it only looks whether the game is still running, and checks again when the game ends or the window is used.
+- **Fixed:** two save backups made in the same millisecond got the same name, and the second one failed. A restore makes a
+  backup first, so it could stop with an error.
 
 ## 0.20.3
 

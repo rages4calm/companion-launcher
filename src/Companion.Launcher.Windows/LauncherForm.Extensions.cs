@@ -136,6 +136,7 @@ public sealed partial class LauncherForm
 
     private void ReloadAfterExternalChange()
     {
+        if (runningGames.Count > 0) RefreshActions();   // the timer leaves the game's files alone while it runs
         if (runningGames.Count > 0 || setupCancellation is not null || updateOperation is not null || controller.HasChanges) return;
         var before = controller.Snapshot.Revision;
         try
