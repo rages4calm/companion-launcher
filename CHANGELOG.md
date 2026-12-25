@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.20.2
+
+Five fixes contributed by [g8x0](https://github.com/g8x0).
+- **Fixed:** save backups could not be restored after the game folder was moved, or on another PC. Nothing outside the
+  game's current save locations is written. Backups from 0.20.1 and earlier work too when the game has one save folder.
+- **Fixed:** `--play` (shortcuts, Steam, Big Picture) made no automatic save backup.
+- **Fixed:** picking a stick direction for a button closed the launcher in games that write snesrecomp's pad map. It is
+  now refused with a message. `SnesRecompGamepadMap.Name`, `Format` and `Write` throw `InvalidOperationException` for it.
+- **Fixed:** the comma key in a list of hotkeys moved every key after it. `KeyNames.JoinList` now refuses it.
+- **New:** `OptionDefinition.Step`, how far one press of an arrow or the D-pad moves a number (default 1).
+
 ## 0.20.1
 
 Both found by the Breath of Fire III port. Avalonia (Android, Linux, macOS) launchers only.
