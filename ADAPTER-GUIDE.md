@@ -603,7 +603,13 @@ public ControllerConfiguration? ImportExisting(ProfileDescriptor profile) { /* r
 public void ExportToRuntime(ProfileDescriptor profile, ControllerConfiguration configuration) { /* write it back + companion-input.ini */ }
 public IEnumerable<string> Sdl3SearchDirectories => new[] { InstallRoot };
 public ControllerRuntimeFeatures RuntimeFeatures => new(Vibration: false, StickShaping: true);
+public string? GamepadMappingsPath(ProfileDescriptor profile) => Path.Combine(DataRoot, Definition.Id, "controller-mappings.txt");   // only if the game loads it
 ```
+
+- `GamepadMappingsPath` (0.24.0) offers a guided setup for controllers SDL does not know. Return a path only when the game calls
+  `SDL_AddGamepadMappingsFromFile(path)` after `SDL_Init` and before it opens controllers. The file is absent until a
+  player finishes a setup, so a return value of -1 is normal. Give it its own file: do not point it at a
+  `gamecontrollerdb.txt` you ship, which an update would overwrite.
 
 - Declare only actions the runtime reads, and only `RuntimeFeatures` it implements.
   Settings the runtime would ignore are hidden.
@@ -703,7 +709,7 @@ What they add on top of 0.2.0, and where it lands now:
 - **Settings.** Lagoon's native INI editor maps onto `IniDocument` plus `NativeFileStore`.
   Its edition chooser, X68000 setup and save-copy tools stay game code, exposed as tools.
 
-A migration should bump the pins to 0.22.0 in a branch of that game, build against copied
+A migration should bump the pins to 0.24.0 in a branch of that game, build against copied
 fixtures, prove that settings, save and token paths are unchanged, and replace the released
 launcher only when the owner asks.
 

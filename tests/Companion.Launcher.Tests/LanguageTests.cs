@@ -58,6 +58,20 @@ static class LanguageTests
             Check(controller.Definition.Options[0].Label == "Sync" && UiText.Tr("Play") == "Play", "and back to English");
 
             // The file a translator fills in, then again after the game has gained a text.
+            // 0.24.0: a list the game adds to while the launcher runs (packs, hacks) is not frozen by the translation.
+            var packs = new List<ChoiceItem> { new("none", "Never") };
+            var growing = new LauncherController(new WordsAdapter(translated with { Options = new[] { new OptionDefinition("pack", "Music", "Pack", OptionKind.Choice, OptionValue.From("none"), Choices: packs) } }, Path.Combine(root, "growing")));
+            foreach (var code in new[] { "en", "pt-BR" })
+            {
+                UiLanguages.Use(code, growing.Definition);
+                var shown = growing.Definition.Options[0].Choices!;
+                packs.Add(new("pack-" + code, "Always"));
+                Check(shown.Count == packs.Count && shown[^1].Value == "pack-" + code && shown.Last().Label == (code == "en" ? "Always" : "Sempre"), $"a choice added later is listed, translated ({code})");
+                growing.SetOption("pack", OptionValue.From("pack-" + code));
+                growing.Apply();
+                Check(growing.Snapshot.Values["pack"].GetString() == "pack-" + code, $"and can be chosen and saved ({code})");
+            }
+            UiLanguages.Use("en", plain);
             var file = Path.Combine(root, "new", "pt-BR.json");
             var adapter = new WordsAdapter(translated, Path.Combine(root, "data"));
             Check(LanguageTemplate.Run(adapter, new[] { LanguageTemplate.Flag, "pt-BR", file }, TextWriter.Null) == 0, "the template is written");

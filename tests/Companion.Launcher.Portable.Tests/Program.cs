@@ -823,6 +823,48 @@ internal static class Program
         Settle(() => session.Layout.Id == ControllerLayouts.RawJoystick);
         Save("portable-controller-plain-joystick.png");
         raw.Buttons[3] = false;
+
+        // 0.24.0: a capture answers at its row, and ends when the game cannot read the control or nothing comes.
+        string? SaidAtRow() => window.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault(text => text.Name == "capture-note")?.Text;
+        var rawInput = backend.SetRaw("sim-raw", new RawJoystickState(new bool[16], new double[6], new int[1]));
+        var time = TimeSpan.Zero;
+        session.Clock = () => time;
+        Click("binding-capture:snes.y");
+        Settle(() => session.Capturing is not null && SaidAtRow()?.StartsWith("Press the controller button", StringComparison.Ordinal) == true);
+        rawInput.Buttons[15] = true;
+        Settle(() => session.Capturing is null && SaidAtRow()?.StartsWith("The game does not read that control", StringComparison.Ordinal) == true);
+        rawInput.Buttons[15] = false;
+        Click("binding-capture:snes.y");
+        Settle(() => session.Capturing is not null);
+        time += ControllerSession.CaptureLimit;
+        Settle(() => session.Capturing is null && SaidAtRow()?.StartsWith("No button was noticed", StringComparison.Ordinal) == true);
+        Check(!Has("setup.begin"), "a capture says at its row why it ended; no setup is offered when the game loads no mappings");
+
+        // 0.24.0: the guided setup, for a game that loads the mappings.
+        adapter.LoadsMappings = true;
+        session.SelectDevice("sim-raw");
+        Settle(() => Has("setup.begin") && Says("does not know this controller yet"));
+        Click("setup.begin");
+        Settle(() => Has("setup.prompt") && Says("Press the bottom face button"));
+        void Step() { time += TimeSpan.FromMilliseconds(200); session.Poll(); }
+        Step(); Step(); rawInput.Hats[0] = 0; rawInput.Buttons[15] = true; Step(); rawInput.Buttons[15] = false; Step();
+        Settle(() => session.Setup?.Current?.Target == "b" && Says("Press the right face button"));
+        Save("portable-controller-setup.png");
+        view.ShowLanguage("marked"); Pump();
+        for (var guard = 0; session.Setup is not null && guard < 30; guard++)
+        {
+            Settle(() => Has("setup.prompt"));
+            foreach (var text in window.GetVisualDescendants().OfType<TextBlock>().Where(text => text.IsEffectivelyVisible && text.Name is "setup.prompt" or "setup.count")) Check(text.Text!.Contains(UiText.MarkStart), "a setup question can be translated: " + text.Text);
+            Click("setup.skip");
+        }
+        view.ShowLanguage("en"); Pump();
+        Settle(() => session.SelectedDevice is { IsRawJoystick: false } && Has("setup.remove"));
+        Check(File.ReadAllText(adapter.GamepadMappingsPath(controller.Profile)!) == "03000000091200000070000000000000,Synthetic Plain Joystick,a:b15,platform:Simulated,\n", "the setup writes SDL's mapping line, with a button above 14");
+        Click("setup.remove");
+        Settle(() => session.NeedsSetup && !Has("setup.remove"));
+        adapter.LoadsMappings = false;
+        session.SelectDevice("sim-raw");
+        session.Mode = ControllerMode.Remap;
         session.SelectDevice("sim-1");
         backend.Disconnect("sim-raw");
         Settle(() => session.Devices.All(device => device.InstanceId != "sim-raw"));
@@ -1075,6 +1117,8 @@ sealed class KitAdapter : JsonGameAdapterBase, IRetroAchievementsGame, IControll
 
     public IReadOnlyList<InputActionDefinition> InputActions { get; } = SnesRecompGamepadMap.SnesActions();
     public string ControllerConfigurationPath(ProfileDescriptor profile) => Path.Combine(DataRoot, "controllers.json");
+    public bool LoadsMappings { get; set; }
+    public string? GamepadMappingsPath(ProfileDescriptor profile) => LoadsMappings ? Path.Combine(DataRoot, "controller-mappings.txt") : null;
     public ControllerConfiguration? ImportExisting(ProfileDescriptor profile) => null;
     public void ExportToRuntime(ProfileDescriptor profile, ControllerConfiguration configuration) =>
         CompanionInputIni.WriteFile(Path.Combine(ProfileDirectory(profile), "companion-input.ini"), configuration, InputActions);

@@ -56,8 +56,28 @@ public interface IControllerBackend : IDisposable
 }
 
 /// <summary>An in-memory controller set for automated tests and the synthetic demo. Never used for real hardware.</summary>
-public sealed class SimulatedControllerBackend : IControllerBackend
+public sealed class SimulatedControllerBackend : IControllerBackend, IGamepadMappingBackend
 {
+    private readonly Dictionary<string, (ControllerDeviceInfo Info, RawJoystickState State)> raws = new();
+    private readonly Dictionary<string, string> types = new();
+    /// <summary>The mapping lines last given to <see cref="UseMappings"/>.</summary>
+    public IReadOnlyList<string> Mappings { get; private set; } = Array.Empty<string>();
+    public string MappingPlatform => "Simulated";
+    /// <summary>Gives a connected device raw inputs, for the guided setup.</summary>
+    public RawJoystickState SetRaw(string instanceId, RawJoystickState state) { raws[instanceId] = (devices[instanceId].Info, state); return state; }
+    public RawJoystickState? Raw(string instanceId) => devices.ContainsKey(instanceId) && raws.TryGetValue(instanceId, out var raw) ? raw.State.Copy() : null;
+    /// <summary>As SDL does: a device with a mapping line is a gamepad, and without one it is what it was.</summary>
+    public void UseMappings(IReadOnlyList<string> lines)
+    {
+        Mappings = lines.ToArray();
+        foreach (var (id, device) in devices.ToArray())
+        {
+            var original = types.TryGetValue(id, out var type) ? type : types[id] = device.Info.BackendType;
+            var mapped = device.Info.Guid.Length == 32 && lines.Any(line => line.StartsWith(GamepadMappingFile.Split(device.Info.Guid).Id, StringComparison.OrdinalIgnoreCase));
+            devices[id] = (device.Info with { BackendType = mapped ? "STANDARD" : original }, device.State);
+        }
+    }
+
     private readonly Dictionary<string, (ControllerDeviceInfo Info, ControllerState State)> devices = new();
     public string Name => "Simulated controllers";
     public bool IsSimulated => true;
@@ -88,7 +108,7 @@ public sealed class SimulatedControllerBackend : IControllerBackend
 /// as the left stick, 2–3 as the right stick and 4–5 as the triggers, exactly as the game reads them, so bindings
 /// made on the page mean the same in game. They report <see cref="RawJoystickType"/> as their backend type.</para>
 /// </summary>
-public sealed unsafe class Sdl3ControllerBackend : IControllerBackend
+public sealed unsafe class Sdl3ControllerBackend : IControllerBackend, IGamepadMappingBackend
 {
     private const uint InitGamepad = 0x00002000;
     /// <summary>The backend type of a plain joystick (no SDL gamepad mapping); see <see cref="ControllerLayouts.RawJoystick"/>.</summary>
@@ -99,6 +119,10 @@ public sealed unsafe class Sdl3ControllerBackend : IControllerBackend
     private readonly Dictionary<uint, IntPtr> open = new();
     private readonly Dictionary<uint, IntPtr> joysticks = new();
     private readonly Dictionary<uint, ControllerDeviceInfo> info = new();
+    // A device that will not open (another program holds it) is asked again later: each try can take long.
+    private readonly Dictionary<uint, long> retryAt = new();
+    private const long RetryMilliseconds = 3000;
+    private IReadOnlyList<string> mappings = Array.Empty<string>();
     private bool initialized;
 
     public string Name => "SDL3";
@@ -156,6 +180,14 @@ public sealed unsafe class Sdl3ControllerBackend : IControllerBackend
     private delegate* unmanaged[Cdecl]<IntPtr, uint> joystickProperties;
     private delegate* unmanaged[Cdecl]<uint, Guid16> joystickGuidForId;
 
+    // Guided setup (0.24.0).
+    private delegate* unmanaged[Cdecl]<IntPtr, IntPtr> gamepadJoystick;
+    private delegate* unmanaged[Cdecl]<IntPtr, int, byte> joystickHat;
+    private delegate* unmanaged[Cdecl]<IntPtr, int, short*, byte> axisInitial;
+    private delegate* unmanaged[Cdecl]<byte*, int> addMapping;
+    private delegate* unmanaged[Cdecl]<byte> reloadMappings;
+    private delegate* unmanaged[Cdecl]<byte*> platform;
+
     [StructLayout(LayoutKind.Sequential)] private struct Guid16 { public fixed byte Data[16]; }
 
     private void Bind()
@@ -207,6 +239,12 @@ public sealed unsafe class Sdl3ControllerBackend : IControllerBackend
         joystickAxis = (delegate* unmanaged[Cdecl]<IntPtr, int, short>)F("SDL_GetJoystickAxis");
         joystickRumble = (delegate* unmanaged[Cdecl]<IntPtr, ushort, ushort, uint, byte>)F("SDL_RumbleJoystick");
         joystickProperties = (delegate* unmanaged[Cdecl]<IntPtr, uint>)F("SDL_GetJoystickProperties");
+        gamepadJoystick = (delegate* unmanaged[Cdecl]<IntPtr, IntPtr>)F("SDL_GetGamepadJoystick");
+        joystickHat = (delegate* unmanaged[Cdecl]<IntPtr, int, byte>)F("SDL_GetJoystickHat");
+        axisInitial = (delegate* unmanaged[Cdecl]<IntPtr, int, short*, byte>)F("SDL_GetJoystickAxisInitialState");
+        addMapping = (delegate* unmanaged[Cdecl]<byte*, int>)F("SDL_AddGamepadMapping");
+        reloadMappings = (delegate* unmanaged[Cdecl]<byte>)F("SDL_ReloadGamepadMappings");
+        platform = (delegate* unmanaged[Cdecl]<byte*>)F("SDL_GetPlatform");
         joystickGuidForId = (delegate* unmanaged[Cdecl]<uint, Guid16>)F("SDL_GetJoystickGUIDForID");
     }
 
@@ -235,17 +273,19 @@ public sealed unsafe class Sdl3ControllerBackend : IControllerBackend
         }
         foreach (var gone in open.Keys.Where(id => !present.Contains(id)).ToArray()) { closeGamepad(open[gone]); open.Remove(gone); info.Remove(gone); }
         foreach (var gone in joysticks.Keys.Where(id => !raw.Contains(id)).ToArray()) { closeJoystick(joysticks[gone]); joysticks.Remove(gone); info.Remove(gone); }
-        foreach (var id in present.Where(id => !open.ContainsKey(id)))
+        foreach (var gone in retryAt.Keys.Where(id => !present.Contains(id) && !raw.Contains(id)).ToArray()) retryAt.Remove(gone);
+        bool Due(uint id) => !retryAt.TryGetValue(id, out var at) || Environment.TickCount64 >= at;
+        foreach (var id in present.Where(id => !open.ContainsKey(id) && Due(id)))
         {
             var pad = openGamepad(id);
-            if (pad == IntPtr.Zero) continue;
+            if (pad == IntPtr.Zero) { retryAt[id] = Environment.TickCount64 + RetryMilliseconds; continue; }
             open[id] = pad;
             info[id] = Describe(id, pad);
         }
-        foreach (var id in raw.Where(id => !joysticks.ContainsKey(id)))
+        foreach (var id in raw.Where(id => !joysticks.ContainsKey(id) && Due(id)))
         {
             var joystick = openJoystick(id);
-            if (joystick == IntPtr.Zero) continue;
+            if (joystick == IntPtr.Zero) { retryAt[id] = Environment.TickCount64 + RetryMilliseconds; continue; }
             joysticks[id] = joystick;
             info[id] = DescribeJoystick(id, joystick);
         }
@@ -320,6 +360,38 @@ public sealed unsafe class Sdl3ControllerBackend : IControllerBackend
         return state;
     }
 
+    public string MappingPlatform => initialized ? Text(platform()) ?? "" : "";
+
+    public RawJoystickState? Raw(string instanceId)
+    {
+        if (!uint.TryParse(instanceId, out var id)) return null;
+        var joystick = joysticks.TryGetValue(id, out var plain) ? plain : open.TryGetValue(id, out var pad) ? gamepadJoystick(pad) : IntPtr.Zero;
+        if (joystick == IntPtr.Zero) return null;
+        var buttons = new bool[Math.Clamp(joystickButtons(joystick), 0, 256)];
+        var axes = new double[Math.Clamp(joystickAxes(joystick), 0, 64)];
+        var hats = new int[Math.Clamp(joystickHats(joystick), 0, 9)];
+        var seen = new bool[axes.Length];
+        for (var index = 0; index < buttons.Length; index++) buttons[index] = joystickButton(joystick, index) != 0;
+        for (var index = 0; index < axes.Length; index++)
+        {
+            short initial;
+            seen[index] = axisInitial(joystick, index, &initial) != 0;
+            axes[index] = Math.Clamp(joystickAxis(joystick, index) / 32767.0, -1, 1);
+        }
+        for (var index = 0; index < hats.Length; index++) hats[index] = joystickHat(joystick, index);
+        return new(buttons, axes, hats, seen);
+    }
+
+    public void UseMappings(IReadOnlyList<string> lines)
+    {
+        if (!initialized) return;
+        // Close first: an open device keeps the description made with its old mapping.
+        Suspend();
+        if (mappings.Any(line => !lines.Contains(line))) reloadMappings();
+        mappings = lines.ToArray();
+        foreach (var line in mappings) { var bytes = System.Text.Encoding.UTF8.GetBytes(line + "\0"); fixed (byte* text = bytes) addMapping(text); }
+    }
+
     public bool Rumble(string instanceId, double low, double high, int milliseconds)
     {
         if (!uint.TryParse(instanceId, out var id)) return false;
@@ -337,6 +409,7 @@ public sealed unsafe class Sdl3ControllerBackend : IControllerBackend
         open.Clear();
         joysticks.Clear();
         info.Clear();
+        retryAt.Clear();
     }
 
     private string Error() => Text(getError()) ?? "unknown error";

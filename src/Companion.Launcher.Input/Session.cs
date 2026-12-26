@@ -23,6 +23,12 @@ public interface IControllerAwareGame
     void ExportToRuntime(ProfileDescriptor profile, ControllerConfiguration configuration);
     /// <summary>Folders holding the game's SDL3 library, so the launcher identifies controllers exactly as the game does.</summary>
     IEnumerable<string> Sdl3SearchDirectories => Array.Empty<string>();
+    /// <summary>
+    /// The game's own list of controller mappings (0.24.0), which the game loads with <c>SDL_AddGamepadMappingsFromFile</c> before it
+    /// opens controllers. Return a path only when it does: the page then offers a guided setup for a controller SDL does not know
+    /// or knows wrongly, and writes the result here, one standard SDL mapping per line. Keep the file with the player's settings.
+    /// </summary>
+    string? GamepadMappingsPath(ProfileDescriptor profile) => null;
     /// <summary>Whether the runtime implements rumble/stick shaping/trigger settings. Unimplemented settings are hidden.</summary>
     ControllerRuntimeFeatures RuntimeFeatures => new();
 }
@@ -56,6 +62,7 @@ public sealed class ControllerSession : IUndoableExtension, IDisposable
         (saved, revision) = Load();
         savedJson = ControllerConfigurationJson.Serialize(saved);
         Draft = saved.DeepCopy();
+        LoadMappings();
     }
 
     public string Name => "controllers";
@@ -182,6 +189,8 @@ public sealed class ControllerSession : IUndoableExtension, IDisposable
     {
         profile = next;
         store = new ControllerConfigurationStore(game.ControllerConfigurationPath(next));
+        CancelSetup();
+        LoadMappings();
         Reload(force: true);
     }
 
@@ -203,7 +212,17 @@ public sealed class ControllerSession : IUndoableExtension, IDisposable
             if (next?.InstanceId != SelectedDeviceId) { SelectedDeviceId = next?.InstanceId; changed = true; }
         }
         State = SelectedDeviceId is null ? null : Backend.State(SelectedDeviceId);
-        if (Capturing is not null && State is not null) ProcessCapture(State);
+        if (Setup is not null)
+        {
+            State = null;   // its buttons mean nothing yet
+            if (SelectedDeviceId != setupDevice || Backend is not IGamepadMappingBackend mapper || mapper.Raw(setupDevice!) is not { } raw) { CancelSetup(); return; }
+            if (Setup.Update(raw, Clock())) SetupMoved();
+        }
+        else if (Capturing is not null && State is not null)
+        {
+            ProcessCapture(State);
+            if (Capturing is not null) CheckCaptureWait();
+        }
         if (changed) Changed?.Invoke();
     }
 
@@ -211,6 +230,7 @@ public sealed class ControllerSession : IUndoableExtension, IDisposable
     {
         SelectedDeviceId = Devices.Any(device => device.InstanceId == instanceId) ? instanceId : null;
         CancelCapture();
+        CancelSetup();
         Changed?.Invoke();
     }
 
@@ -231,6 +251,7 @@ public sealed class ControllerSession : IUndoableExtension, IDisposable
     {
         get
         {
+            if (Setup is not null) return ControllerLayouts.Get("generic");
             var chosen = Profile.Layout;
             if (chosen == "custom") return ControllerLayouts.Get(Profile.CustomDiagramLayout ?? "generic");
             if (chosen != ControllerLayouts.Automatic && ControllerLayouts.Exists(chosen)) return ControllerLayouts.Get(chosen);
@@ -247,7 +268,7 @@ public sealed class ControllerSession : IUndoableExtension, IDisposable
         get
         {
             var layout = Layout.Capabilities;
-            if (SelectedDevice?.Reported is not { } reported || Profile.Layout != ControllerLayouts.Automatic) return layout;
+            if (Setup is not null || SelectedDevice?.Reported is not { } reported || Profile.Layout != ControllerLayouts.Automatic) return layout;
             return new(layout.LeftStick && reported.LeftStick, layout.RightStick && reported.RightStick,
                 layout.AnalogTriggers && reported.AnalogTriggers, layout.DigitalTriggers,
                 layout.Guide && reported.Guide, layout.Misc1 && reported.Misc1, layout.Touchpad && reported.Touchpad, layout.Paddles && reported.Paddles, layout.StickPress && reported.StickPress,
@@ -342,6 +363,121 @@ public sealed class ControllerSession : IUndoableExtension, IDisposable
         Capturing = (actionId, slot);
         captureBaseline = Pressed.ToHashSet();
         captureHeld = null;
+        captureSince = Clock();
+        captureRaw = SelectedDevice is { IsRawJoystick: true } device ? (Backend as IGamepadMappingBackend)?.Raw(device.InstanceId) : null;
+        Changed?.Invoke();
+    }
+
+    /// <summary>How long a capture waits for a button before it gives up (0.24.0).</summary>
+    public static readonly TimeSpan CaptureLimit = TimeSpan.FromSeconds(12);
+    /// <summary>The time used by captures and the guided setup; tests replace it.</summary>
+    public Func<TimeSpan> Clock { get; set; } = () => TimeSpan.FromMilliseconds(Environment.TickCount64);
+    /// <summary>A capture ended without a button, with the reason for the player (0.24.0).</summary>
+    public event Action<string>? CaptureFailed;
+    private TimeSpan captureSince;
+    private RawJoystickState? captureRaw;
+
+    /// <summary>Ends a capture that cannot succeed: nothing pressed for a while, or a control the game does not read.</summary>
+    private void CheckCaptureWait()
+    {
+        string? problem = null;
+        if (captureRaw is { } before && (Backend as IGamepadMappingBackend)?.Raw(SelectedDeviceId!) is { } raw)
+        {
+            var unread = raw.Hats.Where((value, index) => value != 0 && index < before.Hats.Length && value != before.Hats[index]).Any()
+                || raw.Buttons.Where((down, index) => down && index >= Sdl3ControllerBackend.RawButtonsRead && index < before.Buttons.Length && !before.Buttons[index]).Any();
+            if (unread) problem = Tr("The game does not read that control on a plain joystick, so it cannot be used here.");
+        }
+        if (problem is null && captureHeld is null && Clock() - captureSince >= CaptureLimit) problem = Tr("No button was noticed, so nothing changed.");
+        if (problem is null) return;
+        if (CanSetUp) problem += " " + Tr("Set up this controller first: then all of its controls work.");
+        Capturing = null;
+        captureHeld = null;
+        CaptureFailed?.Invoke(problem);
+        Changed?.Invoke();
+    }
+
+    // ---------- guided setup of a controller SDL does not know (0.24.0) ----------
+
+    private string? MappingsPath => Backend is IGamepadMappingBackend && Backend.Available ? game.GamepadMappingsPath(profile) : null;
+    private string? setupDevice;
+
+    /// <summary>The guided setup while it runs, else null.</summary>
+    public GamepadSetup? Setup { get; private set; }
+    /// <summary>Whether the page can offer the setup: the game loads mappings, and the backend reads this controller's raw inputs.</summary>
+    public bool CanSetUp => MappingsPath is not null && SelectedDevice is { IsSteamVirtual: false, Guid.Length: 32 };
+    /// <summary>SDL does not know this controller: the game cannot use it as a gamepad until it is set up.</summary>
+    public bool NeedsSetup => CanSetUp && SelectedDevice!.IsRawJoystick;
+    /// <summary>This controller was set up here before.</summary>
+    public bool WasSetUp => CanSetUp && MappingsPath is { } path && ReadMappings(() => GamepadMappingFile.Has(path, SelectedDevice!.Guid, Mapper.MappingPlatform), false);
+    /// <summary>A setup finished or was removed, with a message for the player.</summary>
+    public event Action<string>? SetupEnded;
+    private IGamepadMappingBackend Mapper => (IGamepadMappingBackend)Backend!;
+
+    private static T ReadMappings<T>(Func<T> read, T otherwise)
+    {
+        try { return read(); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return otherwise; }
+    }
+
+    private void LoadMappings()
+    {
+        if (MappingsPath is { } path) Mapper.UseMappings(ReadMappings(() => GamepadMappingFile.Mappings(GamepadMappingFile.Read(path), Mapper.MappingPlatform), Array.Empty<string>()));
+    }
+
+    public void BeginSetup()
+    {
+        if (!CanSetUp) return;
+        CancelCapture();
+        Mode = ControllerMode.Test;
+        setupDevice = SelectedDeviceId;
+        Setup = new GamepadSetup(SelectedDevice!.Name);
+        Selected = Setup.Current!.Control;
+        State = null;
+        Changed?.Invoke();
+    }
+
+    public void SkipSetupStep() { if (Setup is null) return; Setup.Skip(); SetupMoved(); }
+    public void UndoSetupStep() { if (Setup is null) return; Setup.Back(); SetupMoved(); }
+
+    public void CancelSetup()
+    {
+        if (Setup is null) return;
+        Setup = null; setupDevice = null; Selected = null;
+        Changed?.Invoke();
+    }
+
+    /// <summary>Forgets the setup made here: SDL's own mapping, if it has one, counts again.</summary>
+    public void RemoveSetup()
+    {
+        if (!WasSetUp) return;
+        var device = SelectedDevice!;
+        try { GamepadMappingFile.Remove(MappingsPath!, device.Guid, Mapper.MappingPlatform); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { SetupEnded?.Invoke(TrF($"The setup could not be saved. {error.Message}")); Changed?.Invoke(); return; }
+        UseNewMappings(Tr("The setup of this controller was removed."));
+    }
+
+    private void SetupMoved()
+    {
+        if (Setup is not { } setup) return;
+        if (!setup.Finished) { Selected = setup.Current!.Control; Changed?.Invoke(); return; }
+        var device = SelectedDevice!;
+        Setup = null; setupDevice = null; Selected = null;
+        if (setup.Answers.Count == 0) { SetupEnded?.Invoke(Tr("Nothing was pressed, so nothing changed.")); Changed?.Invoke(); return; }
+        try
+        {
+            var platform = Mapper.MappingPlatform;
+            GamepadMappingFile.Set(MappingsPath!, device.Guid, platform, GamepadMappingFile.Compose(device.Guid, device.Name, platform, setup.Answers));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { SetupEnded?.Invoke(TrF($"The setup could not be saved. {error.Message}")); Changed?.Invoke(); return; }
+        UseNewMappings(Tr("Your controller is set up. Press its buttons to check them below."));
+    }
+
+    private void UseNewMappings(string message)
+    {
+        LoadMappings();
+        Devices = Backend!.Poll();
+        // Bindings made with the old meaning of the buttons would now be wrong: this controller starts from the defaults.
+        if (EditingDeviceProfile) Mutate(value => BindingEditor.RestoreAll(value, Actions) with { Layout = ControllerLayouts.Automatic, CustomDiagramLayout = null, Prompts = PromptStyle.Auto, Name = value.Name });
+        SetupEnded?.Invoke(message);
         Changed?.Invoke();
     }
 
@@ -354,7 +490,9 @@ public sealed class ControllerSession : IUndoableExtension, IDisposable
     {
         if (Capturing is not { } capture) return;
         var pressed = state.Pressed(Profile.Triggers).Where(control => Capabilities.Has(control)).ToHashSet();
-        captureBaseline.IntersectWith(pressed);
+        // A control that was down when the capture began counts again once it is clearly let go: an axis that rests half way and
+        // trembles around the threshold would otherwise answer by itself (0.24.0).
+        captureBaseline.RemoveWhere(control => Amount(state, control) < 0.25);
         var fresh = pressed.Except(captureBaseline).Where(control => !PhysicalControls.IsStickDirection(control) || !pressed.Contains(StickPress(control))).ToList();
         if (fresh.Count == 0) { if (captureHeld is not null) ReleaseCaptureModifier(); return; }
         var action = Actions.First(value => value.Id == capture.ActionId);
@@ -378,6 +516,16 @@ public sealed class ControllerSession : IUndoableExtension, IDisposable
         Captured?.Invoke(capture.ActionId, capture.Slot, new(held));
         Changed?.Invoke();
     }
+
+    private static double Amount(ControllerState state, PhysicalControl control) => control switch
+    {
+        PhysicalControl.LeftTrigger => state.LeftTrigger, PhysicalControl.RightTrigger => state.RightTrigger,
+        PhysicalControl.LeftStickUp => -state.LeftY, PhysicalControl.LeftStickDown => state.LeftY,
+        PhysicalControl.LeftStickLeft => -state.LeftX, PhysicalControl.LeftStickRight => state.LeftX,
+        PhysicalControl.RightStickUp => -state.RightY, PhysicalControl.RightStickDown => state.RightY,
+        PhysicalControl.RightStickLeft => -state.RightX, PhysicalControl.RightStickRight => state.RightX,
+        _ => state.IsPressed(control) ? 1 : 0,
+    };
 
     private static bool IsModifierCandidate(PhysicalControl control) => PhysicalControls.IsTrigger(control) || control is PhysicalControl.LeftShoulder or PhysicalControl.RightShoulder or PhysicalControl.Back or PhysicalControl.Guide;
     private static PhysicalControl StickPress(PhysicalControl direction) => PhysicalControls.StickOf(direction) == AnalogStick.Left ? PhysicalControl.LeftStickPress : PhysicalControl.RightStickPress;

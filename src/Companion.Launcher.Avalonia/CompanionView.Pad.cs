@@ -87,6 +87,8 @@ public sealed partial class CompanionView
     {
         if (padBackend is null) return Array.Empty<UiCommand>();
         if (!force && (busy || TopLevel.GetTopLevel(this) is Window { IsActive: false })) { navigator.Reset(); return Array.Empty<UiCommand>(); }
+        // The guided setup listens to every button of a controller whose buttons are not known yet.
+        if (controllerSession?.Setup is not null) { navigator.Reset(); promptBar.IsVisible = false; return Array.Empty<UiCommand>(); }
         List<(ControllerDeviceInfo, ControllerState)> pads;
         try
         {

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.24.0
+
+Controllers SDL does not know, reported by a player of the Breath of Fire III port. (0.23 and 0.25 are the PlayStation line.)
+- **A guided setup for a controller that is not recognised, or whose buttons are mixed up.** The Controller page asks for one
+  control at a time, finds the button, D-pad, stick or trigger that answers, and writes a standard SDL mapping line. D-pads
+  that are a hat or an axis, triggers that rest at either end, upside-down sticks and buttons above 14 all work.
+  A game opts in with `IControllerAwareGame.GamepadMappingsPath` and loads the file with `SDL_AddGamepadMappingsFromFile`.
+- **Fixed: "Press…" could wait for ever.** On a plain joystick the D-pad, buttons above 14 and extra axes were never noticed.
+  A press on the D-pad or a high button now ends the wait and says why, and after 12 seconds without a button it ends by itself.
+- **What to press, and what came of it, is now said at the row that was clicked**, not only at the top of the page. The button
+  there turns into Cancel.
+- **Fixed:** an axis that rests half way and trembles answered "Press…" by itself.
+- **Fixed:** a plain joystick with an axis resting at one end moved through the pages without stopping.
+- A controller that will not open is tried again every three seconds, not thirty times a second.
+- **Fixed:** in a game with its own translation, choices added while the launcher runs (packs, hacks) were not listed and could
+  not be chosen.
+
 ## 0.22.0
 
 The launcher in the player's language. Asked for by a player of the Breath of Fire III port. (0.21 is the PlayStation line.)

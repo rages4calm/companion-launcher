@@ -3,7 +3,7 @@
     <TargetFramework>net8.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>0.22.0</Version>
+    <Version>0.24.0</Version>
     <PackageId>Companion.Launcher.Music</PackageId>
     <Authors>Carl Prewitt Jr.</Authors>
     <Description>MSU-1 music packs for Companion launchers: import a ZIP or folder whatever its files are called, check it against the game's track list, and list known packs by their download pages. Playback stays in the game.</Description>

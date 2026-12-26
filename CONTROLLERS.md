@@ -80,7 +80,10 @@ Nothing in the data tells them apart, so the kit does not guess:
   - The drawing scales uniformly, so hit regions stay aligned at any window size or DPI.
   - The binding list beside it stays in sync.
 - **Capture.** Press a button, or hold a modifier then another button for a chord. Esc
-  cancels.
+  cancels, and so does the row's own button. It ends after 12 seconds without a press, and at once when a hat or
+  button is one the game does not read on a plain joystick; the reason is shown at the row.
+- **Guided setup (0.24.0)**, only for a game that loads mappings (`GamepadMappingsPath`). It is offered first for a
+  controller SDL does not know, and as "Buttons mixed up?" for the others. See below.
 - **Conflicts** ask: Swap (the other action takes the old button), Replace (the other action
   loses it) or Cancel.
 - **Analog settings:** inner/outer deadzone and sensitivity per stick, axis inversion, stick
@@ -137,6 +140,15 @@ test, which keeps the two sides in step.
   above 14, axes above 5 and hats are not read by the game; the page names them when a joystick has any. Hot-plug
   works as for gamepads. The player can still pick another layout for its labels. Tested with an SDL virtual
   joystick that SDL does not map as a gamepad (`COMPANION_TEST_SDL3=<folder with SDL3>` runs it; CI skips it).
+- **Guided setup (0.24.0).** For a game that plays controllers only through SDL's gamepad API, a controller without a
+  mapping does nothing. The setup asks for up to 21 controls in turn, skipping the ones the joystick cannot have, and reads
+  the raw joystick (`IGamepadMappingBackend`): an answer counts when the control is let go, measured against where it
+  rests. The result is one line in SDL's own format, the format of `gamecontrollerdb.txt`:
+  `GUID,name,a:b2,dpup:h0.1,lefttrigger:a4,leftx:a0,…,crc:xxxx,platform:Windows,`. The GUID has its checksum bytes set to
+  zero and carries them as `crc:`, as SDL expects. Lines for other controllers and platforms, and comments, are kept. The
+  launcher uses the file at once, and that controller's bindings start from the defaults, since the old ones meant
+  other buttons. "Remove its setup" takes the line out. Android's own input has no raw joysticks, so it is not offered there.
+  Tested with an SDL virtual joystick, up to SDL reading the written file; not with a real unknown controller.
 - **Simulated** (`SimulatedControllerBackend`) is for tests and `--smoke-test` only. The
   page labels it *SIMULATED CONTROLLERS*.
 - **Android** (0.14.0, `AndroidControllers` in `Companion.Launcher.Android`) reads controllers

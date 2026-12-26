@@ -219,7 +219,8 @@ internal static class Program
             Directory.CreateDirectory(folder);
             var backend = new SimulatedControllerBackend();
             backend.Connect(new ControllerDeviceInfo("sim-1", "Synthetic Controller", 0x28de, 0x1142, "0300fa675e0400008e02000014017801", "XBOX360", "usb", Rumble: true));
-            using var form = new LauncherForm(new LauncherController(games[game](folder)), null, backend)
+            var adapter = games[game](folder);
+            using var form = new LauncherForm(new LauncherController(adapter), null, backend)
             { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-32000, -32000), SteamIsRunning = () => true };
             form.UseMusicOutput(new TestPcmOutput());
             form.Show();
@@ -228,6 +229,37 @@ internal static class Program
             {
                 form.Size = size;
                 form.PollPad(TimeSpan.FromSeconds(1));   // the footer then shares its room with the controller prompts
+                if (form.ControllerSession is { } input && adapter is KitProbeAdapter probe)
+                {
+                    // 0.24.0: a controller to set up, every question of the setup, and a capture that found nothing.
+                    probe.LoadsMappings = true;
+                    backend.Connect(new ControllerDeviceInfo("sim-raw", "Synthetic", 0x1209, 0x7000, "03000000091200000070000000000000", Sdl3ControllerBackend.RawJoystickType));
+                    backend.SetRaw("sim-raw", new RawJoystickState(new bool[16], new double[6], new int[1]));
+                    form.Navigate("controller");
+                    input.Poll();
+                    input.SelectDevice("sim-raw");
+                    void Look(string where)
+                    {
+                        Application.DoEvents(); form.PerformLayout(); Application.DoEvents();
+                        pages++;
+                        foreach (var problem in language == "marked" ? Unmarked(form) : CutText(form)) cut.Add($"{(int)(scale * 100)}% {where} at {size.Width}x{size.Height}: {problem}");
+                    }
+                    Look("controller to set up");
+                    if (language == "pt-BR" && scale == 1f && size == form.Size) Capture(form, Path.Combine(output, "pt-BR-setup-offer.png"));
+                    input.BeginSetup();
+                    for (var step = 0; input.Setup is not null; step++)
+                    {
+                        Look("setup " + input.Setup.Current!.Target);
+                        if (step == 4 && language == "pt-BR" && size == form.Size) Capture(form, Path.Combine(output, $"pt-BR-setup-{(int)(scale * 100)}.png"));
+                        input.SkipSetupStep();
+                    }
+                    Look("after the setup");
+                    input.SelectDevice("sim-1");
+                    backend.Disconnect("sim-raw");
+                    input.Poll();
+                    Application.DoEvents();
+                    probe.LoadsMappings = false;
+                }
                 foreach (var link in Descendants(form).OfType<RailButton>().ToList())
                 {
                     link.PerformClick();
@@ -1184,6 +1216,53 @@ internal static class Program
             "The plain joystick is not labelled by raw number, or the unread controls are not named.");
         Capture(form, Path.Combine(output, "controller-plain-joystick.png"));
         raw.Buttons[3] = false;
+
+        // 0.24.0: remapping it with a control the game does not read says so at once, next to the row, instead of waiting for ever.
+        Label? Said() => Descendants(form).OfType<Label>().FirstOrDefault(label => label.Name == "capture-note");
+        Button Named(string name) => Descendants(form).OfType<Button>().Single(button => button.Name == name);
+        bool Shown(string name) => Descendants(form).OfType<Control>().Any(control => control.Name == name && control.Visible);
+        var rawInput = backend.SetRaw("sim-raw", new RawJoystickState(new bool[16], new double[6], new int[1]));
+        var time = TimeSpan.Zero;
+        session.Clock = () => time;
+        Descendants(form).OfType<RadioButton>().Single(button => button.Name == "controller.mode.remap").Checked = true;
+        PumpUntil(() => Named("binding-capture:snes.y").Enabled, "Remap mode did not enable editing for the plain joystick.");
+        Named("binding-capture:snes.y").PerformClick();
+        PumpUntil(() => session.Capturing is not null && Said()?.Text.StartsWith("Press the controller button", StringComparison.Ordinal) == true && Named("binding-capture:snes.y").Text == "Cancel", "The waiting capture is not shown at its row.");
+        rawInput.Hats[0] = 1;
+        PumpUntil(() => session.Capturing is null && Said()?.Text.StartsWith("The game does not read that control", StringComparison.Ordinal) == true, "A hat left the capture waiting.");
+        rawInput.Hats[0] = 0;
+        Named("binding-capture:snes.y").PerformClick();
+        PumpUntil(() => session.Capturing is not null, "Capture did not start again.");
+        time += ControllerSession.CaptureLimit;
+        PumpUntil(() => session.Capturing is null && Said()?.Text.StartsWith("No button was noticed", StringComparison.Ordinal) == true, "The capture has no time limit.");
+        Require(!Shown("setup.begin"), "The setup is offered although the game loads no mappings.");
+
+        // The guided setup, for a game that loads the mappings.
+        adapter.LoadsMappings = true;
+        session.SelectDevice("sim-raw");
+        PumpUntil(() => Shown("setup.begin") && VisibleStatus(form, "does not know this controller yet"), "The setup is not offered.");
+        Capture(form, Path.Combine(output, "controller-setup-offer.png"));
+        Named("setup.begin").PerformClick();
+        PumpUntil(() => Shown("setup.prompt"), "The setup did not start.");
+        Require(!Named("setup.back").Enabled && form.PollPad(TimeSpan.FromSeconds(500)).Count == 0, "The setup starts with a previous question, or the controller moves the page.");
+        void Step() { time += TimeSpan.FromMilliseconds(200); session.Poll(); }
+        void Press(int button) { Step(); Step(); rawInput.Buttons[button] = true; Step(); rawInput.Buttons[button] = false; Step(); Application.DoEvents(); }
+        Press(2);
+        PumpUntil(() => session.Setup?.Current?.Target == "b" && Named("setup.back").Enabled, "The first button was not taken.");
+        Press(2);
+        PumpUntil(() => VisibleStatus(form, "That one is already"), "Using one button twice is not explained.");
+        Capture(form, Path.Combine(output, "controller-setup.png"));
+        Press(1);
+        PumpUntil(() => session.Setup?.Current?.Target == "x", "The second button was not taken.");
+        while (session.Setup is not null) { Named("setup.skip").PerformClick(); Application.DoEvents(); }
+        PumpUntil(() => session.SelectedDevice is { IsRawJoystick: false } && VisibleStatus(form, "Your controller is set up") && Shown("setup.remove"), "The finished setup is not used.");
+        var written = File.ReadAllText(adapter.GamepadMappingsPath(controller.Profile)!);
+        Require(written == "03000000091200000070000000000000,Synthetic Plain Joystick,a:b2,b:b1,platform:Simulated,\n", "The mapping file is wrong: " + written);
+        Named("setup.remove").PerformClick();
+        PumpUntil(() => session.NeedsSetup && !Shown("setup.remove"), "Removing the setup did not bring the plain joystick back.");
+        adapter.LoadsMappings = false;
+        results.Add(new { name = "controller-guided-setup", passed = true, simulated = true });
+        raw.Buttons[3] = false;
         session.SelectDevice("sim-1");
         backend.Disconnect("sim-raw");
         PumpUntil(() => session.Devices.All(device => device.InstanceId != "sim-raw"), "The unplugged plain joystick stayed listed.");
@@ -1510,6 +1589,8 @@ internal sealed class KitProbeAdapter : ProbeAdapter, IRetroAchievementsGame, IC
 
     public IReadOnlyList<InputActionDefinition> InputActions { get; } = SnesRecompGamepadMap.SnesActions();
     public string ControllerConfigurationPath(ProfileDescriptor profile) => Path.Combine(DataRoot, "controllers.json");
+    public bool LoadsMappings { get; set; }
+    public string? GamepadMappingsPath(ProfileDescriptor profile) => LoadsMappings ? Path.Combine(DataRoot, "controller-mappings.txt") : null;
     public ControllerConfiguration? ImportExisting(ProfileDescriptor profile)
     {
         var (document, _) = new NativeFileStore(Path.Combine(ProfileDirectory(profile), "config.ini")).ReadIni();
