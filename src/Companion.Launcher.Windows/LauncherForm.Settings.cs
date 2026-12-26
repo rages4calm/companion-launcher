@@ -54,9 +54,9 @@ public sealed partial class LauncherForm
             case OptionKind.Path:
                 var path = TypedText(option, value.GetString() ?? "");
                 named = path;
-                var browse = palette.Button("Browse…", () => Browse(option, path), width: 112);
+                var browse = palette.Button(Tr("Browse…"), () => Browse(option, path), width: 112);
                 browse.Name = "browse:" + option.Id;
-                browse.AccessibleName = "Browse for " + option.Label;
+                browse.AccessibleName = TrF($"Browse for {option.Label}");
                 browse.Dock = DockStyle.Right;
                 browse.Margin = Padding.Empty;
                 browse.Height = Px(34);
@@ -175,12 +175,12 @@ public sealed partial class LauncherForm
             card.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Px(150)));
             card.RowStyles.Add(new RowStyle(SizeType.Absolute, Px(26)));
             card.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            var name = palette.Label("Choose " + LowerFirst(option.Label), 12, palette.Accent);
+            var name = palette.Label(TrF($"Choose {LowerFirst(option.Label)}"), 12, palette.Accent);
             name.Font = LauncherPalette.Font(12, FontStyle.Bold);
             name.Margin = Padding.Empty;
             card.Controls.Add(name, 0, 0);
             optionErrors.TryGetValue(option.Id, out var refused);
-            var detail = palette.Label(refused ?? (value.Length > 0 ? value : option.Help), 10, refused is null ? palette.Muted : palette.Error);
+            var detail = palette.Label(refused ?? (value.Length > 0 ? option.Choices?.FirstOrDefault(choice => choice.Value == value)?.Label ?? value : option.Help), 10, refused is null ? palette.Muted : palette.Error);
             detail.Name = "option-error:" + option.Id;
             detail.AutoSize = false;
             detail.AutoEllipsis = true;
@@ -190,18 +190,18 @@ public sealed partial class LauncherForm
             Button action;
             if (option.Kind == OptionKind.Path)
             {
-                action = palette.Button("Browse…", () =>
+                action = palette.Button(Tr("Browse…"), () =>
                 {
                     if (PickFor(option, value) is not { } chosen) return;
                     CommitOption(option, JsonSerializer.SerializeToElement(chosen));
                     if (IsHandleCreated) BeginInvoke(RebuildPage); else RebuildPage();
                 }, primary: true, width: 140);
                 action.Name = "play.browse:" + option.Id;
-                action.AccessibleName = "Browse for " + option.Label;
+                action.AccessibleName = TrF($"Browse for {option.Label}");
             }
             else
             {
-                action = palette.Button("Open " + option.Section, () => ShowPage("section:" + option.Section), width: 140);
+                action = palette.Button(TrF($"Open {GameText(option.Section)}"), () => ShowPage("section:" + option.Section), width: 140);
                 action.Name = "play.open:" + option.Id;
             }
             card.ColumnStyles[1].Width = Math.Max(Px(150), action.Width + Px(12));   // a long page name keeps its whole word
@@ -218,10 +218,10 @@ public sealed partial class LauncherForm
 
     internal static string FileFilterFor(PathPicker? picker)
     {
-        if (picker?.Extensions is not { Count: > 0 } extensions) return "All files (*.*)|*.*";
+        if (picker?.Extensions is not { Count: > 0 } extensions) return Tr("All files") + " (*.*)|*.*";
         var patterns = string.Join(";", extensions.Select(extension => "*." + extension));
-        var name = string.IsNullOrWhiteSpace(picker.FilterName) ? "Supported files" : picker.FilterName;
-        return $"{name} ({patterns})|{patterns}|All files (*.*)|*.*";
+        var name = string.IsNullOrWhiteSpace(picker.FilterName) ? Tr("Supported files") : picker.FilterName;
+        return $"{name} ({patterns})|{patterns}|{Tr("All files")} (*.*)|*.*";
     }
 
     /// <summary>Saves a typed path or text that is still waiting for Enter or focus loss.</summary>
@@ -243,14 +243,14 @@ public sealed partial class LauncherForm
             controller.Commit(option.Id, value);
             optionErrors.Remove(option.Id);
             ShowOptionError(option.Id, null);
-            Notify("Saved: " + option.Label + ".");
+            Notify(TrF($"Saved: {option.Label}."));
             RefreshAvailability();
             languageShown?.Invoke();
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or JsonException)
         {
             optionErrors[option.Id] = error.Message;
-            Notify(option.Label + " was not changed: " + error.Message, true);
+            Notify(TrF($"{option.Label} was not changed: {error.Message}"), true);
             // Rebuild after this event finishes: the control that raised it is replaced, showing the saved value and the message.
             if (IsHandleCreated) BeginInvoke(RebuildPage); else RebuildPage();
         }
@@ -284,8 +284,8 @@ public sealed partial class LauncherForm
         try { controller.CommitExtensions(); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException) { failure = error; }
         finally { quietEdit = quiet; committingExtensions = false; }
-        if (failure is null) { if (status.ForeColor != palette.Error || currentPage == "controller") Notify("Saved: controller settings."); return; }
-        controllerNote = "That change was not saved: " + failure.Message;
+        if (failure is null) { if (status.ForeColor != palette.Error || currentPage == "controller") Notify(Tr("Saved: controller settings.")); return; }
+        controllerNote = TrF($"That change was not saved: {failure.Message}");
         controllerNoteError = true;
         Notify(controllerNote, true);
         ScheduleControllerRebuild();
@@ -300,11 +300,11 @@ public sealed partial class LauncherForm
             controller.Undo();
             optionErrors.Clear();
             RebuildPage();
-            Notify("Undone: " + what + ".");
+            Notify(TrF($"Undone: {what}."));
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
         {
-            Notify("Could not undo " + what + ": " + error.Message, true);
+            Notify(TrF($"Could not undo {what}: {error.Message}"), true);
         }
         RefreshActions();
     }
@@ -312,9 +312,9 @@ public sealed partial class LauncherForm
     private void ApplyPresetNow(OptionPreset preset)
     {
         FlushPendingEdit();
-        try { controller.CommitPreset(preset.Id); optionErrors.Clear(); ShowPage("play"); Notify(preset.Title + " is on. Undo last change takes it back."); }
+        try { controller.CommitPreset(preset.Id); optionErrors.Clear(); ShowPage("play"); Notify(TrF($"{GameText(preset.Title)} is on. Undo last change takes it back.")); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
-        { Notify(preset.Title + " was not applied: " + error.Message, true); }
+        { Notify(TrF($"{GameText(preset.Title)} was not applied: {error.Message}"), true); }
         RefreshActions();
     }
 
@@ -350,22 +350,23 @@ public sealed partial class LauncherForm
             Name = "rail.footer", Dock = DockStyle.Bottom, FlowDirection = FlowDirection.TopDown, WrapContents = false,
             AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, BackColor = palette.Rail, Padding = Pad(22, 8, 14, 16)
         };
-        var version = palette.Label("Version " + LauncherVersion(controller.Adapter), 10, palette.Muted);
+        var version = palette.Label("", 10, palette.Muted);
+        Live(() => version.Text = TrF($"Version {LauncherVersion(controller.Adapter)}"));
         version.Name = "launcher.version";
         version.MaximumSize = new Size(Px(172), 0);
         footer.Controls.Add(version);
         if (updates is not null)
         {
-            var check = palette.Button("Check for updates", () =>
+            var check = palette.Button(Tr("Check for updates"), () =>
             {
                 ShowPage("updates");
                 if (updateOperation is null && updateInstalled is null && !updates.ManagedByRecompLauncher) StartOnUi(CheckUpdatesAsync);
             }, width: 172);
             check.Name = "rail.check-updates";
-            check.AccessibleName = "Check for updates";
             check.Height = Px(40);
             check.Font = LauncherPalette.Font(10, FontStyle.Bold);
             check.Margin = Pad(0, 2, 0, 0);
+            Live(() => { palette.Relabel(check, Tr("Check for updates"), 172); check.AccessibleName = check.Text; });
             footer.Controls.Add(check);
             railCheckButton = check;
         }
@@ -389,6 +390,15 @@ internal sealed class OnOffSwitch : CheckBox
         Cursor = Cursors.Hand;
         Font = LauncherPalette.Font(11, FontStyle.Bold);
         AccessibleRole = AccessibleRole.CheckButton;
+        FitWords();
+    }
+
+    /// <summary>Wide enough for "On" and "Off" in the language in use.</summary>
+    internal void FitWords()
+    {
+        int Of(string word) => TextRenderer.MeasureText(word, Font, Size.Empty, TextFormatFlags.NoPrefix).Width;
+        Width = Math.Max(Px(120), Px(64) + Math.Max(Of(Tr("On")), Of(Tr("Off"))));
+        Invalidate();
     }
 
     protected override void OnCheckedChanged(EventArgs e)
@@ -409,7 +419,7 @@ internal sealed class OnOffSwitch : CheckBox
         var knob = new Rectangle(Checked ? track.Right - Px(23) : track.Left + Px(3), track.Top + Px(3), Px(20), Px(20));
         using (var brush = new SolidBrush(Checked ? palette.Rail : palette.Text)) g.FillEllipse(brush, knob);
         g.SmoothingMode = SmoothingMode.None;
-        TextRenderer.DrawText(g, Checked ? "On" : "Off", Font, new Rectangle(track.Right + Px(10), 0, Width - track.Right - Px(10), Height),
+        TextRenderer.DrawText(g, Checked ? Tr("On") : Tr("Off"), Font, new Rectangle(track.Right + Px(10), 0, Width - track.Right - Px(10), Height),
             !Enabled ? palette.Muted : Checked ? palette.Text : palette.Muted, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
         if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g, new Rectangle(0, 0, Math.Min(Width, track.Right + Px(46)), Height));
     }

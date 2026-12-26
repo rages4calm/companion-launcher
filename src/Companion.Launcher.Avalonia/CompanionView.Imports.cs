@@ -24,7 +24,7 @@ public abstract record PickedItem(string Name, string? LocalPath) : IDisposable
 
     static async IAsyncEnumerable<PickedFolderFile> FilesOf(IStorageFolder folder, string prefix, int depth)
     {
-        if (depth > 8) throw new PickedImportException("That folder is nested too deeply to copy.");
+        if (depth > 8) throw new PickedImportException(Tr("That folder is nested too deeply to copy."));
         await foreach (var item in folder.GetItemsAsync())
         {
             var relative = prefix.Length == 0 ? item.Name : prefix + "/" + item.Name;
@@ -78,7 +78,7 @@ public sealed partial class CompanionView
     async Task<Picked?> ResolvePickedAsync(PickedItem item)
     {
         if (item.LocalPath is { } local && (File.Exists(local) || Directory.Exists(local))) return new(local, false);
-        Notify("Copying " + item.Name + " into the launcher…");
+        Notify(TrF($"Copying {item.Name} into the launcher…"));
         try
         {
             var path = item switch
@@ -87,12 +87,12 @@ public sealed partial class CompanionView
                 PickedFolder folder => await PickedImports.ImportFolderAsync(folder.Files(), folder.Name, ImportDirectory),
                 _ => null,
             };
-            if (path is null) { Notify("That item cannot be used here.", true); return null; }
-            Notify("Copied " + item.Name + ".");
+            if (path is null) { Notify(Tr("That item cannot be used here."), true); return null; }
+            Notify(TrF($"Copied {item.Name}."));
             return new(path, true);
         }
         catch (PickedImportException error) { Notify(error.Message, true); return null; }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException) { Notify("Copying " + item.Name + " failed: " + error.Message, true); return null; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException) { Notify(TrF($"Copying {item.Name} failed: {error.Message}"), true); return null; }
     }
 
     /// <summary>Removes a one-time copy (music pack source, patch source) after it was used.</summary>
@@ -129,8 +129,8 @@ public sealed partial class CompanionView
     {
         SaveBackupEntry? backup;
         try { backup = SaveBackups.Create(saves.SaveSources(controller.Profile), saves.BackupDirectory(controller.Profile), automatic: false); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException) { Notify("The backup failed: " + error.Message, true); return; }
-        if (backup is null) { Notify("There are no save files yet."); Navigate("saves"); return; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException) { Notify(TrF($"The backup failed: {error.Message}"), true); return; }
+        if (backup is null) { Notify(Tr("There are no save files yet.")); Navigate("saves"); return; }
         await SaveCopyAsync(backup);
         Navigate("saves");
     }
@@ -144,13 +144,13 @@ public sealed partial class CompanionView
         else
         {
             var storage = TopLevel.GetTopLevel(this)?.StorageProvider;
-            if (storage is null || !storage.CanSave) { Notify("This device cannot save files elsewhere. The backup is in " + backup.Path); return; }
+            if (storage is null || !storage.CanSave) { Notify(TrF($"This device cannot save files elsewhere. The backup is in {backup.Path}")); return; }
             // The suggested name goes without ".zip": the save dialog adds the extension itself (Android's added it a
             // second time: "...-1259.zip.zip").
             file = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
             {
-                Title = "Save a copy of your saves", SuggestedFileName = Path.GetFileNameWithoutExtension(name), DefaultExtension = "zip",
-                FileTypeChoices = new[] { new FilePickerFileType("ZIP archives") { Patterns = new[] { "*.zip" } } },
+                Title = Tr("Save a copy of your saves"), SuggestedFileName = Path.GetFileNameWithoutExtension(name), DefaultExtension = "zip",
+                FileTypeChoices = new[] { new FilePickerFileType(Tr("ZIP archives")) { Patterns = new[] { "*.zip" } } },
             });
             target = file is null ? null : new PickedSaveTarget(file.Name, file.OpenWriteAsync);
         }
@@ -163,9 +163,9 @@ public sealed partial class CompanionView
                 if (output.CanSeek) output.SetLength(0);
                 await input.CopyToAsync(output);
             }
-            Notify("Saved a copy as " + target.Name + ". Keep it somewhere safe: uninstalling the game removes its own saves.");
+            Notify(TrF($"Saved a copy as {target.Name}. Keep it somewhere safe: uninstalling the game removes its own saves."));
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException) { Notify("Saving the copy failed: " + error.Message, true); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException) { Notify(TrF($"Saving the copy failed: {error.Message}"), true); }
         finally { file?.Dispose(); }
     }
 
@@ -177,11 +177,11 @@ public sealed partial class CompanionView
         else
         {
             var storage = TopLevel.GetTopLevel(this)?.StorageProvider;
-            if (storage is null) { Notify("This device has no file picker."); return; }
+            if (storage is null) { Notify(Tr("This device has no file picker.")); return; }
             var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
             {
-                Title = "Choose a saves backup (.zip)", AllowMultiple = false,
-                FileTypeFilter = new[] { new FilePickerFileType("ZIP archives") { Patterns = new[] { "*.zip" } }, FilePickerFileTypes.All },
+                Title = Tr("Choose a saves backup (.zip)"), AllowMultiple = false,
+                FileTypeFilter = new[] { new FilePickerFileType(Tr("ZIP archives")) { Patterns = new[] { "*.zip" } }, FilePickerFileTypes.All },
             });
             item = PickedItem.From(files.FirstOrDefault());
         }
@@ -191,7 +191,7 @@ public sealed partial class CompanionView
         try
         {
             var entry = SaveBackups.Import(picked.Path, saves.BackupDirectory(controller.Profile));
-            Notify($"Added the backup from {entry.Created.LocalDateTime:g}. Choose Restore on it to bring those saves back.");
+            Notify(TrF($"Added the backup from {entry.Created.LocalDateTime:g}. Choose Restore on it to bring those saves back."));
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException) { Notify(error.Message, true); }
         finally { DiscardCopy(picked); item.Dispose(); }

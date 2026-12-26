@@ -23,7 +23,7 @@ public static class SaveBackups
     {
         var files = Collect(sources);
         if (files.Count == 0) return null;
-        if (files.Sum(file => file.Info.Length) > MaximumTotalBytes) throw new IOException("The save files are too large to back up automatically.");
+        if (files.Sum(file => file.Info.Length) > MaximumTotalBytes) throw new IOException(Tr("The save files are too large to back up automatically."));
         if (automatic && Unchanged(files, sources.Count, backupDirectory) is { } same) return same;
         Directory.CreateDirectory(backupDirectory);
         var (created, target) = FreeName(backupDirectory, automatic ? "auto-" : "manual-", now ?? DateTimeOffset.Now);
@@ -148,20 +148,20 @@ public static class SaveBackups
     {
         var allowedRoots = sources.Select(source => Path.GetFullPath(source)).ToArray();
         using var archive = ZipFile.OpenRead(backup.Path);
-        using var document = JsonDocument.Parse(archive.GetEntry(ManifestName)?.Open() ?? throw new InvalidDataException("This backup has no manifest."));
+        using var document = JsonDocument.Parse(archive.GetEntry(ManifestName)?.Open() ?? throw new InvalidDataException(Tr("This backup has no manifest.")));
         var plan = new List<(ZipArchiveEntry Entry, string Target, string Sha)>();
         foreach (var file in document.RootElement.GetProperty("files").EnumerateArray())
         {
             var target = Path.GetFullPath(file.GetProperty("source").GetString()!);
             if (!allowedRoots.Any(root => target == root || Inside(target, root)))
-                target = MovedTarget(document.RootElement, file, allowedRoots) ?? throw new InvalidDataException("This backup names a file outside the game's save locations.");
-            var entry = archive.GetEntry(file.GetProperty("entry").GetString()!) ?? throw new InvalidDataException("This backup is incomplete.");
+                target = MovedTarget(document.RootElement, file, allowedRoots) ?? throw new InvalidDataException(Tr("This backup names a file outside the game's save locations."));
+            var entry = archive.GetEntry(file.GetProperty("entry").GetString()!) ?? throw new InvalidDataException(Tr("This backup is incomplete."));
             plan.Add((entry, target, file.GetProperty("sha256").GetString()!));
         }
         foreach (var (entry, _, sha) in plan)
         {
             using var stream = entry.Open();
-            if (Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant() != sha) throw new InvalidDataException("This backup is damaged; nothing was restored.");
+            if (Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant() != sha) throw new InvalidDataException(Tr("This backup is damaged; nothing was restored."));
         }
         var safety = Create(sources, backupDirectory, automatic: false);
         var replaced = new List<(string Target, string? Old)>();
@@ -241,23 +241,23 @@ public static class SaveBackups
     /// </summary>
     public static SaveBackupEntry Import(string zipPath, string backupDirectory, DateTimeOffset? now = null)
     {
-        if (new FileInfo(zipPath).Length > MaximumTotalBytes) throw new InvalidDataException("That file is too large to be a save backup.");
+        if (new FileInfo(zipPath).Length > MaximumTotalBytes) throw new InvalidDataException(Tr("That file is too large to be a save backup."));
         try
         {
             using var archive = ZipFile.OpenRead(zipPath);
-            using var document = JsonDocument.Parse(archive.GetEntry(ManifestName)?.Open() ?? throw new InvalidDataException("That file is not a save backup from this launcher."));
+            using var document = JsonDocument.Parse(archive.GetEntry(ManifestName)?.Open() ?? throw new InvalidDataException(Tr("That file is not a save backup from this launcher.")));
             DateTimeOffset.Parse(document.RootElement.GetProperty("created").GetString()!);
             document.RootElement.GetProperty("automatic").GetBoolean();
             foreach (var file in document.RootElement.GetProperty("files").EnumerateArray())
             {
-                var entry = archive.GetEntry(file.GetProperty("entry").GetString()!) ?? throw new InvalidDataException("That save backup is incomplete.");
+                var entry = archive.GetEntry(file.GetProperty("entry").GetString()!) ?? throw new InvalidDataException(Tr("That save backup is incomplete."));
                 using var stream = entry.Open();
                 if (Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant() != file.GetProperty("sha256").GetString())
-                    throw new InvalidDataException("That save backup is damaged.");
+                    throw new InvalidDataException(Tr("That save backup is damaged."));
             }
         }
         catch (Exception error) when (error is JsonException or KeyNotFoundException or FormatException or InvalidOperationException)
-        { throw new InvalidDataException("That file is not a save backup from this launcher.", error); }
+        { throw new InvalidDataException(Tr("That file is not a save backup from this launcher."), error); }
         Directory.CreateDirectory(backupDirectory);
         var (_, target) = FreeName(backupDirectory, "imported-", now ?? DateTimeOffset.Now);
         var name = Path.GetFileName(target);

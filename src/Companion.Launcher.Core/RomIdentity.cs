@@ -28,13 +28,13 @@ public static class RomIdentity
     public static RomIdentityResult Compute(string path, CopierHeaderRule rule = CopierHeaderRule.None, long maximumBytes = DefaultMaximumBytes)
     {
         path = LauncherPaths.ResolveUserPath(path);
-        if (Directory.Exists(path)) throw new InvalidDataException("This is a folder. Open it and choose the ROM file inside.");
+        if (Directory.Exists(path)) throw new InvalidDataException(Tr("This is a folder. Open it and choose the ROM file inside."));
         var info = new FileInfo(path);
-        if (!info.Exists) throw new FileNotFoundException("The ROM file was not found.", path);
-        if (info.Length == 0) throw new InvalidDataException("The ROM file is empty.");
-        if (info.Length > maximumBytes) throw new InvalidDataException("The file is too large to be a ROM for this game.");
+        if (!info.Exists) throw new FileNotFoundException(Tr("The ROM file was not found."), path);
+        if (info.Length == 0) throw new InvalidDataException(Tr("The ROM file is empty."));
+        if (info.Length > maximumBytes) throw new InvalidDataException(Tr("The file is too large to be a ROM for this game."));
         var bytes = File.ReadAllBytes(path);
-        if (ArchiveKind(bytes) is { } archive) throw new InvalidDataException($"This is a {archive} archive. Extract the ROM first and choose the extracted file.");
+        if (ArchiveKind(bytes) is { } archive) throw new InvalidDataException(TrF($"This is a {archive} archive. Extract the ROM first and choose the extracted file."));
         var header = HeaderLength(bytes, rule);
         var data = bytes.AsSpan(header);
         return new(path, bytes.Length, header, data.Length, Crc32(data).ToString("x8"),
@@ -49,8 +49,7 @@ public static class RomIdentity
         var match = expected.FirstOrDefault(value => string.Equals(value.Sha256, identity.Sha256, StringComparison.OrdinalIgnoreCase) &&
             (value.DataSize is null || value.DataSize == identity.DataSize));
         if (match is null)
-            throw new InvalidDataException($"This ROM does not match {string.Join(" or ", expected.Select(value => value.Title))}. " +
-                $"Its SHA-256 is {identity.Sha256}. Use a clean, unpatched dump.");
+            throw new InvalidDataException(TrF($"This ROM does not match {string.Join(" or ", expected.Select(value => value.Title))}. Its SHA-256 is {identity.Sha256}. Use a clean, unpatched dump."));
         return (identity, match);
     }
 

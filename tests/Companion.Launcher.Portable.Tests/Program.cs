@@ -21,21 +21,79 @@ using System.Security.Cryptography;
 
 internal static class Program
 {
+    /// <summary>
+    /// 0.22.0: every page in Portuguese and in "marked", where a text that did not come through Tr or GameText stands out;
+    /// the picker in the sidebar and, on a narrow window, on the Play page.
+    /// </summary>
+    static int LanguageTests(string output)
+    {
+        var checks = 0;
+        void Check(bool condition, string name) { if (!condition) throw new Exception("FAIL: " + name); checks++; }
+        var found = new List<string>();
+        var games = new IGameAdapter[]
+        {
+            new KitAdapter(Path.Combine(output, "language-kit")), new ProbeAdapter(Path.Combine(output, "language-probe")),
+            new CreditsAdapter(Path.Combine(output, "language-credits")), new JukeboxAdapter(Path.Combine(output, "language-jukebox")),
+        };
+        foreach (var game in games)
+        {
+            var view = new CompanionView(new LauncherController(game), new DesktopLaunchService(), null, new SimulatedControllerBackend());
+            var window = new Window { Width = 1120, Height = 800, Content = view };
+            window.Show(); Pump();
+            string[] fixedNames = [game.Definition.Title, "C O M P A N I O N", string.Join("\u2009", "COMPANION".ToCharArray()), "English", "Português (Brasil)", "Line up", "Line down", "Page up", "Page down", "Position",   // the scroll bars' own
+                .. Enumerable.Range(1, 40).SelectMany(n => new[] { "Artist_" + n, "Song " + n })];
+            view.ShowLanguage("marked"); Pump();
+            foreach (var page in view.PageIds)
+            {
+                view.Navigate(page); Pump();
+                foreach (var text in window.GetVisualDescendants().OfType<TextBlock>().Where(text => text.IsEffectivelyVisible && !text.GetVisualAncestors().OfType<TextBox>().Any()).Select(text => text.Text ?? "")
+                    .Concat(window.GetVisualDescendants().OfType<Control>().Where(control => control.IsEffectivelyVisible).Select(control => Avalonia.Automation.AutomationProperties.GetName(control) ?? "")))
+                    if (text.Any(char.IsLetter) && !text.Contains(UiText.MarkStart) && !fixedNames.Contains(text)) found.Add($"{game.Definition.Title} / {page}: \"{text}\"");
+            }
+            view.Navigate("play");
+            view.ShowLanguage("en"); Pump();
+            if (game is KitAdapter)
+            {
+                ComboBox Picker(string name) => window.GetVisualDescendants().OfType<ComboBox>().Single(control => control.Name == name);
+                string Link() => (string)window.GetVisualDescendants().OfType<Button>().Single(control => control.Name == "nav:play").Content!;
+                Check(Link() == "Play" && Picker("rail.language").ItemCount == 2, "English is there to go back to");
+                Picker("rail.language").SelectedIndex = 1; Pump();
+                Check(Link() == "Jogar" && UiText.Code == "pt-BR", "the sidebar's picker changes the language at once");
+                foreach (var page in view.PageIds)
+                {
+                    view.Navigate(page); Pump();
+                    using var image = window.CaptureRenderedFrame()!;
+                    image.Save(Path.Combine(output, "pt-BR-" + page.Replace(':', '-') + ".png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+                }
+                window.Width = 390; view.Navigate("play"); Pump();
+                Check(Picker("play.language").IsEffectivelyVisible && Picker("play.language").SelectedIndex == 1, "a narrow window has the picker on the Play page");
+                using (var image = window.CaptureRenderedFrame()!) image.Save(Path.Combine(output, "pt-BR-phone.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+                Picker("play.language").SelectedIndex = 0; Pump();
+                Check(UiText.Code == "en" && Picker("play.language").SelectedIndex == 0 && Picker("play.language").IsEffectivelyVisible, "and it changes the language too");
+            }
+            window.Close(); view.Shutdown();
+        }
+        if (found.Count > 0) throw new Exception($"FAIL: {found.Distinct().Count()} texts cannot be translated:\n" + string.Join("\n", found.Distinct().Take(80)));
+        return checks + 1;
+    }
+
     [STAThread]
     static int Main(string[] args)
     {
         AppBuilder.Configure<ProbeApp>().UseSkia().WithInterFont().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
-        var output = Path.GetFullPath(args.Length == 2 && args[0] == "--output" ? args[1] : Path.Combine("build", "portable-smoke", Guid.NewGuid().ToString("N")));
+        var output = Path.GetFullPath(args.Length >= 2 && args[0] == "--output" ? args[1] : Path.Combine("build", "portable-smoke", Guid.NewGuid().ToString("N")));
         if (Directory.Exists(output)) throw new IOException("Use a fresh output directory.");
         Environment.SetEnvironmentVariable(CompanionView.SilentVariable, "1");   // never play sounds on the machine running the tests
         CompanionView.ReduceMotion = true;   // headless time does not run transitions; capture the settled stage
         Directory.CreateDirectory(output);
+        var languageChecks = LanguageTests(output);
+        if (args.Contains("--language-only")) { Console.WriteLine($"Language checks passed: {languageChecks}"); return 0; }
         var adapter = new ProbeAdapter(Path.Combine(output, "data"));
         var controller = new LauncherController(adapter);
         var view = new CompanionView(controller, new DesktopLaunchService());
         var window = new Window { Width = 1120, Height = 800, Content = view };
         window.Show(); Pump();
-        var checks = 0;
+        var checks = languageChecks;
         void Check(bool condition, string name) { if (!condition) throw new Exception("FAIL: " + name); checks++; }
         T Control<T>(string name) where T : Avalonia.Controls.Control => window.GetVisualDescendants().OfType<T>().Single(control => control.Name == name);
         void Click(string name) { Control<Button>(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump(); }

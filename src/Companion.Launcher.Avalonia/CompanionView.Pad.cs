@@ -119,7 +119,7 @@ public sealed partial class CompanionView
             item.Children.Add(new TextBlock { Text = prompt.Action, FontSize = 13, Foreground = muted, VerticalAlignment = VerticalAlignment.Center });
             promptBar.Children.Add(item);
         }
-        AutomationProperties.SetName(promptBar, "Controller: " + string.Join(", ", prompts.Select(prompt => prompt.Glyph + " " + prompt.Action)));
+        AutomationProperties.SetName(promptBar, TrF($"Controller: {string.Join(", ", prompts.Select(prompt => prompt.Glyph + " " + prompt.Action))}"));
     }
 
     Border PromptKey(ControllerPrompt prompt, string label)
@@ -186,6 +186,7 @@ public sealed partial class CompanionView
         var bestScore = double.MaxValue;
         foreach (var candidate in Focusables())
         {
+            if (direction is UiCommand.Up or UiCommand.Down && InRail(candidate) != InRail(from)) continue;   // up and down stay in their column
             if (candidate == from || Box(candidate) is not { } box) continue;
             double along, across;
             switch (direction)
@@ -297,8 +298,8 @@ public sealed partial class CompanionView
     Control? SoundSwitch(string block)
     {
         if (!sounds.Available) return null;
-        var toggle = new ToggleSwitch { Name = block + ".sounds-switch", IsChecked = preferences.Sounds, OnContent = "Sounds on", OffContent = "Sounds off" };
-        AutomationProperties.SetName(toggle, "Interface sounds");
+        var toggle = new ToggleSwitch { Name = block + ".sounds-switch", IsChecked = preferences.Sounds };
+        Live(() => { toggle.OnContent = Tr("Sounds on"); toggle.OffContent = Tr("Sounds off"); AutomationProperties.SetName(toggle, Tr("Interface sounds")); });
         toggle.IsCheckedChanged += (_, _) =>
         {
             var on = toggle.IsChecked == true;

@@ -62,6 +62,7 @@ public sealed partial class LauncherForm : Form
     public LauncherForm(LauncherController controller, UpdateService? updateService, IControllerBackend? controllerBackend)
     {
         this.controller = controller ?? throw new ArgumentNullException(nameof(controller));
+        StartLanguage();
         uiContext = new FormSynchronizationContext(this);
         InitializeExtensions(controllerBackend);
         if (updateService is not null) updates = updateService;
@@ -114,27 +115,30 @@ public sealed partial class LauncherForm : Form
         companion.Margin = Pad(23, 0, 0, 8);
         navigation.Controls.Add(companion);
         navigation.Controls.Add(new Panel { Width = Px(170), Height = Px(22), Margin = Padding.Empty });
-        AddNavigation("play", "Play");
-        foreach (var section in sections) AddNavigation("section:" + section, section);
-        if (controllerSession is not null) AddNavigation("controller", "Controller");
-        if (retro is not null) AddNavigation("retroachievements", "RetroAchievements");
-        if (controller.Adapter is Companion.Launcher.Music.IMusicPackGame) AddNavigation("music", "Music");
-        if (JukeboxGame is not null) AddNavigation("jukebox", "Jukebox");
-        if (controller.Adapter is Companion.Launcher.Languages.ILanguageGame) AddNavigation("language", "Language");
-        if (controller.Definition.HasAchievements) AddNavigation("achievements", "Achievements");
-        if (controller.Adapter is IGameSaves) AddNavigation("saves", "Saves");
-        if (controller.Adapter is IGameTools gameTools && LauncherToolLayout.ForToolsPage(gameTools, sections).Count > 0) AddNavigation("tools", "Tools");
-        if (controller.Definition.HasSetup) AddNavigation("setup", "Game setup");
+        AddNavigation("play", () => Tr("Play"));
+        foreach (var section in sections) AddNavigation("section:" + section, () => GameText(section));
+        if (controllerSession is not null) AddNavigation("controller", () => Tr("Controller"));
+        if (retro is not null) AddNavigation("retroachievements", () => Tr("RetroAchievements"));
+        if (controller.Adapter is Companion.Launcher.Music.IMusicPackGame) AddNavigation("music", () => Tr("Music"));
+        if (JukeboxGame is not null) AddNavigation("jukebox", () => Tr("Jukebox"));
+        if (controller.Adapter is Companion.Launcher.Languages.ILanguageGame) AddNavigation("language", () => Tr("Language"));
+        if (controller.Definition.HasAchievements) AddNavigation("achievements", () => Tr("Achievements"));
+        if (controller.Adapter is IGameSaves) AddNavigation("saves", () => Tr("Saves"));
+        if (controller.Adapter is IGameTools gameTools && LauncherToolLayout.ForToolsPage(gameTools, sections).Count > 0) AddNavigation("tools", () => Tr("Tools"));
+        if (controller.Definition.HasSetup) AddNavigation("setup", () => Tr("Game setup"));
         try { library = controller.ReadLibrary(); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException) { library = Array.Empty<LibraryDocument>(); }
-        if (library.Count > 0) AddNavigation("library", "Manual & extras");
-        if (updates is not null) AddNavigation("updates", "Updates");
-        if (controller.Adapter is IGameCredits) AddNavigation("credits", "Credits");
-        // The sidebar is as wide as its longest page name needs, within reason (0.20.6).
-        var railWidth = Math.Clamp(navigationButtons.Values.Max(RailButton.WidthFor), Px(218), Px(300));
-        layout.ColumnStyles[0].Width = railWidth;
-        foreach (var link in navigationButtons.Values) link.Width = railWidth;
-        brand.MaximumSize = new Size(railWidth - Px(218 - 174), 0);
+        if (library.Count > 0) AddNavigation("library", () => Tr("Manual & extras"));
+        if (updates is not null) AddNavigation("updates", UpdatesTitle);
+        if (controller.Adapter is IGameCredits) AddNavigation("credits", () => Tr("Credits"));
+        Live(() =>
+        {
+            // The sidebar is as wide as its longest page name needs, within reason (0.20.6).
+            var railWidth = Math.Clamp(navigationButtons.Values.Max(RailButton.WidthFor), Px(218), Px(300));
+            layout.ColumnStyles[0].Width = railWidth;
+            foreach (var link in navigationButtons.Values) link.Width = railWidth;
+            brand.MaximumSize = new Size(railWidth - Px(218 - 174), 0);
+        });
 
         var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Padding = Pad(32, 20, 28, 8), BackColor = palette.Background };
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 60));
@@ -142,7 +146,8 @@ public sealed partial class LauncherForm : Form
         header.RowStyles.Add(new RowStyle(SizeType.Absolute, Px(23)));
         header.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.Controls.Add(header, 1, 0);
-        var label = palette.Label("YOUR GAME", 9, palette.Muted);
+        var label = palette.Label("", 9, palette.Muted);
+        Live(() => label.Text = Tr("YOUR GAME"));
         label.Margin = Padding.Empty;
         header.Controls.Add(label, 0, 0);
         headerTitle = label;
@@ -153,15 +158,21 @@ public sealed partial class LauncherForm : Form
         gameTitle.Dock = DockStyle.Fill;
         gameTitle.AutoEllipsis = true;
         header.Controls.Add(gameTitle, 0, 1);
-        var profileLabel = palette.Label("PROFILE", 9, palette.Muted);
+        var profileLabel = palette.Label("", 9, palette.Muted);
+        Live(() => profileLabel.Text = Tr("PROFILE"));
         profileLabel.Margin = Pad(16, 0, 0, 0);
         header.Controls.Add(profileLabel, 1, 0);
         ConfigureChoice(profiles);
         profiles.Dock = DockStyle.Top;
         profiles.Margin = Pad(16, 0, 0, 0);
-        profiles.AccessibleName = "Game profile";
-        foreach (var profile in controller.Profiles) profiles.Items.Add(new ProfileItem(profile));
-        SynchronizeProfile();
+        Live(() =>
+        {
+            profiles.AccessibleName = Tr("Game profile");
+            syncingProfile = true;
+            profiles.Items.Clear();
+            foreach (var profile in controller.Profiles) profiles.Items.Add(new ProfileItem(profile));
+            SynchronizeProfile();
+        });
         profiles.SelectedIndexChanged += ProfileChanged;
         header.Controls.Add(profiles, 1, 1);
 
@@ -199,19 +210,21 @@ public sealed partial class LauncherForm : Form
         statusCell.Controls.Add(promptStrip);
         footer.Controls.Add(statusCell, 0, 0);
         // Changes save the moment they are made; this takes the last one back.
-        undoButton = palette.Button("Undo last change", UndoLastChange, width: 194);
+        undoButton = palette.Button(Tr("Undo last change"), UndoLastChange, width: 194);
         undoButton.Name = "undo";
+        Live(() => palette.Relabel(undoButton, Tr("Undo last change"), 194));
         footer.Controls.Add(undoButton, 1, 0);
         layout.Controls.Add(footer, 1, 2);
 
         InitializePad(controllerBackend);
+        if (rail.Controls["rail.footer"] is { } languageFooter) languageFooter.Controls.Add(BuildLanguagePicker());
         if (BuildSoundSwitch() is { } soundSwitch && rail.Controls["rail.footer"] is { } railFooter)
         {
             railFooter.Controls.Add(soundSwitch);
             railFooter.Controls.SetChildIndex(soundSwitch, 0);
         }
         ShowPage("play");
-        Notify("Changes save as soon as you make them.");
+        Notify(Tr("Changes save as soon as you make them."));
         gameTimer.Tick += (_, _) => RefreshRunningGames();
         gameTimer.Start();
         FormClosing += HandleClosing;
@@ -270,11 +283,12 @@ public sealed partial class LauncherForm : Form
         e.Graphics.DrawImageUnscaled(backdropScaled, 0, 0);
     }
 
-    private void AddNavigation(string key, string title)
+    private void AddNavigation(string key, Func<string> title)
     {
-        var button = new RailButton(palette, title) { Size = Px(218, 42), Margin = Pad(0, 0, 0, 2) };
+        var button = new RailButton(palette, title()) { Size = Px(218, 42), Margin = Pad(0, 0, 0, 2) };
         button.Click += (_, _) => { if (key != currentPage) sounds.Play(UiSound.Page); ShowPage(key); };
         navigationButtons.Add(key, button);
+        Live(() => button.Text = button.AccessibleName = title());
         navigation.Controls.Add(button);
     }
 
@@ -376,7 +390,7 @@ public sealed partial class LauncherForm : Form
         try { readiness = controller.GetReadiness(); } catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException) { }
         stage = new PlayStage(palette, controller.Definition.Theme, controller.Definition.Title, controller.Definition.Description, heroArt);
         page.Controls.Add(stage);
-        var profileTitle = palette.Label(controller.Profile.Title, 13, palette.Accent);
+        var profileTitle = palette.Label(GameText(controller.Profile.Title), 13, palette.Accent);
         profileTitle.Font = LauncherPalette.Font(13, FontStyle.Bold);
         profileTitle.BackColor = Color.Transparent;
         profileTitle.Margin = Pad(0, 0, 0, 2);
@@ -391,7 +405,7 @@ public sealed partial class LauncherForm : Form
         var first = readiness?.Choose.Select(id => controller.Definition.Options.FirstOrDefault(option => option.Id == id)).OfType<OptionDefinition>().FirstOrDefault(option => option.Kind == OptionKind.Path);
         if (readiness is { Ready: false } && first is not null)
         {
-            var choose = palette.Button("Choose " + LowerFirst(first.Label) + "…", () =>
+            var choose = palette.Button(TrF($"Choose {LowerFirst(first.Label)}…"), () =>
             {
                 var current = controller.Snapshot.Values.TryGetValue(first.Id, out var saved) && saved.ValueKind == System.Text.Json.JsonValueKind.String ? saved.GetString() ?? "" : "";
                 if (PickFor(first, current) is not { } chosen) return;
@@ -402,37 +416,37 @@ public sealed partial class LauncherForm : Form
             choose.Height = Px(52);
             actions.Controls.Add(choose);
         }
-        playButton = palette.Button("Play", () => Launch(false), primary: readiness is not { Ready: false } || first is null, width: 200);
+        playButton = palette.Button(Tr("Play"), () => Launch(false), primary: readiness is not { Ready: false } || first is null, width: 200);
         playButton.Height = Px(52);
         playButton.Font = palette.Display(13);
         actions.Controls.Add(playButton);
         if (controller.Definition.CanResume)
         {
-            resumeButton = palette.Button("Resume quick save", () => Launch(true), width: 208);
+            resumeButton = palette.Button(Tr("Resume quick save"), () => Launch(true), width: 208);
             resumeButton.Height = Px(52);
             actions.Controls.Add(resumeButton);
         }
         if (readiness is not null) AddPlayChoices(readiness);
         var profileDetails = new[]
         {
-            string.IsNullOrWhiteSpace(controller.Profile.EditionId) ? null : "Edition: " + controller.Profile.EditionId,
-            string.IsNullOrWhiteSpace(controller.Profile.SeedId) ? null : "Seed: " + controller.Profile.SeedId
+            string.IsNullOrWhiteSpace(controller.Profile.EditionId) ? null : TrF($"Edition: {controller.Profile.EditionId}"),
+            string.IsNullOrWhiteSpace(controller.Profile.SeedId) ? null : TrF($"Seed: {controller.Profile.SeedId}")
         }.Where(value => value is not null);
         if (profileDetails.Any()) page.Controls.Add(palette.Label(string.Join("  ·  ", profileDetails), 10, palette.Muted));
         AddPlayExtras();
         if (sections.Count > 0)
         {
             page.Controls.Add(new Panel { Height = Px(20), Margin = Padding.Empty });
-            var more = palette.Label("Make it yours", 15, palette.Title);
+            var more = palette.Label(Tr("Make it yours"), 15, palette.Title);
             more.Font = palette.Display(15);
             page.Controls.Add(more);
             foreach (var section in sections)
             {
                 var options = controller.Definition.Options.Where(option => option.Section == section).ToList();
                 var card = new Panel { Height = Px(84), Margin = Pad(0, 0, 0, 10), BackColor = palette.Surface, Padding = Pad(18, 12, 18, 12) };
-                var open = palette.Button("Open", () => ShowPage("section:" + section), width: 90);
+                var open = palette.Button(Tr("Open"), () => ShowPage("section:" + section), width: 90);
                 open.Dock = DockStyle.Right;
-                var name = palette.Label(section, 12);
+                var name = palette.Label(GameText(section), 12);
                 name.Font = LauncherPalette.Font(12, FontStyle.Bold);
                 name.Dock = DockStyle.Top;
                 var summary = palette.Label(string.Join(" · ", options.Take(3).Select(option => option.Label)), 10, palette.Muted);
@@ -461,7 +475,7 @@ public sealed partial class LauncherForm : Form
 
     private void BuildOptionsPage(string section)
     {
-        Heading(section, "Changes save as soon as you make them.");
+        Heading(GameText(section), Tr("Changes save as soon as you make them."));
         AddSectionIntro(section);
         AddSectionTools(section);
         foreach (var option in controller.Definition.Options.Where(option => option.Section == section))
@@ -551,11 +565,11 @@ public sealed partial class LauncherForm : Form
     private void BuildAchievementsPage()
     {
         var snapshot = controller.ReadAchievements();
-        Heading(snapshot.Title, "Your progress in this profile.");
+        Heading(GameText(snapshot.Title), Tr("Your progress in this profile."));
         var earned = snapshot.Entries.Count(entry => entry.UnlockedAt != 0);
-        page.Controls.Add(palette.Label($"{earned} of {snapshot.Entries.Count} earned", 12, palette.Accent));
-        Actions().Controls.Add(palette.Button("Refresh progress", () => ShowPage("achievements")));
-        if (snapshot.Entries.Count == 0) page.Controls.Add(palette.Label("No achievements are available for this profile yet.", 11, palette.Muted));
+        page.Controls.Add(palette.Label(TrF($"{earned} of {snapshot.Entries.Count} earned"), 12, palette.Accent));
+        Actions().Controls.Add(palette.Button(Tr("Refresh progress"), () => ShowPage("achievements")));
+        if (snapshot.Entries.Count == 0) page.Controls.Add(palette.Label(Tr("No achievements are available for this profile yet."), 11, palette.Muted));
         foreach (var entry in snapshot.Entries)
         {
             var earnedEntry = entry.UnlockedAt != 0;
@@ -569,14 +583,14 @@ public sealed partial class LauncherForm : Form
             badge.Margin = Padding.Empty;
             row.Controls.Add(badge, 0, 0);
             row.SetRowSpan(badge, 3);
-            var title = palette.Label(entry.Title, 12);
+            var title = palette.Label(GameText(entry.Title), 12);
             title.Font = LauncherPalette.Font(12, FontStyle.Bold);
             title.Margin = Padding.Empty;
             row.Controls.Add(title, 1, 0);
-            var description = palette.Label(entry.Description, 10, palette.Muted);
+            var description = palette.Label(GameText(entry.Description), 10, palette.Muted);
             description.Margin = Padding.Empty;
             row.Controls.Add(description, 1, 1);
-            var detail = earnedEntry ? "Earned" : entry.Target > 1 ? $"{Math.Min(entry.Progress, entry.Target)} / {entry.Target}" : "Locked";
+            var detail = earnedEntry ? Tr("Earned") : entry.Target > 1 ? $"{Math.Min(entry.Progress, entry.Target)} / {entry.Target}" : Tr("Locked");
             var progress = palette.Label(detail, 9, earnedEntry ? palette.Success : palette.Muted);
             progress.Margin = Padding.Empty;
             row.Controls.Add(progress, 1, 2);
@@ -593,28 +607,28 @@ public sealed partial class LauncherForm : Form
 
     private void BuildSetupPage()
     {
-        Heading("Game setup", "Prepare the game data for your selected profile.");
+        Heading(Tr("Game setup"), Tr("Prepare the game data for your selected profile."));
         var readiness = controller.GetReadiness();
-        page.Controls.Add(palette.Label(readiness.Summary, 12, readiness.Ready ? palette.Success : palette.Muted));
-        var setupButton = palette.Button("Run setup", () => StartOnUi(RunSetupAsync), primary: true);
+        page.Controls.Add(palette.Label(GameText(readiness.Summary), 12, readiness.Ready ? palette.Success : palette.Muted));
+        var setupButton = palette.Button(Tr("Run setup"), () => StartOnUi(RunSetupAsync), primary: true);
         setupButton.Enabled = setupCancellation is null && runningGames.Count == 0 && !controller.HasChanges;
         Actions().Controls.Add(setupButton);
-        if (setupCancellation is not null) page.Controls.Add(palette.Label("Setup is running. You can cancel below.", 11, palette.Muted));
+        if (setupCancellation is not null) page.Controls.Add(palette.Label(Tr("Setup is running. You can cancel below."), 11, palette.Muted));
     }
 
     private async Task RunSetupAsync()
     {
         if (setupCancellation is not null) return;
         FlushPendingEdit();
-        if (controller.HasChanges) { Notify("Some settings are not saved yet.", true); return; }
+        if (controller.HasChanges) { Notify(Tr("Some settings are not saved yet."), true); return; }
         setupCancellation = new CancellationTokenSource();
         var cancellation = setupCancellation;
         ShowPage("setup");
-        var detail = palette.Label("Starting setup…", 11);
+        var detail = palette.Label(Tr("Starting setup…"), 11);
         var progressBar = new ProgressBar { Height = Px(14), Style = ProgressBarStyle.Marquee, Margin = Pad(0, 8, 0, 16) };
         page.Controls.Add(detail);
         page.Controls.Add(progressBar);
-        Actions().Controls.Add(palette.Button("Cancel setup", () => cancellation.Cancel()));
+        Actions().Controls.Add(palette.Button(Tr("Cancel setup"), () => cancellation.Cancel()));
         ResizePage();
         // Progress<T> posts each report; the gate drops the ones still queued when setup ends.
         var gate = new ProgressGate<OperationProgress>(value =>
@@ -631,9 +645,9 @@ public sealed partial class LauncherForm : Form
             await controller.SetupAsync(progress, cancellation.Token);
             gate.Close();
             controller.Reload();
-            Notify("Setup complete.");
+            Notify(Tr("Setup complete."));
         }
-        catch (OperationCanceledException) { gate.Close(); Notify("Setup cancelled."); }
+        catch (OperationCanceledException) { gate.Close(); Notify(Tr("Setup cancelled.")); }
         catch (Exception error) { gate.Close(); Notify(error.Message, true); }
         finally
         {
@@ -653,8 +667,8 @@ public sealed partial class LauncherForm : Form
         {
             if (service.FinishPending() is { } finished)
                 Notify(finished.PreviousStillPresent
-                    ? $"Updated to {finished.Version}. Your settings and saves came along; the previous version stays in {finished.PreviousDirectory} until you remove it."
-                    : $"Updated to {finished.Version}. Your settings and saves came along.");
+                    ? TrF($"Updated to {finished.Version}. Your settings and saves came along; the previous version stays in {finished.PreviousDirectory} until you remove it.")
+                    : TrF($"Updated to {finished.Version}. Your settings and saves came along."));
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         var quiet = await service.QuietCheckAsync();
@@ -662,32 +676,33 @@ public sealed partial class LauncherForm : Form
         updateCheck ??= quiet;
         if (navigationButtons.TryGetValue("updates", out var button))
         {
-            button.Text = "Updates · " + latest.Version;
-            button.AccessibleDescription = $"Version {latest.Version} is available";
+            announced = latest.Version.ToString();
+            button.Text = UpdatesTitle();
+            button.AccessibleDescription = TrF($"Version {latest.Version} is available");
         }
         if (currentPage == "updates") ShowPage("updates");
-        else if (status.ForeColor != palette.Error) Notify($"Version {latest.Version} is available. Open Updates to read what's new.");
+        else if (status.ForeColor != palette.Error) Notify(TrF($"Version {latest.Version} is available. Open Updates to read what's new."));
     }
 
     private bool CanInstallUpdate(out string? reason)
     {
         reason = updates?.CannotInstallReason;
-        if (reason is null && runningGames.Count > 0) reason = "Close the game before updating.";
-        if (reason is null && setupCancellation is not null) reason = "Wait for setup to finish before updating.";
-        if (reason is null && controller.HasChanges) reason = "Some settings are not saved yet.";
+        if (reason is null && runningGames.Count > 0) reason = Tr("Close the game before updating.");
+        if (reason is null && setupCancellation is not null) reason = Tr("Wait for setup to finish before updating.");
+        if (reason is null && controller.HasChanges) reason = Tr("Some settings are not saved yet.");
         return reason is null && updateOperation is null && updateInstalled is null && updateCheck?.IsNewer == true;
     }
 
     private void BuildUpdatesPage()
     {
         var service = updates!;
-        Heading("Updates", "Nothing is downloaded or installed until you choose to.");
-        var thisVersion = palette.Label("This version: " + (service.CurrentVersion?.ToString() ?? LauncherVersion(controller.Adapter)), 12);
+        Heading(Tr("Updates"), Tr("Nothing is downloaded or installed until you choose to."));
+        var thisVersion = palette.Label(TrF($"This version: {(service.CurrentVersion?.ToString() ?? LauncherVersion(controller.Adapter))}"), 12);
         thisVersion.Name = "update.version";
         page.Controls.Add(thisVersion);
         if (service.ManagedByRecompLauncher)
         {
-            var managed = palette.Label(UpdateService.RecompLauncherNote, 12, palette.Text);
+            var managed = palette.Label(Tr(UpdateService.RecompLauncherNote), 12, palette.Text);
             managed.Name = "update.managed";
             page.Controls.Add(managed);
             return;
@@ -696,12 +711,12 @@ public sealed partial class LauncherForm : Form
         var skipped = latest is not null && service.IsSkipped(latest);
         string summary;
         Color color;
-        if (updateInstalled is { } installed) { summary = $"Version {installed.Version} is installed. Restart to start using it."; color = palette.Success; }
-        else if (updateCheck is null) { summary = "Check to see whether a newer version is available."; color = palette.Muted; }
-        else if (latest is null && updateCheck.PublishedReleases == 0) { summary = "No releases published yet."; color = palette.Muted; }
-        else if (latest is null) { summary = "No release for this computer has been published yet."; color = palette.Muted; }
-        else if (updateCheck.IsNewer) { summary = $"Version {latest.Version} is available · {Megabytes(latest.Package.Size)} download" + (skipped ? " · you skipped this version" : ""); color = palette.Accent; }
-        else { summary = $"You have the latest version ({updateCheck.Current?.ToString() ?? LauncherVersion(controller.Adapter)})."; color = palette.Success; }
+        if (updateInstalled is { } installed) { summary = TrF($"Version {installed.Version} is installed. Restart to start using it."); color = palette.Success; }
+        else if (updateCheck is null) { summary = Tr("Check to see whether a newer version is available."); color = palette.Muted; }
+        else if (latest is null && updateCheck.PublishedReleases == 0) { summary = Tr("No releases published yet."); color = palette.Muted; }
+        else if (latest is null) { summary = Tr("No release for this computer has been published yet."); color = palette.Muted; }
+        else if (updateCheck.IsNewer) { summary = TrF($"Version {latest.Version} is available · {Megabytes(latest.Package.Size)} download{(skipped ? Tr(" · you skipped this version") : "")}"); color = palette.Accent; }
+        else { summary = TrF($"You have the latest version ({updateCheck.Current?.ToString() ?? LauncherVersion(controller.Adapter)})."); color = palette.Success; }
         var heading = palette.Label(summary, 13, color);
         heading.Font = LauncherPalette.Font(13, FontStyle.Bold);
         heading.Name = "update.summary";
@@ -712,41 +727,40 @@ public sealed partial class LauncherForm : Form
             var notes = new TextBox
             {
                 Name = "update.notes", Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, WordWrap = true, Height = Px(190),
-                Text = latest.Notes.Length == 0 ? "This release has no notes." : latest.Notes.Replace("\n", Environment.NewLine),
+                Text = latest.Notes.Length == 0 ? Tr("This release has no notes.") : latest.Notes.Replace("\n", Environment.NewLine),
                 BackColor = palette.Surface, ForeColor = palette.Text, BorderStyle = BorderStyle.None, Font = LauncherPalette.Font(10),
-                AccessibleName = "What's new in this release", Margin = Pad(0, 0, 0, 10)
+                AccessibleName = Tr("What's new in this release"), Margin = Pad(0, 0, 0, 10)
             };
             page.Controls.Add(notes);
         }
         updateDetail = palette.Label(updateMessage == summary ? "" : updateMessage ?? "", 10, updateMessageError ? palette.Error : palette.Muted);
         updateDetail.Name = "update.detail";
         page.Controls.Add(updateDetail);
-        updateProgress = new ProgressBar { Height = Px(14), Visible = updateOperation is not null, Margin = Pad(0, 4, 0, 10), AccessibleName = "Update progress" };
+        updateProgress = new ProgressBar { Height = Px(14), Visible = updateOperation is not null, Margin = Pad(0, 4, 0, 10), AccessibleName = Tr("Update progress") };
         page.Controls.Add(updateProgress);
         var actions = Actions();
         if (updateInstalled is not null)
-            actions.Controls.Add(palette.Button("Restart now", RestartIntoUpdate, primary: true, width: 170));
+            actions.Controls.Add(palette.Button(Tr("Restart now"), RestartIntoUpdate, primary: true, width: 170));
         else if (updateOperation is not null)
-            actions.Controls.Add(palette.Button("Cancel", () => updateOperation?.Cancel(), width: 120));
+            actions.Controls.Add(palette.Button(Tr("Cancel"), () => updateOperation?.Cancel(), width: 120));
         else
         {
             var newer = updateCheck?.IsNewer == true;
             if (newer)
             {
-                updateInstallButton = palette.Button("Download and install", () => StartOnUi(InstallUpdateAsync), primary: true, width: 220);
+                updateInstallButton = palette.Button(Tr("Download and install"), () => StartOnUi(InstallUpdateAsync), primary: true, width: 220);
                 actions.Controls.Add(updateInstallButton);
             }
-            actions.Controls.Add(palette.Button(updateCheck is null ? "Check for updates" : "Check again", () => StartOnUi(CheckUpdatesAsync), primary: !newer, width: 190));
-            if (newer && !skipped) actions.Controls.Add(palette.Button("Skip this version", SkipUpdate, width: 180));
+            actions.Controls.Add(palette.Button(updateCheck is null ? Tr("Check for updates") : Tr("Check again"), () => StartOnUi(CheckUpdatesAsync), primary: !newer, width: 190));
+            if (newer && !skipped) actions.Controls.Add(palette.Button(Tr("Skip this version"), SkipUpdate, width: 180));
             if (newer && !CanInstallUpdate(out var reason) && reason is not null) page.Controls.Add(palette.Label(reason, 10, palette.Muted));
         }
-        page.Controls.Add(LabeledSwitch("update.check-on-start", "Check for updates when the launcher starts", service.Preferences.CheckOnStart, on =>
+        page.Controls.Add(LabeledSwitch("update.check-on-start", Tr("Check for updates when the launcher starts"), service.Preferences.CheckOnStart, on =>
         {
-            try { service.SetCheckOnStart(on); Notify(on ? "The launcher will check for updates when it starts." : "The launcher will not check for updates on its own."); }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Notify("Could not save that choice: " + error.Message, true); }
+            try { service.SetCheckOnStart(on); Notify(on ? Tr("The launcher will check for updates when it starts.") : Tr("The launcher will not check for updates on its own.")); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Notify(TrF($"Could not save that choice: {error.Message}"), true); }
         }, Pad(0, 8, 0, 6)));
-        page.Controls.Add(palette.Label("Updates install beside this folder as a new version folder. Your settings and saves stay in your user data folder " +
-            "and are never deleted, and this version stays in place as a fallback. Downloads are refused unless they match their published SHA-256 checksum.", 10, palette.Muted));
+        page.Controls.Add(palette.Label(Tr("Updates install beside this folder as a new version folder. Your settings and saves stay in your user data folder and are never deleted, and this version stays in place as a fallback. Downloads are refused unless they match their published SHA-256 checksum."), 10, palette.Muted));
     }
 
     private async Task RunUpdateOperationAsync(Func<CancellationToken, Task> work)
@@ -758,9 +772,9 @@ public sealed partial class LauncherForm : Form
         updateMessageError = false;
         ShowPage("updates");
         try { await work(operation.Token); }
-        catch (OperationCanceledException) { SetUpdateMessage("Cancelled. Nothing was changed.", false); }
+        catch (OperationCanceledException) { SetUpdateMessage(Tr("Cancelled. Nothing was changed."), false); }
         catch (UpdateException error) { SetUpdateMessage(error.Message, true); }
-        catch (Exception error) { SetUpdateMessage("The update stopped: " + error.Message, true); }
+        catch (Exception error) { SetUpdateMessage(TrF($"The update stopped: {error.Message}"), true); }
         finally
         {
             updateOperation = null;
@@ -779,9 +793,9 @@ public sealed partial class LauncherForm : Form
     private Task CheckUpdatesAsync() => RunUpdateOperationAsync(async token =>
     {
         if (updateProgress is not null) updateProgress.Style = ProgressBarStyle.Marquee;
-        if (updateDetail is not null) updateDetail.Text = "Checking for a newer version…";
+        if (updateDetail is not null) updateDetail.Text = Tr("Checking for a newer version…");
         updateCheck = await updates!.CheckAsync(token);
-        SetUpdateMessage(updateCheck.IsNewer ? "Read what's new, then choose Download and install." : updateCheck.Latest is not null ? "Nothing to do." : updateCheck.PublishedReleases == 0 ? "No releases published yet." : "No release for this computer has been published yet.", false);
+        SetUpdateMessage(updateCheck.IsNewer ? Tr("Read what's new, then choose Download and install.") : updateCheck.Latest is not null ? Tr("Nothing to do.") : updateCheck.PublishedReleases == 0 ? Tr("No releases published yet.") : Tr("No release for this computer has been published yet."), false);
     });
 
     private async Task InstallUpdateAsync()
@@ -795,11 +809,11 @@ public sealed partial class LauncherForm : Form
                 if (IsDisposed || updateOperation is null || updateProgress is null || updateDetail is null) return;   // a late report must not overwrite the result
                 updateProgress.Style = value.Fraction is null ? ProgressBarStyle.Marquee : ProgressBarStyle.Continuous;
                 if (value.Fraction is { } fraction) updateProgress.Value = (int)(fraction * 100);
-                updateDetail.Text = value.Phase == "Downloading" ? $"Downloading · {Megabytes(value.Done)} of {Megabytes(value.Total)}" : value.Phase + "…";
+                updateDetail.Text = value.Phase == "Downloading" ? TrF($"Downloading · {Megabytes(value.Done)} of {Megabytes(value.Total)}") : Tr(value.Phase) + "…";
             });
             updateInstalled = await updates!.DownloadAndInstallAsync(release, progress, token);
-            var shortcuts = updateInstalled.Shortcuts.Count == 0 ? "" : $" Updated {updateInstalled.Shortcuts.Count} shortcut{(updateInstalled.Shortcuts.Count == 1 ? "" : "s")}.";
-            SetUpdateMessage($"Installed and verified {release.Version} in {updateInstalled.NewDirectory}.{shortcuts} {string.Join(" ", updateInstalled.Warnings)}".Trim(), false);
+            var shortcuts = updateInstalled.Shortcuts.Count == 0 ? "" : updateInstalled.Shortcuts.Count == 1 ? Tr(" Updated 1 shortcut.") : TrF($" Updated {updateInstalled.Shortcuts.Count} shortcuts.");
+            SetUpdateMessage(TrF($"Installed and verified {release.Version} in {updateInstalled.NewDirectory}.{shortcuts} {string.Join(" ", updateInstalled.Warnings)}").Trim(), false);
         });
     }
 
@@ -809,10 +823,11 @@ public sealed partial class LauncherForm : Form
         try
         {
             updates!.SkipVersion(latest.Version);
-            if (navigationButtons.TryGetValue("updates", out var button)) button.Text = "Updates";
-            SetUpdateMessage($"Version {latest.Version} will not be announced at start-up. A later version will be.", false);
+            announced = null;
+            if (navigationButtons.TryGetValue("updates", out var button)) button.Text = UpdatesTitle();
+            SetUpdateMessage(TrF($"Version {latest.Version} will not be announced at start-up. A later version will be."), false);
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { SetUpdateMessage("Could not save that choice: " + error.Message, true); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { SetUpdateMessage(TrF($"Could not save that choice: {error.Message}"), true); }
         ShowPage("updates");
     }
 
@@ -820,7 +835,7 @@ public sealed partial class LauncherForm : Form
     {
         if (updateInstalled is null) return;
         try { UpdateService.StartInstalledLauncher(updateInstalled); Close(); }
-        catch (Exception error) { Notify("Could not start the new version: " + error.Message + " Start it from " + updateInstalled.NewDirectory + ".", true); }
+        catch (Exception error) { Notify(TrF($"Could not start the new version: {error.Message} Start it from {updateInstalled.NewDirectory}."), true); }
     }
 
     private static string Megabytes(long bytes) => bytes < 1048576 ? $"{Math.Max(1, bytes / 1024)} KB" : $"{bytes / 1048576.0:0.0} MB";
@@ -869,7 +884,7 @@ public sealed partial class LauncherForm : Form
         if (controller.HasChanges)
         {
             SynchronizeProfile();
-            Notify("Some settings are not saved yet.", true);
+            Notify(Tr("Some settings are not saved yet."), true);
             return;
         }
         try
@@ -878,7 +893,7 @@ public sealed partial class LauncherForm : Form
             jukebox?.Dispose();   // the jukebox plays a profile's own game data: a new profile gets a new player
             jukebox = null;
             ShowPage(currentPage);
-            Notify("Loaded " + controller.Profile.Title + ".");
+            Notify(TrF($"Loaded {GameText(controller.Profile.Title)}."));
         }
         catch (Exception error) { SynchronizeProfile(); Notify(error.Message, true); }
     }
@@ -889,7 +904,7 @@ public sealed partial class LauncherForm : Form
         {
             FlushPendingEdit();
             CommitExtensionsNow();
-            if (controller.HasChanges) { Notify("Some settings could not be saved, so the game was not started.", true); return; }
+            if (controller.HasChanges) { Notify(Tr("Some settings could not be saved, so the game was not started."), true); return; }
             var plan = controller.BuildLaunchPlan(resume);
             var backupNote = BackupBeforePlay();
             controllerSession?.Backend?.Suspend();
@@ -898,7 +913,7 @@ public sealed partial class LauncherForm : Form
             var running = ProcessGameRuntime.Start(plan);
             runningGames.Add(running);
             sounds.Play(UiSound.Launch);
-            Notify("Game started." + backupNote);
+            Notify(TrF($"Game started.{backupNote}"));
         }
         catch (Exception error) { sounds.Play(UiSound.Error); Notify(error.Message, true); }
         RefreshActions();
@@ -920,8 +935,8 @@ public sealed partial class LauncherForm : Form
             lastExitCode = failedExit;
             if (controller.ReloadIfClean() && currentPage.StartsWith("section:", StringComparison.Ordinal)) ShowPage(currentPage);
             if (currentPage is "play" or "achievements" or "retroachievements" or "saves" or "music" or "language") ShowPage(currentPage);
-            Notify(failedExit is { } code ? $"The game closed unexpectedly (exit code {code})." + (DiagnosticsDirectory() is { } logs ? " Logs: " + logs : "")
-                : "Game closed. Your progress is ready to view.", failedExit is not null);
+            Notify(failedExit is { } code ? TrF($"The game closed unexpectedly (exit code {code}).{(DiagnosticsDirectory() is { } logs ? TrF($" Logs: {logs}") : "")}")
+                : Tr("Game closed. Your progress is ready to view."), failedExit is not null);
         }
         // While a game runs nothing can be started, so its files are not looked at twice a second (0.20.4). They are when it ends.
         RefreshActions(lookAtGame: runningGames.Count == 0);
@@ -932,7 +947,7 @@ public sealed partial class LauncherForm : Form
         var busy = setupCancellation is not null || updateOperation is not null;
         if (!busy) CommitExtensionsNow();
         undoButton.Enabled = !busy && controller.CanUndo;
-        help.SetToolTip(undoButton, controller.UndoDescription is { } last ? "Undo: " + last : "Nothing to undo yet.");
+        help.SetToolTip(undoButton, controller.UndoDescription is { } last ? TrF($"Undo: {last}") : Tr("Nothing to undo yet."));
         if (railCheckButton is not null) railCheckButton.Enabled = !busy;
         profiles.Enabled = !busy && runningGames.Count == 0;
         foreach (var entry in navigationButtons) entry.Value.Enabled = !busy;
@@ -943,7 +958,7 @@ public sealed partial class LauncherForm : Form
             var readiness = controller.GetReadiness();
             if (readinessLabel is not null)
             {
-                readinessLabel.Text = readiness.Summary;
+                readinessLabel.Text = GameText(readiness.Summary);
                 readinessLabel.ForeColor = readiness.Ready ? palette.Success : palette.Muted;
             }
             // A choice made elsewhere (or a file that appeared) changes what the Play page asks for: redraw it.
@@ -972,7 +987,7 @@ public sealed partial class LauncherForm : Form
     private void ShowPageError(Exception error)
     {
         pageError = error;
-        Heading("Could not open this page", error.Message);
+        Heading(Tr("Could not open this page"), error.Message);
         Notify(error.Message, true);
     }
 
@@ -998,18 +1013,18 @@ public sealed partial class LauncherForm : Form
 
     private void BuildLibraryPage()
     {
-        Heading("Manual & extras", "The documents that came with the game. Use the arrow keys to turn pages.");
+        Heading(Tr("Manual & extras"), Tr("The documents that came with the game. Use the arrow keys to turn pages."));
         foreach (var document in library)
         {
             var pages = document.Pages.Count(File.Exists);
             var card = new Panel { Height = Px(84), Margin = Pad(0, 0, 0, 10), BackColor = palette.Surface, Padding = Pad(18, 12, 18, 12) };
-            var open = palette.Button("Read", () => ShowPage("document:" + document.Id + ":0"), width: 90);
+            var open = palette.Button(Tr("Read"), () => ShowPage("document:" + document.Id + ":0"), width: 90);
             open.Dock = DockStyle.Right;
-            open.AccessibleName = "Read " + document.Title;
-            var name = palette.Label(document.Title, 12);
+            open.AccessibleName = TrF($"Read {GameText(document.Title)}");
+            var name = palette.Label(GameText(document.Title), 12);
             name.Font = LauncherPalette.Font(12, FontStyle.Bold);
             name.Dock = DockStyle.Top;
-            var summary = palette.Label((string.IsNullOrWhiteSpace(document.Description) ? "" : document.Description + "  ·  ") + (pages == 1 ? "1 page" : pages + " pages"), 10, palette.Muted);
+            var summary = palette.Label((string.IsNullOrWhiteSpace(document.Description) ? "" : GameText(document.Description) + "  ·  ") + (pages == 1 ? Tr("1 page") : TrF($"{pages} pages")), 10, palette.Muted);
             summary.AutoSize = false;
             summary.AutoEllipsis = true;
             summary.Dock = DockStyle.Fill;
@@ -1026,31 +1041,31 @@ public sealed partial class LauncherForm : Form
     {
         var split = reference.LastIndexOf(':');
         var id = split > 0 ? reference[..split] : reference;
-        var document = library.FirstOrDefault(item => item.Id == id) ?? throw new InvalidOperationException("That document is no longer available.");
+        var document = library.FirstOrDefault(item => item.Id == id) ?? throw new InvalidOperationException(Tr("That document is no longer available."));
         var pages = document.Pages.Where(File.Exists).ToList();
         var index = split > 0 && int.TryParse(reference[(split + 1)..], out var parsed) ? Math.Clamp(parsed, 0, pages.Count - 1) : 0;
         currentPage = "document:" + id + ":" + index;
-        var title = palette.Label(document.Title, 18);
+        var title = palette.Label(GameText(document.Title), 18);
         title.Font = LauncherPalette.Font(18, FontStyle.Bold);
         page.Controls.Add(title);
         var actions = Actions();
-        actions.Controls.Add(palette.Button("All documents", () => ShowPage("library"), width: 150));
-        var previous = palette.Button("Previous", () => ShowPage("document:" + id + ":" + (index - 1)), width: 110);
+        actions.Controls.Add(palette.Button(Tr("All documents"), () => ShowPage("library"), width: 150));
+        var previous = palette.Button(Tr("Previous"), () => ShowPage("document:" + id + ":" + (index - 1)), width: 110);
         previous.Enabled = index > 0;
-        var next = palette.Button("Next", () => ShowPage("document:" + id + ":" + (index + 1)), primary: true, width: 110);
+        var next = palette.Button(Tr("Next"), () => ShowPage("document:" + id + ":" + (index + 1)), primary: true, width: 110);
         next.Enabled = index < pages.Count - 1;
         actions.Controls.Add(previous);
         actions.Controls.Add(next);
         var path = pages[index];
-        actions.Controls.Add(palette.Button("Open full size", () => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true }), width: 150));
-        readerPosition = palette.Label($"Page {index + 1} of {pages.Count}", 11, palette.Muted);
+        actions.Controls.Add(palette.Button(Tr("Open full size"), () => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true }), width: 150));
+        readerPosition = palette.Label(TrF($"Page {index + 1} of {pages.Count}"), 11, palette.Muted);
         readerPosition.Margin = Pad(12, 14, 0, 0);
         actions.Controls.Add(readerPosition);
         using (var stream = File.OpenRead(path))
         using (var decoded = Image.FromStream(stream))
             readerImage = new Bitmap(decoded); // a copy, so the file is not held open
         reader = new PictureBox { Image = readerImage, SizeMode = PictureBoxSizeMode.Zoom, BackColor = palette.Background, Height = Px(480), Margin = Padding.Empty,
-            AccessibleName = $"{document.Title}, page {index + 1} of {pages.Count}", AccessibleRole = AccessibleRole.Graphic };
+            AccessibleName = TrF($"{GameText(document.Title)}, page {index + 1} of {pages.Count}"), AccessibleRole = AccessibleRole.Graphic };
         page.Controls.Add(reader);
         page.AutoScroll = false;
     }
@@ -1081,14 +1096,14 @@ public sealed partial class LauncherForm : Form
         {
             updateOperation.Cancel();
             args.Cancel = true;
-            Notify("Cancelling the update safely. Close the launcher when it has finished.");
+            Notify(Tr("Cancelling the update safely. Close the launcher when it has finished."));
             return;
         }
         if (setupCancellation is not null)
         {
             setupCancellation.Cancel();
             args.Cancel = true;
-            Notify("Cancelling setup. Close the launcher when it has finished.");
+            Notify(Tr("Cancelling setup. Close the launcher when it has finished."));
             return;
         }
         // Changes are already saved; a typed value still in its box is saved now.
@@ -1182,7 +1197,7 @@ public sealed partial class LauncherForm : Form
         base.Dispose(disposing);
     }
 
-    private sealed record ProfileItem(ProfileDescriptor Profile) { public override string ToString() => Profile.Title; }
+    private sealed record ProfileItem(ProfileDescriptor Profile) { public override string ToString() => GameText(Profile.Title); }
     private sealed class OptionItem(ChoiceItem choice)
     {
         public ChoiceItem Choice => choice;

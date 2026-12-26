@@ -90,6 +90,7 @@ public sealed partial class CompanionView : UserControl
     {
         this.controller = controller;
         this.launches = launches;
+        StartLanguage();
         InitializeExtensions(controllerBackend);
         InitializePad(controllerBackend, soundOutput);
         AttachedToVisualTree += (_, _) => PruneImports();
@@ -104,16 +105,9 @@ public sealed partial class CompanionView : UserControl
         foreground = Brush(theme.Text, "#F1F2F7"); muted = Brush(theme.Muted, "#A3A8BB"); accent = Brush(theme.Accent, "#AD8DFF");
         Background = background;
         LoadBranding();
-        pages.Add("play", "Play");
-        foreach (var section in controller.Definition.Options.Select(option => option.Section).Distinct().Where(section => !IsOwnSection(section))) pages.Add("section:" + section, section);
-        AddExtensionPages();
-        if (controller.Definition.HasSetup) pages.Add("setup", "Game setup");
-        if (controller.Definition.HasAchievements) pages.Add("achievements", "Achievements");
-        if (updates is not null) pages.Add("updates", "Updates");
         try { library = controller.ReadLibrary(); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException) { library = Array.Empty<LibraryDocument>(); }
-        if (library.Count > 0) pages.Add("library", "Manual & extras");
-        if (controller.Adapter is IGameCredits) pages.Add("credits", "Credits");
+        FillPages();
         KeyDown += ReaderKeys;
         KeyDown += CreditsKeys;
 
@@ -123,7 +117,7 @@ public sealed partial class CompanionView : UserControl
         var companion = Text("C O M P A N I O N", 10, muted);
         companion.Margin = new Thickness(21, 2, 16, 16);
         rail.Children.Add(companion);
-        foreach (var pair in pages) { var id = pair.Key; rail.Children.Add(RailLink(pair.Value, "nav:" + id, () => Navigate(id))); }
+        foreach (var pair in pages) { var id = pair.Key; var link = RailLink("", "nav:" + id, () => Navigate(id)); Live(() => link.Content = id == "updates" ? UpdatesTitle() : pages[id]); rail.Children.Add(link); }
         // The rail: pages on top, the version and "Check for updates" pinned at the bottom on every page.
         var railFooter = VersionBlock("rail");
         railFooter.Margin = new Thickness(16);
@@ -138,8 +132,13 @@ public sealed partial class CompanionView : UserControl
         header.Children.Add(profiles);
         top.Children.Add(header);
         Place(top, 1, 0);
-        profiles.ItemsSource = controller.Profiles.Select(profile => new ProfileItem(profile)).ToArray();
-        profiles.SelectedIndex = 0;
+        Live(() =>
+        {
+            changingProfile = true;
+            profiles.ItemsSource = controller.Profiles.Select(profile => new ProfileItem(profile)).ToArray();
+            profiles.SelectedIndex = Math.Max(0, controller.Profiles.ToList().FindIndex(profile => profile.Id == controller.Profile.Id));
+            changingProfile = false;
+        });
         profiles.SelectionChanged += (_, _) =>
         {
             if (changingProfile || profiles.SelectedItem is not ProfileItem item) return;
@@ -148,8 +147,11 @@ public sealed partial class CompanionView : UserControl
             profiles.SelectedIndex = controller.Profiles.ToList().FindIndex(profile => profile.Id == controller.Profile.Id);
             changingProfile = false;
         };
-        navigation.ItemsSource = pages.Select(pair => new PageItem(pair.Key, pair.Value)).ToArray();
-        navigation.SelectedIndex = 0;
+        Live(() =>
+        {
+            navigation.ItemsSource = pages.Select(pair => new PageItem(pair.Key, pair.Value)).ToArray();
+            navigation.SelectedIndex = Math.Max(0, pages.Keys.ToList().IndexOf(current));
+        });
         navigation.SelectionChanged += (_, _) => { if (navigation.SelectedItem is PageItem item && item.Id != current) Navigate(item.Id); };
         navigation.Margin = new Thickness(20, 0);
         top.Children.Add(navigation);
@@ -159,7 +161,8 @@ public sealed partial class CompanionView : UserControl
         footer.Children.Add(status);
         footer.Children.Add(promptBar);   // controller prompts, while a controller is connected (0.11.0)
         // Changes save the moment they are made; this takes the last one back.
-        undo = Button("Undo last change", "undo", UndoLastChange);
+        undo = Button("", "undo", UndoLastChange);
+        Live(() => undo.Content = Tr("Undo last change"));
         footerActions.Children.Add(undo); footer.Children.Add(footerActions);
         compactVersion = VersionBlock("footer");
         footer.Children.Add(compactVersion);
@@ -167,7 +170,7 @@ public sealed partial class CompanionView : UserControl
         Content = layout;
         SizeChanged += (_, _) => UpdateResponsiveLayout();
         Navigate("play");
-        Notify("Changes save as soon as you make them.");
+        Notify(Tr("Changes save as soon as you make them."));
         if (updates is not null) AttachedToVisualTree += (_, _) => { if (!updatesStarted) { updatesStarted = true; _ = StartUpdatesAsync(); } };
     }
 
@@ -196,6 +199,7 @@ public sealed partial class CompanionView : UserControl
         if (railHost is not null) railHost.IsVisible = !compact;
         if (compactVersion is not null) compactVersion.IsVisible = compact;
         navigation.IsVisible = compact;
+        if (compactLanguage is not null) compactLanguage.IsVisible = compact;
         layout.ColumnDefinitions[0].Width = new GridLength(compact ? 0 : 220);
 
         // Low and wide: the bars above and below the page take one line where they can, so the page keeps the height.
@@ -248,7 +252,7 @@ public sealed partial class CompanionView : UserControl
             else if (id == "library") { if (reading is null) BuildLibrary(); else BuildReader(); }
             else if (!BuildExtensionPage(id)) BuildOptions(id[8..]);
         }
-        catch (Exception error) { page.Children.Add(Text("Could not open this page", 22)); page.Children.Add(Text(error.Message)); Notify(error.Message); }
+        catch (Exception error) { page.Children.Add(Text(Tr("Could not open this page"), 22)); page.Children.Add(Text(error.Message)); Notify(error.Message); }
         Refresh(); UpdateResponsiveLayout();
     }
 
@@ -256,17 +260,17 @@ public sealed partial class CompanionView : UserControl
     {
         var readiness = controller.GetReadiness();
         var foot = new StackPanel { Spacing = 6 };
-        var profile = Text(controller.Profile.Title, 17, accent);
+        var profile = Text(GameText(controller.Profile.Title), 17, accent);
         profile.Name = "play.profile";
         profile.FontWeight = FontWeight.Bold;
         foot.Children.Add(profile);
-        foot.Children.Add(Text(readiness.Summary));
+        foot.Children.Add(Text(GameText(readiness.Summary)));
         var actions = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
         // One loud action that follows the state: until the game has what it needs it is "Choose …", then Play.
         var first = readiness.Choose.Select(id => controller.Definition.Options.FirstOrDefault(option => option.Id == id)).OfType<OptionDefinition>().FirstOrDefault(option => option.Kind == OptionKind.Path);
         if (!readiness.Ready && first is not null)
         {
-            var choose = Button("Choose " + LowerFirst(first.Label) + "…", "play.primary-choose", async () =>
+            var choose = Button(TrF($"Choose {LowerFirst(first.Label)}…"), "play.primary-choose", async () =>
             {
                 if (await PickForAsync(first) is not { } chosen) return;
                 CommitOption(first, OptionValue.From(chosen));
@@ -275,11 +279,11 @@ public sealed partial class CompanionView : UserControl
             choose.Background = accent; choose.Foreground = background; choose.MinHeight = 50; choose.FontWeight = FontWeight.Bold;
             actions.Children.Add(choose);
         }
-        play = Button("Play", "play", () => _ = LaunchAsync(false)); play.MinHeight = 50; play.MinWidth = 180; play.FontSize = 17; play.FontWeight = FontWeight.Bold;
+        play = Button(Tr("Play"), "play", () => _ = LaunchAsync(false)); play.MinHeight = 50; play.MinWidth = 180; play.FontSize = 17; play.FontWeight = FontWeight.Bold;
         if (displayFamily is not null) play.FontFamily = displayFamily;
         if (readiness.Ready || first is null) { play.Background = accent; play.Foreground = background; }
         actions.Children.Add(play);
-        if (controller.Definition.CanResume) { resume = Button("Resume quick save", "resume", () => _ = LaunchAsync(true)); resume.MinHeight = 50; actions.Children.Add(resume); }
+        if (controller.Definition.CanResume) { resume = Button(Tr("Resume quick save"), "resume", () => _ = LaunchAsync(true)); resume.MinHeight = 50; actions.Children.Add(resume); }
         foot.Children.Add(actions);
         page.Children.Add(BuildStage(readiness, foot));
         AddPlayChoices(readiness);
@@ -289,6 +293,7 @@ public sealed partial class CompanionView : UserControl
             var id = pair.Key;
             page.Children.Add(Button(pair.Value, "open:" + id, () => Navigate(id)));
         }
+        AddCompactLanguage();
     }
 
     /// <summary>The game's own words at the top of a section's page (<see cref="GameDefinition.SectionIntros"/>).</summary>
@@ -303,8 +308,8 @@ public sealed partial class CompanionView : UserControl
 
     void BuildOptions(string section)
     {
-        page.Children.Add(Display(section, 28));
-        page.Children.Add(Text("Changes save as soon as you make them.", 14, muted));
+        page.Children.Add(Display(GameText(section), 28));
+        page.Children.Add(Text(Tr("Changes save as soon as you make them."), 14, muted));
         AddSectionIntro(section);
         var tools = controller.Adapter as IGameTools;
         if (tools is not null) foreach (var tool in LauncherToolLayout.AtTop(controller.Definition, tools, section)) AddToolCard(tool);
@@ -318,32 +323,32 @@ public sealed partial class CompanionView : UserControl
 
     void BuildLibrary()
     {
-        page.Children.Add(Text("Manual & extras", 26));
-        page.Children.Add(Text("The documents that came with the game. Use the arrow keys to turn pages.", 14, muted));
+        page.Children.Add(Text(Tr("Manual & extras"), 26));
+        page.Children.Add(Text(Tr("The documents that came with the game. Use the arrow keys to turn pages."), 14, muted));
         foreach (var document in library)
         {
             var words = new StackPanel { Spacing = 8 };
-            words.Children.Add(Text(document.Title, 18));
+            words.Children.Add(Text(GameText(document.Title), 18));
             var count = document.Pages.Count(File.Exists);
-            words.Children.Add(Text((string.IsNullOrWhiteSpace(document.Description) ? "" : document.Description + "  ·  ") + (count == 1 ? "1 page" : count + " pages"), 14, muted));
+            words.Children.Add(Text((string.IsNullOrWhiteSpace(document.Description) ? "" : GameText(document.Description) + "  ·  ") + (count == 1 ? Tr("1 page") : TrF($"{count} pages")), 14, muted));
             var id = document.Id;
-            words.Children.Add(Button("Read", "read:" + id, () => { reading = id; readingPage = 0; Navigate("library"); }));
+            words.Children.Add(Button(Tr("Read"), "read:" + id, () => { reading = id; readingPage = 0; Navigate("library"); }));
             page.Children.Add(new Border { Background = surface, Padding = new Thickness(16), Child = words, CornerRadius = new CornerRadius(4) });
         }
     }
 
     void BuildReader()
     {
-        var document = library.FirstOrDefault(item => item.Id == reading) ?? throw new InvalidOperationException("That document is no longer available.");
+        var document = library.FirstOrDefault(item => item.Id == reading) ?? throw new InvalidOperationException(Tr("That document is no longer available."));
         var files = document.Pages.Where(File.Exists).ToList();
         readingPage = Math.Clamp(readingPage, 0, files.Count - 1);
-        page.Children.Add(Text(document.Title, 24));
+        page.Children.Add(Text(GameText(document.Title), 24));
         var actions = new WrapPanel();
-        actions.Children.Add(Button("All documents", "library-all", () => { reading = null; Navigate("library"); }));
-        var previous = Button("Previous", "page-previous", () => Turn(-1)); previous.IsEnabled = readingPage > 0;
-        var next = Button("Next", "page-next", () => Turn(1)); next.IsEnabled = readingPage < files.Count - 1; next.Background = accent; next.Foreground = background;
+        actions.Children.Add(Button(Tr("All documents"), "library-all", () => { reading = null; Navigate("library"); }));
+        var previous = Button(Tr("Previous"), "page-previous", () => Turn(-1)); previous.IsEnabled = readingPage > 0;
+        var next = Button(Tr("Next"), "page-next", () => Turn(1)); next.IsEnabled = readingPage < files.Count - 1; next.Background = accent; next.Foreground = background;
         actions.Children.Add(previous); actions.Children.Add(next);
-        actions.Children.Add(Text($"Page {readingPage + 1} of {files.Count}", 14, muted));
+        actions.Children.Add(Text(TrF($"Page {readingPage + 1} of {files.Count}"), 14, muted));
         page.Children.Add(actions);
         using (var stream = File.OpenRead(files[readingPage])) readerBitmap = new Bitmap(stream);
         page.Children.Add(new Image { Name = "reader", Source = readerBitmap, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Stretch });
@@ -366,24 +371,24 @@ public sealed partial class CompanionView : UserControl
     void BuildAchievements()
     {
         var snapshot = controller.ReadAchievements();
-        page.Children.Add(Text(snapshot.Title, 26));
-        page.Children.Add(Text($"{snapshot.Entries.Count(entry => entry.UnlockedAt > 0)} of {snapshot.Entries.Count} earned", 16, accent));
-        page.Children.Add(Button("Refresh progress", "refresh-achievements", () => Navigate("achievements")));
+        page.Children.Add(Text(GameText(snapshot.Title), 26));
+        page.Children.Add(Text(TrF($"{snapshot.Entries.Count(entry => entry.UnlockedAt > 0)} of {snapshot.Entries.Count} earned"), 16, accent));
+        page.Children.Add(Button(Tr("Refresh progress"), "refresh-achievements", () => Navigate("achievements")));
         foreach (var entry in snapshot.Entries)
         {
             var words = new StackPanel { Spacing = 8 };
-            words.Children.Add(Text((entry.UnlockedAt > 0 ? "★  " : "○  ") + entry.Title, 18, entry.UnlockedAt > 0 ? accent : foreground));
-            words.Children.Add(Text(entry.Description, 14, muted));
-            words.Children.Add(Text(entry.UnlockedAt > 0 ? "Earned" : entry.Progress > 0 ? $"{entry.Progress} / {entry.Target}" : "Locked", 13, muted));
+            words.Children.Add(Text((entry.UnlockedAt > 0 ? "★  " : "○  ") + GameText(entry.Title), 18, entry.UnlockedAt > 0 ? accent : foreground));
+            words.Children.Add(Text(GameText(entry.Description), 14, muted));
+            words.Children.Add(Text(entry.UnlockedAt > 0 ? Tr("Earned") : entry.Progress > 0 ? $"{entry.Progress} / {entry.Target}" : Tr("Locked"), 13, muted));
             page.Children.Add(new Border { Background = surface, Padding = new Thickness(16), Child = words, CornerRadius = new CornerRadius(4) });
         }
     }
 
     void BuildSetup()
     {
-        page.Children.Add(Text("Game setup", 26)); page.Children.Add(Text(controller.GetReadiness().Summary));
-        var button = Button("Run setup", "setup-start", () => _ = SetupAsync()); button.IsEnabled = !busy && !controller.HasChanges; page.Children.Add(button);
-        if (setup is not null) page.Children.Add(Button("Cancel setup", "setup-cancel", () => setup.Cancel()));
+        page.Children.Add(Text(Tr("Game setup"), 26)); page.Children.Add(Text(GameText(controller.GetReadiness().Summary)));
+        var button = Button(Tr("Run setup"), "setup-start", () => _ = SetupAsync()); button.IsEnabled = !busy && !controller.HasChanges; page.Children.Add(button);
+        if (setup is not null) page.Children.Add(Button(Tr("Cancel setup"), "setup-cancel", () => setup.Cancel()));
     }
 
     async Task SetupAsync()
@@ -395,9 +400,9 @@ public sealed partial class CompanionView : UserControl
         try
         {
             await controller.SetupAsync(new Progress<OperationProgress>(value => Dispatcher.UIThread.Post(() => gate.Report(value))), setup.Token);
-            gate.Close(); controller.Reload(); Notify("Setup complete.");
+            gate.Close(); controller.Reload(); Notify(Tr("Setup complete."));
         }
-        catch (OperationCanceledException) { gate.Close(); Notify("Setup cancelled."); }
+        catch (OperationCanceledException) { gate.Close(); Notify(Tr("Setup cancelled.")); }
         catch (Exception error) { gate.Close(); Notify(error.Message); }
         finally { gate.Close(); setup.Dispose(); setup = null; busy = false; Navigate(current); }
     }
@@ -409,19 +414,19 @@ public sealed partial class CompanionView : UserControl
         {
             FlushPendingEdit();
             CommitExtensionsNow();
-            if (controller.HasChanges) throw new InvalidOperationException("Some settings could not be saved, so the game was not started.");
+            if (controller.HasChanges) throw new InvalidOperationException(Tr("Some settings could not be saved, so the game was not started."));
             var plan = controller.BuildLaunchPlan(isResume);
             var backupNote = BackupBeforePlay();
             inputTimer.Stop();
             controllerSession?.Backend?.Suspend();
             StopJukebox();   // the game's own sound takes over
-            busy = true; Refresh(); Notify("Game running." + backupNote);
+            busy = true; Refresh(); Notify(TrF($"Game running.{backupNote}"));
             sounds.Play(UiSound.Launch);
             lastRunError = null;
             await launches.RunAsync(plan);
-            controller.ReloadIfClean(); Notify("Game closed.");
+            controller.ReloadIfClean(); Notify(Tr("Game closed."));
         }
-        catch (Exception error) { sounds.Play(UiSound.Error); lastRunError = error.Message; Notify(error.Message + (DiagnosticsDirectory() is { } logs ? " Logs: " + logs : "")); }
+        catch (Exception error) { sounds.Play(UiSound.Error); lastRunError = error.Message; Notify(error.Message + (DiagnosticsDirectory() is { } logs ? TrF($" Logs: {logs}") : "")); }
         finally { busy = false; Navigate(current); }
     }
 
@@ -433,7 +438,7 @@ public sealed partial class CompanionView : UserControl
         if (undo is not null)
         {
             undo.IsEnabled = !busy && controller.CanUndo;
-            ToolTip.SetTip(undo, controller.UndoDescription is { } last ? "Undo: " + last : "Nothing to undo yet.");
+            ToolTip.SetTip(undo, controller.UndoDescription is { } last ? TrF($"Undo: {last}") : Tr("Nothing to undo yet."));
         }
         foreach (var check in checkButtons) check.IsEnabled = !busy && updateOperation is null;
         try
@@ -451,7 +456,7 @@ public sealed partial class CompanionView : UserControl
     void Try(Action action) { try { action(); } catch (Exception error) { Notify(error.Message); } finally { Refresh(); } }
     void Notify(string message) => Notify(message, false);
     void Notify(string message, bool error) { status.Text = message; status.Foreground = error ? errorBrush : muted; }
-    public void RequestClose() { if (updateOperation is not null) { updateOperation.Cancel(); Notify("Cancelling the update safely; close again when it finishes."); } else if (setup is not null) { setup.Cancel(); Notify("Cancelling setup; close again when it finishes."); } else Notify("Some settings could not be saved."); }
+    public void RequestClose() { if (updateOperation is not null) { updateOperation.Cancel(); Notify(Tr("Cancelling the update safely; close again when it finishes.")); } else if (setup is not null) { setup.Cancel(); Notify(Tr("Cancelling setup; close again when it finishes.")); } else Notify(Tr("Some settings could not be saved.")); }
     // ---------- updates (only for adapters that implement IUpdatableGame) ----------
 
     async Task StartUpdatesAsync()
@@ -461,53 +466,53 @@ public sealed partial class CompanionView : UserControl
         {
             if (service.FinishPending() is { } finished)
                 Notify(finished.PreviousStillPresent
-                    ? $"Updated to {finished.Version}. Your settings and saves came along; the previous version stays in {finished.PreviousDirectory} until you remove it."
-                    : $"Updated to {finished.Version}. Your settings and saves came along.");
+                    ? TrF($"Updated to {finished.Version}. Your settings and saves came along; the previous version stays in {finished.PreviousDirectory} until you remove it.")
+                    : TrF($"Updated to {finished.Version}. Your settings and saves came along."));
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         var quiet = await service.QuietCheckAsync();
         if (quiet?.Latest is not { } latest) return;
         updateCheck ??= quiet;
-        foreach (var button in rail.Children.OfType<Button>().Where(button => button.Name == "nav:updates")) button.Content = "Updates · " + latest.Version;
+        foreach (var button in rail.Children.OfType<Button>().Where(button => button.Name == "nav:updates")) { announced = latest.Version.ToString(); button.Content = UpdatesTitle(); }
         if (current == "updates") Navigate("updates");
-        else Notify($"Version {latest.Version} is available. Open Updates to read what's new.");
+        else Notify(TrF($"Version {latest.Version} is available. Open Updates to read what's new."));
     }
 
     string? InstallBlockedReason()
     {
         var reason = updates?.CannotInstallReason;
-        if (reason is null && busy) reason = "Wait for the game or setup to finish before updating.";
-        if (reason is null && controller.HasChanges) reason = "Some settings are not saved yet.";
+        if (reason is null && busy) reason = Tr("Wait for the game or setup to finish before updating.");
+        if (reason is null && controller.HasChanges) reason = Tr("Some settings are not saved yet.");
         return reason;
     }
 
     void BuildUpdates()
     {
         var service = updates!;
-        page.Children.Add(Text("Updates", 26));
-        page.Children.Add(Text("Nothing is downloaded or installed until you choose to.", 14, muted));
-        var thisVersion = Text("This version: " + (service.CurrentVersion?.ToString() ?? LauncherVersion()));
+        page.Children.Add(Text(Tr("Updates"), 26));
+        page.Children.Add(Text(Tr("Nothing is downloaded or installed until you choose to."), 14, muted));
+        var thisVersion = Text(TrF($"This version: {(service.CurrentVersion?.ToString() ?? LauncherVersion())}"));
         thisVersion.Name = "update-version";
         page.Children.Add(thisVersion);
         if (service.ManagedByRecompLauncher)
         {
-            var managed = Text(UpdateService.RecompLauncherNote, 14);
+            var managed = Text(Tr(UpdateService.RecompLauncherNote), 14);
             managed.Name = "update-managed";
             page.Children.Add(managed);
             return;
         }
         var latest = updateCheck?.Latest;
         var skipped = latest is not null && service.IsSkipped(latest);
-        var summary = updateInstalled is { } installed ? $"Version {installed.Version} is installed. Restart to start using it."
-            : updateCheck is null ? "Check to see whether a newer version is available."
-            : UpdateSummary(updateCheck) + (updateCheck.IsNewer && skipped ? " · you skipped this version" : "");
+        var summary = updateInstalled is { } installed ? TrF($"Version {installed.Version} is installed. Restart to start using it.")
+            : updateCheck is null ? Tr("Check to see whether a newer version is available.")
+            : UpdateSummary(updateCheck) + (updateCheck.IsNewer && skipped ? Tr(" · you skipped this version") : "");
         var heading = Text(summary, 18, updateCheck?.IsNewer == true || updateInstalled is not null ? accent : foreground);
         heading.Name = "update-summary";
         page.Children.Add(heading);
         if (latest is not null && updateInstalled is null)
         {
             page.Children.Add(Text(latest.Title, 14, muted));
-            var notes = new TextBlock { Name = "update-notes", Text = latest.Notes.Length == 0 ? "This release has no notes." : latest.Notes, TextWrapping = TextWrapping.Wrap, Foreground = foreground, FontSize = 13 };
+            var notes = new TextBlock { Name = "update-notes", Text = latest.Notes.Length == 0 ? Tr("This release has no notes.") : latest.Notes, TextWrapping = TextWrapping.Wrap, Foreground = foreground, FontSize = 13 };
             page.Children.Add(new Border { Background = surface, Padding = new Thickness(16), CornerRadius = new CornerRadius(4), MaxHeight = 260,
                 Child = new ScrollViewer { Content = notes, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled } });
         }
@@ -519,32 +524,31 @@ public sealed partial class CompanionView : UserControl
         var actions = new WrapPanel();
         if (updateInstalled is not null)
         {
-            var restart = Button("Restart now", "update-restart", RestartIntoUpdate); restart.Background = accent; restart.Foreground = background;
+            var restart = Button(Tr("Restart now"), "update-restart", RestartIntoUpdate); restart.Background = accent; restart.Foreground = background;
             actions.Children.Add(restart);
         }
-        else if (updateOperation is not null) actions.Children.Add(Button("Cancel", "update-cancel", () => updateOperation?.Cancel()));
+        else if (updateOperation is not null) actions.Children.Add(Button(Tr("Cancel"), "update-cancel", () => updateOperation?.Cancel()));
         else
         {
             var newer = updateCheck?.IsNewer == true;
             var reason = InstallBlockedReason();
             if (newer)
             {
-                var install = Button("Download and install", "update-install", () => _ = InstallUpdateAsync());
+                var install = Button(Tr("Download and install"), "update-install", () => _ = InstallUpdateAsync());
                 install.Background = accent; install.Foreground = background; install.IsEnabled = reason is null;
                 actions.Children.Add(install);
             }
-            actions.Children.Add(Button(updateCheck is null ? "Check for updates" : "Check again", "update-check", () => _ = CheckUpdatesAsync()));
-            if (newer && !skipped) actions.Children.Add(Button("Skip this version", "update-skip", SkipUpdate));
+            actions.Children.Add(Button(updateCheck is null ? Tr("Check for updates") : Tr("Check again"), "update-check", () => _ = CheckUpdatesAsync()));
+            if (newer && !skipped) actions.Children.Add(Button(Tr("Skip this version"), "update-skip", SkipUpdate));
             if (newer && reason is not null) page.Children.Add(Text(reason, 13, muted));
         }
         page.Children.Add(actions);
-        page.Children.Add(LabeledSwitch("update-check-on-start", "Check for updates when the launcher starts", service.Preferences.CheckOnStart, on =>
+        page.Children.Add(LabeledSwitch("update-check-on-start", Tr("Check for updates when the launcher starts"), service.Preferences.CheckOnStart, on =>
         {
-            try { service.SetCheckOnStart(on); Notify(on ? "The launcher will check for updates when it starts." : "The launcher will not check for updates on its own."); }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Notify("Could not save that choice: " + error.Message, true); }
+            try { service.SetCheckOnStart(on); Notify(on ? Tr("The launcher will check for updates when it starts.") : Tr("The launcher will not check for updates on its own.")); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Notify(TrF($"Could not save that choice: {error.Message}"), true); }
         }));
-        page.Children.Add(Text("Updates install beside this folder as a new version folder. Your settings and saves stay in your user data folder and are never deleted, " +
-            "and this version stays in place as a fallback. Downloads are refused unless they match their published SHA-256 checksum.", 13, muted));
+        page.Children.Add(Text(Tr("Updates install beside this folder as a new version folder. Your settings and saves stay in your user data folder and are never deleted, and this version stays in place as a fallback. Downloads are refused unless they match their published SHA-256 checksum."), 13, muted));
     }
 
     async Task RunUpdateOperationAsync(Func<CancellationToken, Task> work)
@@ -557,9 +561,9 @@ public sealed partial class CompanionView : UserControl
         foreach (var button in rail.Children.OfType<Button>().Concat(checkButtons)) button.IsEnabled = false;
         navigation.IsEnabled = false;
         try { await work(operation.Token); }
-        catch (OperationCanceledException) { updateMessage = "Cancelled. Nothing was changed."; }
+        catch (OperationCanceledException) { updateMessage = Tr("Cancelled. Nothing was changed."); }
         catch (UpdateException error) { updateMessage = error.Message; }
-        catch (Exception error) { updateMessage = "The update stopped: " + error.Message; }
+        catch (Exception error) { updateMessage = TrF($"The update stopped: {error.Message}"); }
         finally
         {
             updateOperation = null;
@@ -573,9 +577,9 @@ public sealed partial class CompanionView : UserControl
 
     Task CheckUpdatesAsync() => RunUpdateOperationAsync(async token =>
     {
-        if (updateDetail is not null) updateDetail.Text = "Checking for a newer version…";
+        if (updateDetail is not null) updateDetail.Text = Tr("Checking for a newer version…");
         updateCheck = await updates!.CheckAsync(token);
-        updateMessage = updateCheck.IsNewer ? "Read what's new, then choose Download and install." : UpdateSummary(updateCheck);
+        updateMessage = updateCheck.IsNewer ? Tr("Read what's new, then choose Download and install.") : UpdateSummary(updateCheck);
     });
 
     async Task InstallUpdateAsync()
@@ -589,10 +593,10 @@ public sealed partial class CompanionView : UserControl
                 if (updateOperation is null || updateProgress is null || updateDetail is null) return;   // a late report must not overwrite the result
                 updateProgress.IsIndeterminate = value.Fraction is null;
                 if (value.Fraction is { } fraction) updateProgress.Value = fraction * 100;
-                updateDetail.Text = value.Phase == "Downloading" ? $"Downloading · {value.Done / 1048576.0:0.0} of {value.Total / 1048576.0:0.0} MB" : value.Phase + "…";
+                updateDetail.Text = value.Phase == "Downloading" ? TrF($"Downloading · {value.Done / 1048576.0:0.0} of {value.Total / 1048576.0:0.0} MB") : Tr(value.Phase) + "…";
             }));
             updateInstalled = await updates!.DownloadAndInstallAsync(release, progress, token);
-            updateMessage = $"Installed and verified {release.Version} in {updateInstalled.NewDirectory}. {string.Join(" ", updateInstalled.Warnings)}".Trim();
+            updateMessage = TrF($"Installed and verified {release.Version} in {updateInstalled.NewDirectory}. {string.Join(" ", updateInstalled.Warnings)}").Trim();
         });
     }
 
@@ -602,10 +606,10 @@ public sealed partial class CompanionView : UserControl
         try
         {
             updates!.SkipVersion(latest.Version);
-            foreach (var button in rail.Children.OfType<Button>().Where(button => button.Name == "nav:updates")) button.Content = "Updates";
-            updateMessage = $"Version {latest.Version} will not be announced at start-up. A later version will be.";
+            foreach (var button in rail.Children.OfType<Button>().Where(button => button.Name == "nav:updates")) { announced = null; button.Content = UpdatesTitle(); }
+            updateMessage = TrF($"Version {latest.Version} will not be announced at start-up. A later version will be.");
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { updateMessage = "Could not save that choice: " + error.Message; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { updateMessage = TrF($"Could not save that choice: {error.Message}"); }
         Notify(updateMessage);
         Navigate("updates");
     }
@@ -619,9 +623,9 @@ public sealed partial class CompanionView : UserControl
             if (Application.Current?.ApplicationLifetime is global::Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime desktop) desktop.Shutdown();
             else if (TopLevel.GetTopLevel(this) is Window window) window.Close();
         }
-        catch (Exception error) { Notify("Could not start the new version: " + error.Message + " Start it from " + updateInstalled.NewDirectory + "."); }
+        catch (Exception error) { Notify(TrF($"Could not start the new version: {error.Message} Start it from {updateInstalled.NewDirectory}.")); }
     }
 
-    record ProfileItem(ProfileDescriptor Profile) { public override string ToString() => Profile.Title; }
+    record ProfileItem(ProfileDescriptor Profile) { public override string ToString() => GameText(Profile.Title); }
     record PageItem(string Id, string Title) { public override string ToString() => Title; }
 }

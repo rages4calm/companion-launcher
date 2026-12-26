@@ -59,7 +59,21 @@ public sealed class ControllerSession : IUndoableExtension, IDisposable
     }
 
     public string Name => "controllers";
-    public IReadOnlyList<InputActionDefinition> Actions => game.InputActions;
+    /// <summary>The game's actions, their labels in the launcher's language (0.22.0).</summary>
+    public IReadOnlyList<InputActionDefinition> Actions
+    {
+        get
+        {
+            var source = game.InputActions;
+            var code = UiText.Code;
+            if (code == UiLanguages.English && game is not IGameAdapter { Definition.Languages.Count: > 0 }) return source;
+            if (translated is { } known && ReferenceEquals(known.Source, source) && known.Code == code) return known.Result;
+            var result = source.Select(action => action with { Label = GameText(action.Label), Group = GameText(action.Group) }).ToArray();
+            translated = (source, code, result);
+            return result;
+        }
+    }
+    private (IReadOnlyList<InputActionDefinition> Source, string Code, InputActionDefinition[] Result)? translated;
     public ControllerRuntimeFeatures Features => game.RuntimeFeatures;
     public int MaxPlayers => Math.Clamp(game.MaxPlayers, 1, 8);
     public IControllerBackend? Backend { get; }
@@ -104,7 +118,7 @@ public sealed class ControllerSession : IUndoableExtension, IDisposable
         }
         catch (Exception error) when (error is JsonException or InvalidDataException)
         {
-            Problem = $"The saved controller settings cannot be read, so changes made here are not saved. {error.Message} To start again, delete {store.FilePath}.";
+            Problem = TrF($"The saved controller settings cannot be read, so changes made here are not saved. {error.Message} To start again, delete {store.FilePath}.");
             return (null, "unreadable");
         }
     }
@@ -323,8 +337,8 @@ public sealed class ControllerSession : IUndoableExtension, IDisposable
     /// <summary>Waits for the next new press on the selected controller. Testing never changes bindings; only capture does.</summary>
     public void BeginCapture(string actionId, int slot)
     {
-        if (Mode != ControllerMode.Remap) throw new InvalidOperationException("Switch to Remap to change bindings.");
-        if (SelectedDevice is null) throw new InvalidOperationException("Connect a controller to capture a button, or pick one on the diagram.");
+        if (Mode != ControllerMode.Remap) throw new InvalidOperationException(Tr("Switch to Remap to change bindings."));
+        if (SelectedDevice is null) throw new InvalidOperationException(Tr("Connect a controller to capture a button, or pick one on the diagram."));
         Capturing = (actionId, slot);
         captureBaseline = Pressed.ToHashSet();
         captureHeld = null;

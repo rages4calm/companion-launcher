@@ -87,25 +87,25 @@ public sealed partial class CompanionView
     {
         var game = JukeboxGame!;
         jukeboxMeter = null; jukeboxTitle = jukeboxDetail = null;
-        page.Children.Add(Display("Jukebox", 26));
-        page.Children.Add(Text("The game's own music, played live from your game files. Nothing is saved to disk.", 14, muted));
+        page.Children.Add(Display(Tr("Jukebox"), 26));
+        page.Children.Add(Text(Tr("The game's own music, played live from your game files. Nothing is saved to disk."), 14, muted));
         if (game.JukeboxProcess(controller.Profile) is null)
         {
-            page.Children.Add(Text(game.JukeboxUnavailableReason(controller.Profile) ?? "The jukebox cannot play yet.", 14, muted));
+            page.Children.Add(Text(game.JukeboxUnavailableReason(controller.Profile) ?? Tr("The jukebox cannot play yet."), 14, muted));
             return;
         }
         if (EnsureJukebox() is not { } player)
         {
-            page.Children.Add(Text("Playing music here needs SDL3, which the game ships beside its executable. It was not found, or no sound device opened.", 14, muted));
+            page.Children.Add(Text(Tr("Playing music here needs SDL3, which the game ships beside its executable. It was not found, or no sound device opened."), 14, muted));
             return;
         }
         // Now playing: words on the left, the live loudness meter on the right.
         var words = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-        words.Children.Add(new TextBlock { Text = "NOW PLAYING", FontSize = 11, FontWeight = FontWeight.Bold, Foreground = ruleBrush, LetterSpacing = 1.5 });
-        jukeboxTitle = Display("Nothing playing", 24, titleBrush);
+        words.Children.Add(new TextBlock { Text = Tr("NOW PLAYING"), FontSize = 11, FontWeight = FontWeight.Bold, Foreground = ruleBrush, LetterSpacing = 1.5 });
+        jukeboxTitle = Display(Tr("Nothing playing"), 24, titleBrush);
         jukeboxTitle.Name = "jukebox.title";
         jukeboxTitle.TextTrimming = TextTrimming.CharacterEllipsis;
-        jukeboxDetail = Text("Choose a track below, or press Play.", 14, muted);
+        jukeboxDetail = Text(Tr("Choose a track below, or press Play."), 14, muted);
         jukeboxDetail.Name = "jukebox.detail";
         words.Children.Add(jukeboxTitle);
         words.Children.Add(jukeboxDetail);
@@ -117,33 +117,33 @@ public sealed partial class CompanionView
         page.Children.Add(new Border { Name = "jukebox.deck", Background = surface, Padding = new Thickness(20), CornerRadius = new CornerRadius(8), Child = deck });
 
         var row = new WrapPanel { Orientation = Orientation.Horizontal };
-        var play = Primary("Play", "jukebox.play", () => TogglePlay(game));
-        var previous = Button("Previous", "jukebox.previous", () => Skip(game, -1));
-        var next = Button("Next", "jukebox.next", () => Skip(game, 1));
-        string[] labels = ["Play one", "In order", "Repeat", "Shuffle"];
+        var play = Primary(Tr("Play", "music"), "jukebox.play", () => TogglePlay(game));
+        var previous = Button(Tr("Previous"), "jukebox.previous", () => Skip(game, -1));
+        var next = Button(Tr("Next"), "jukebox.next", () => Skip(game, 1));
+        string[] labels = [Tr("Play one"), Tr("In order"), Tr("Repeat"), Tr("Shuffle")];
         var mode = new ComboBox { Name = "jukebox.mode", ItemsSource = labels, SelectedIndex = (int)player.Mode, Width = 150, Margin = new Thickness(0, 0, 12, 8), VerticalAlignment = VerticalAlignment.Center };
-        global::Avalonia.Automation.AutomationProperties.SetName(mode, "Play order");
+        global::Avalonia.Automation.AutomationProperties.SetName(mode, Tr("Play order"));
         mode.SelectionChanged += (_, _) => { if (mode.SelectedIndex >= 0) { player.Mode = (JukeboxMode)mode.SelectedIndex; SaveJukeboxChoices(); } };
         var volume = new Slider { Name = "jukebox.volume", Minimum = 0, Maximum = 100, Value = Math.Round(player.Volume * 100), Width = 180, VerticalAlignment = VerticalAlignment.Center };
-        global::Avalonia.Automation.AutomationProperties.SetName(volume, "Music volume");
+        global::Avalonia.Automation.AutomationProperties.SetName(volume, Tr("Music volume"));
         volume.ValueChanged += (_, _) => { player.Volume = volume.Value / 100.0; SaveJukeboxChoices(); };
         foreach (var button in new Control[] { play, previous, next }) { button.Margin = new Thickness(0, 0, 8, 8); row.Children.Add(button); }
         row.Children.Add(mode);
-        row.Children.Add(new TextBlock { Text = "Volume", Foreground = muted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 8, 8) });
+        row.Children.Add(new TextBlock { Text = Tr("Volume"), Foreground = muted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 8, 8) });
         row.Children.Add(volume);
         page.Children.Add(row);
 
         var list = new StackPanel { Spacing = 4, Margin = new Thickness(0, 8, 0, 0) };
         foreach (var track in game.JukeboxTracks)
         {
-            var item = Button($"{track.Number,3}    {track.Title}" + (track.Scene.Length > 0 ? "   ·   " + track.Scene : ""), "jukebox.track:" + track.Number, () =>
+            var item = Button($"{track.Number,3}    {GameText(track.Title)}" + (track.Scene.Length > 0 ? "   ·   " + GameText(track.Scene) : ""), "jukebox.track:" + track.Number, () =>
             {
                 if (player.Current?.Number == track.Number && player.State is JukeboxState.Playing or JukeboxState.Fading or JukeboxState.Starting) player.Stop();
                 else player.Play(track);
             });
             item.HorizontalAlignment = HorizontalAlignment.Stretch;
             item.HorizontalContentAlignment = HorizontalAlignment.Left;
-            global::Avalonia.Automation.AutomationProperties.SetName(item, "Play " + track.Title);
+            global::Avalonia.Automation.AutomationProperties.SetName(item, TrF($"Play {GameText(track.Title)}"));
             list.Children.Add(item);
         }
         page.Children.Add(list);
@@ -173,7 +173,7 @@ public sealed partial class CompanionView
         var playing = player.State is JukeboxState.Playing or JukeboxState.Fading or JukeboxState.Starting;
         foreach (var button in global::Avalonia.LogicalTree.LogicalExtensions.GetLogicalDescendants(page).OfType<global::Avalonia.Controls.Button>())
         {
-            if (button.Name == "jukebox.play") button.Content = playing ? "Stop" : "Play";
+            if (button.Name == "jukebox.play") button.Content = playing ? Tr("Stop") : Tr("Play", "music");
             else if (button.Name?.StartsWith("jukebox.track:", StringComparison.Ordinal) == true)
             {
                 var on = playing && player.Current is { } now && button.Name == "jukebox.track:" + now.Number;
@@ -188,13 +188,13 @@ public sealed partial class CompanionView
     {
         if (jukeboxTitle is null || jukeboxDetail is null) return;
         var time = player.Position;
-        jukeboxTitle.Text = player.Current?.Title ?? "Nothing playing";
+        jukeboxTitle.Text = player.Current?.Title ?? Tr("Nothing playing");
         jukeboxDetail.Text = player.State switch
         {
-            JukeboxState.Starting => $"Track {player.Current?.Number} · starting…",
-            JukeboxState.Playing or JukeboxState.Fading => $"Track {player.Current?.Number} · {(int)time.TotalMinutes}:{time.Seconds:00}" + (player.State == JukeboxState.Fading ? " · fading out" : ""),
-            JukeboxState.Failed => player.Problem ?? "The jukebox stopped.",
-            _ => player.Current is null ? "Choose a track below, or press Play." : $"Track {player.Current.Number} · stopped",
+            JukeboxState.Starting => TrF($"Track {player.Current?.Number} · starting…"),
+            JukeboxState.Playing or JukeboxState.Fading => TrF($"Track {player.Current?.Number} · {(int)time.TotalMinutes}:{time.Seconds:00}{(player.State == JukeboxState.Fading ? Tr(" · fading out") : "")}"),
+            JukeboxState.Failed => player.Problem ?? Tr("The jukebox stopped."),
+            _ => player.Current is null ? Tr("Choose a track below, or press Play.") : TrF($"Track {player.Current.Number} · stopped"),
         };
     }
 

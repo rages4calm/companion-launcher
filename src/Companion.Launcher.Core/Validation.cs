@@ -37,7 +37,7 @@ public static class OptionValidation
         var errors = new List<string>();
         foreach (var option in definition.Options)
         {
-            if (!values.TryGetValue(option.Id, out var value)) errors.Add($"{option.Label}: a value is required.");
+            if (!values.TryGetValue(option.Id, out var value)) errors.Add(TrF($"{option.Label}: a value is required."));
             else if (ValidateValue(option, value) is { } error) errors.Add(error);
         }
         return errors;
@@ -56,8 +56,9 @@ public static class OptionValidation
             OptionKind.Key => value.ValueKind == JsonValueKind.String && KeyNames.Normalize(value.GetString(), option.KeyChords) is not null,
             _ => false
         };
-        return valid ? null : $"{option.Label}: invalid {option.Kind.ToString().ToLowerInvariant()} value" +
-            (option.Kind == OptionKind.Integer ? $" (range {option.Minimum?.ToString() ?? "any"} to {option.Maximum?.ToString() ?? "any"})." : ".");
+        return valid ? null : option.Kind == OptionKind.Integer && (option.Minimum ?? option.Maximum) is not null
+            ? TrF($"{option.Label}: enter a whole number from {option.Minimum?.ToString() ?? "…"} to {option.Maximum?.ToString() ?? "…"}.")
+            : TrF($"{option.Label}: this value cannot be used here.");
     }
 
     public static void ValidateDefinition(GameDefinition definition, IReadOnlyList<ProfileDescriptor> profiles)

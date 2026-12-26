@@ -27,7 +27,7 @@ internal sealed class ControllerDiagramControl : Control
         this.background = Of(background); this.surface = Of(surface); this.text = Of(text); this.muted = Of(muted); this.accent = Of(accent);
         Focusable = true;
         Cursor = new Cursor(StandardCursorType.Hand);
-        AutomationProperties.SetName(this, "Controller diagram");
+        AutomationProperties.SetName(this, Tr("Controller diagram"));
     }
 
     (double Scale, double X, double Y) Frame() => ControllerDiagram.Fit(Bounds.Width, Bounds.Height);
@@ -42,7 +42,7 @@ internal sealed class ControllerDiagramControl : Control
     public string Describe(PhysicalControl control)
     {
         var actions = BindingEditor.ActionsOn(Session.Profile, Session.Actions, control);
-        var bound = actions.Count == 0 ? "not bound" : string.Join(", ", actions.Select(pair => pair.Action.Label + (pair.Binding.Modifier is { } m ? $" (with {Session.Label(m)})" : "")));
+        var bound = actions.Count == 0 ? Tr("not bound") : string.Join(", ", actions.Select(pair => pair.Action.Label + (pair.Binding.Modifier is { } m ? TrF($" (with {Session.Label(m)})") : "")));
         return $"{PromptSets.Spoken(Session.Label(control))} ({Session.PositionName(control)}): {bound}";
     }
 
@@ -117,7 +117,7 @@ internal sealed class ControllerDiagramControl : Control
             if (diagram.HasInset)
             {
                 context.DrawRectangle(new SolidColorBrush(Blend(background, surface, .7)), null, new Rect(40, 8, 920, 112), 18, 18);
-                Centered(context, "TOP & REAR", 500, 113, 12, muted, false);
+                Centered(context, Tr("TOP & REAR"), 500, 113, 12, muted, false);
             }
             var bodyFill = new SolidColorBrush(Blend(background, surface, .45));
             var bodyPen = new Pen(new SolidColorBrush(line), 3);
@@ -179,7 +179,7 @@ internal sealed class ControllerDiagramControl : Control
         }
         if (Session.Layout.FallbackNote is { } note)
         {
-            var formatted = Format(note, 11, muted, false);
+            var formatted = Format(Tr(note), 11, muted, false);
             formatted.MaxTextWidth = Math.Max(40, Bounds.Width - 16);
             formatted.Trimming = TextTrimming.CharacterEllipsis;
             formatted.MaxLineCount = 1;

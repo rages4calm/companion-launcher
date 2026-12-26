@@ -34,10 +34,11 @@ public sealed record MusicPackStatus(
 {
     /// <summary>One plain sentence for the player.</summary>
     public string Summary(int total) => !Installed
-        ? "No music pack. The game plays its original music."
+        ? Tr("No music pack. The game plays its original music.")
         : Missing.Count == 0
-            ? $"All {total} tracks are here."
-            : $"{Found.Count} of {total} tracks are here. " + (Missing.Count == 1 ? "The other track plays" : $"The other {Missing.Count} play") + " the original music.";
+            ? TrF($"All {total} tracks are here.")
+            : Missing.Count == 1 ? TrF($"{Found.Count} of {total} tracks are here. The other track plays the original music.")
+            : TrF($"{Found.Count} of {total} tracks are here. The other {Missing.Count} play the original music.");
 }
 
 /// <summary>Imports MSU-1 packs (.pcm tracks) from a ZIP or a folder into the game's music folder.</summary>
@@ -93,13 +94,13 @@ public static class MusicPackImporter
     public static async Task<MusicPackStatus> ImportAsync(IMusicPackGame game, ProfileDescriptor profile, string source,
         IProgress<OperationProgress>? progress = null, CancellationToken cancellationToken = default)
     {
-        progress?.Report(new OperationProgress("Reading the music pack…", 0));
+        progress?.Report(new OperationProgress(Tr("Reading the music pack…"), 0));
         var (candidates, ignored, dispose) = Collect(game, source);
         try
         {
             var chosen = Choose(candidates, ignored);
             var target = Path.GetFullPath(game.MusicDirectory(profile));
-            var parent = Path.GetDirectoryName(target) ?? throw new IOException("The music folder has no parent folder.");
+            var parent = Path.GetDirectoryName(target) ?? throw new IOException(Tr("The music folder has no parent folder."));
             Directory.CreateDirectory(parent);
             var staging = Path.Combine(parent, "." + Path.GetFileName(target) + ".import-" + Guid.NewGuid().ToString("N")[..8]);
             Directory.CreateDirectory(staging);
@@ -109,12 +110,12 @@ public static class MusicPackImporter
                 foreach (var (number, candidate) in chosen.OrderBy(pair => pair.Key))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    progress?.Report(new OperationProgress($"Copying track {number} ({candidate.Name})", (double)done / chosen.Count));
+                    progress?.Report(new OperationProgress(TrF($"Copying track {number} ({candidate.Name})"), (double)done / chosen.Count));
                     var destination = Path.Combine(staging, game.TrackFileName(number));
                     await using (var input = candidate.Open())
                     await using (var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 16, useAsync: true))
                         await CopyLimitedAsync(input, output, MaximumTrackBytes, cancellationToken);
-                    if (new FileInfo(destination).Length != candidate.Length) throw new InvalidDataException($"{candidate.Name} could not be read completely.");
+                    if (new FileInfo(destination).Length != candidate.Length) throw new InvalidDataException(TrF($"{candidate.Name} could not be read completely."));
                     done++;
                 }
                 var known = Recognise(game, source);
@@ -132,7 +133,7 @@ public static class MusicPackImporter
                 staging = "";
             }
             finally { if (staging.Length > 0) TryDelete(staging); }
-            progress?.Report(new OperationProgress("Music pack imported.", 1));
+            progress?.Report(new OperationProgress(Tr("Music pack imported."), 1));
             return Read(game, profile);
         }
         finally { dispose(); }
@@ -170,14 +171,14 @@ public static class MusicPackImporter
             var file = Path.GetFileName(name);
             if (!file.EndsWith(".pcm", StringComparison.OrdinalIgnoreCase))
             {
-                if (file.Length > 0 && !file.StartsWith('.')) ignored.Add($"{file}: not a music track (the game needs no patch, ROM or .msu file)");
+                if (file.Length > 0 && !file.StartsWith('.')) ignored.Add(TrF($"{file}: not a music track (the game needs no patch, ROM or .msu file)"));
                 return;
             }
-            if (TrackNumber(file) is not { } number) { ignored.Add($"{file}: no track number in its name"); return; }
-            if (!known.Contains(number)) { ignored.Add($"{file}: track {number} is not one this game plays"); return; }
-            if (length < 8 || length > MaximumTrackBytes) { ignored.Add($"{file}: not a valid MSU-1 track (size)"); return; }
+            if (TrackNumber(file) is not { } number) { ignored.Add(TrF($"{file}: no track number in its name")); return; }
+            if (!known.Contains(number)) { ignored.Add(TrF($"{file}: track {number} is not one this game plays")); return; }
+            if (length < 8 || length > MaximumTrackBytes) { ignored.Add(TrF($"{file}: not a valid MSU-1 track (size)")); return; }
             var bytes = head();
-            if (bytes.Length < 4 || bytes[0] != 'M' || bytes[1] != 'S' || bytes[2] != 'U' || bytes[3] != '1') { ignored.Add($"{file}: not an MSU-1 track (no MSU1 header)"); return; }
+            if (bytes.Length < 4 || bytes[0] != 'M' || bytes[1] != 'S' || bytes[2] != 'U' || bytes[3] != '1') { ignored.Add(TrF($"{file}: not an MSU-1 track (no MSU1 header)")); return; }
             candidates.Add(new Candidate(file, Regex.Replace(Path.GetFileNameWithoutExtension(file), @"\d+", "#"), number, length, open));
         }
 
@@ -191,10 +192,10 @@ public static class MusicPackImporter
             }
             return (candidates, ignored, () => { });
         }
-        if (!File.Exists(source)) throw new FileNotFoundException("That file or folder does not exist.", source);
+        if (!File.Exists(source)) throw new FileNotFoundException(Tr("That file or folder does not exist."), source);
         ZipArchive zip;
         try { zip = ZipFile.OpenRead(source); }
-        catch (InvalidDataException) { throw new InvalidDataException("That file is not a ZIP archive. Choose the pack's .zip, or the folder you extracted it to."); }
+        catch (InvalidDataException) { throw new InvalidDataException(Tr("That file is not a ZIP archive. Choose the pack's .zip, or the folder you extracted it to.")); }
         foreach (var entry in zip.Entries)
         {
             if (entry.FullName.EndsWith('/') || entry.FullName.EndsWith('\\')) continue;
@@ -220,7 +221,7 @@ public static class MusicPackImporter
     static Dictionary<int, Candidate> Choose(List<Candidate> candidates, List<string> ignored)
     {
         if (candidates.Count == 0)
-            throw new InvalidDataException("No music tracks were found. An MSU-1 pack has .pcm files with a track number in each name.");
+            throw new InvalidDataException(Tr("No music tracks were found. An MSU-1 pack has .pcm files with a track number in each name."));
         var usual = candidates.GroupBy(c => c.Stem, StringComparer.OrdinalIgnoreCase).OrderByDescending(g => g.Count()).First().Key;
         var chosen = new Dictionary<int, Candidate>();
         foreach (var group in candidates.GroupBy(c => c.Number))
@@ -231,11 +232,11 @@ public static class MusicPackImporter
             if (main.Count == 1)
             {
                 chosen[group.Key] = main[0];
-                ignored.AddRange(list.Where(c => c != main[0]).Select(c => $"{c.Name}: another version of track {group.Key}; {main[0].Name} was used"));
+                ignored.AddRange(list.Where(c => c != main[0]).Select(c => TrF($"{c.Name}: another version of track {group.Key}; {main[0].Name} was used")));
             }
-            else ignored.AddRange(list.Select(c => $"{c.Name}: track {group.Key} appears more than once, so neither copy was used"));
+            else ignored.AddRange(list.Select(c => TrF($"{c.Name}: track {group.Key} appears more than once, so neither copy was used")));
         }
-        if (chosen.Count == 0) throw new InvalidDataException("Every track in this pack appears more than once, so none could be chosen.");
+        if (chosen.Count == 0) throw new InvalidDataException(Tr("Every track in this pack appears more than once, so none could be chosen."));
         return chosen;
     }
 
@@ -258,7 +259,7 @@ public static class MusicPackImporter
         while ((read = await input.ReadAsync(buffer, cancellationToken)) > 0)
         {
             total += read;
-            if (total > limit) throw new InvalidDataException("A track is larger than any MSU-1 track should be.");
+            if (total > limit) throw new InvalidDataException(Tr("A track is larger than any MSU-1 track should be."));
             await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
         }
     }

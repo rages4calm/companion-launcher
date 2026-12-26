@@ -13,6 +13,8 @@ try {
     $coreResult = ($coreOutput | Select-Object -Last 1) | ConvertFrom-Json
     & python -m unittest discover -s tests -p test_generator.py
     if ($LASTEXITCODE -ne 0) { throw 'Generator tests failed.' }
+    & python scripts/check_languages.py
+    if ($LASTEXITCODE -ne 0) { throw 'A language file is incomplete.' }
     # Compiles runtime/companion_input.h and reads the launcher's golden file; skipped (not failed) without a C compiler.
     # cmd merges stderr so Windows PowerShell does not turn unittest's stderr into a terminating error.
     $headerLog = & cmd /c "python -m unittest discover -v -s tests -p test_runtime_header.py 2>&1"

@@ -9,8 +9,8 @@ public sealed partial class LauncherForm
     private void BuildCreditsPage()
     {
         var credits = ((IGameCredits)controller.Adapter).Credits.Validated();
-        Heading("Credits", "");
-        var intro = palette.Label(credits.Intro, 11);
+        Heading(Tr("Credits"), "");
+        var intro = palette.Label(GameText(credits.Intro), 11);
         intro.Name = "credits.intro";
         page.Controls.Add(intro);
         if (credits.Links.Count > 0)
@@ -19,16 +19,16 @@ public sealed partial class LauncherForm
             for (var i = 0; i < credits.Links.Count; i++)
             {
                 var link = credits.Links[i];
-                var open = palette.Button(link.Label, () => OpenPage(link.Address), primary: i == 0, width: 170);
+                var open = palette.Button(GameText(link.Label), () => OpenPage(link.Address), primary: i == 0, width: 170);
                 open.Name = "credits.link:" + i;
-                open.AccessibleDescription = "Opens " + link.Address.AbsoluteUri + " in your browser";
+                open.AccessibleDescription = TrF($"Opens {link.Address.AbsoluteUri} in your browser");
                 actions.Controls.Add(open);
             }
         }
         foreach (var group in credits.Groups) page.Controls.Add(CreditCard(group));
         if (!string.IsNullOrWhiteSpace(credits.Closing))
         {
-            var closing = palette.Label(credits.Closing, 12, palette.Title);
+            var closing = palette.Label(GameText(credits.Closing), 12, palette.Title);
             closing.Name = "credits.closing";
             closing.Margin = Pad(0, 8, 0, 8);
             page.Controls.Add(closing);
@@ -67,15 +67,15 @@ public sealed partial class LauncherForm
             card.Controls.Add(label, column, row);
             if (wide) card.SetColumnSpan(label, columns);
         }
-        Add(group.Title, 0, 0, palette.Accent, FontStyle.Bold, 12, wide: true);
-        if (noteHeight > 0) Add(group.Note!, 0, 1, palette.Muted, size: 10, wide: true);
+        Add(GameText(group.Title), 0, 0, palette.Accent, FontStyle.Bold, 12, wide: true);
+        if (noteHeight > 0) Add(GameText(group.Note), 0, 1, palette.Muted, size: 10, wide: true);
         for (var i = 0; i < group.Entries.Count; i++)
         {
             var entry = group.Entries[i];
             if (roles)
             {
                 Add(entry.Name, 0, i + 2, null);
-                if (entry.Role is { } role) Add(role, 1, i + 2, palette.Muted);
+                if (entry.Role is { } role) Add(GameText(role), 1, i + 2, palette.Muted);
             }
             else Add(entry.Name, i / rows, i % rows + 2, null);
         }

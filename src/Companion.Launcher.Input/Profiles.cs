@@ -35,10 +35,10 @@ public sealed record StickSettings(double InnerDeadzone = 0.10, double OuterDead
     public IReadOnlyList<string> Validate(string name)
     {
         var errors = new List<string>();
-        if (InnerDeadzone is < 0 or > 0.9) errors.Add($"{name}: the inner deadzone must be between 0% and 90%.");
-        if (OuterDeadzone is < 0 or > 0.5) errors.Add($"{name}: the outer deadzone must be between 0% and 50%.");
-        if (InnerDeadzone + OuterDeadzone >= 0.95) errors.Add($"{name}: the deadzones leave no usable range.");
-        if (Sensitivity is < 0.25 or > 3) errors.Add($"{name}: sensitivity must be between 0.25 and 3.");
+        if (InnerDeadzone is < 0 or > 0.9) errors.Add(TrF($"{name}: the inner deadzone must be between 0% and 90%."));
+        if (OuterDeadzone is < 0 or > 0.5) errors.Add(TrF($"{name}: the outer deadzone must be between 0% and 50%."));
+        if (InnerDeadzone + OuterDeadzone >= 0.95) errors.Add(TrF($"{name}: the deadzones leave no usable range."));
+        if (Sensitivity is < 0.25 or > 3) errors.Add(TrF($"{name}: sensitivity must be between 0.25 and 3."));
         return errors;
     }
 
@@ -59,7 +59,7 @@ public sealed record TriggerSettings(double Deadzone = 0.05, double PressThresho
 {
     public IReadOnlyList<string> Validate(string name) =>
         Deadzone is < 0 or > 0.9 || PressThreshold is < 0.05 or > 0.95 || PressThreshold <= Deadzone
-            ? new[] { $"{name}: the trigger deadzone must be below its press point (5%–95%)." } : Array.Empty<string>();
+            ? new[] { TrF($"{name}: the trigger deadzone must be below its press point (5%–95%).") } : Array.Empty<string>();
     public double Apply(double value) => value <= Deadzone ? 0 : Math.Clamp((value - Deadzone) / (1 - Deadzone), 0, 1);
     public bool IsPressed(double value) => value >= PressThreshold;
 }
@@ -128,10 +128,10 @@ public static class ControllerConfigurationJson
     public static string Serialize(ControllerConfiguration configuration) => JsonSerializer.Serialize(configuration, Options);
     public static ControllerConfiguration Parse(string json)
     {
-        var configuration = JsonSerializer.Deserialize<ControllerConfiguration>(json, Options) ?? throw new InvalidDataException("The controller settings are empty.");
-        if (configuration.SchemaVersion is < 1 or > ControllerConfiguration.CurrentSchema) throw new InvalidDataException("These controller settings come from a newer launcher.");
-        if (configuration.Profiles.Count(profile => profile.DeviceKey is null) != 1) throw new InvalidDataException("Controller settings need exactly one default profile.");
-        if (configuration.Profiles.Select(profile => profile.Id).Distinct(StringComparer.Ordinal).Count() != configuration.Profiles.Count) throw new InvalidDataException("Duplicate controller profile.");
+        var configuration = JsonSerializer.Deserialize<ControllerConfiguration>(json, Options) ?? throw new InvalidDataException(Tr("The controller settings are empty."));
+        if (configuration.SchemaVersion is < 1 or > ControllerConfiguration.CurrentSchema) throw new InvalidDataException(Tr("These controller settings come from a newer launcher."));
+        if (configuration.Profiles.Count(profile => profile.DeviceKey is null) != 1) throw new InvalidDataException(Tr("Controller settings need exactly one default profile."));
+        if (configuration.Profiles.Select(profile => profile.Id).Distinct(StringComparer.Ordinal).Count() != configuration.Profiles.Count) throw new InvalidDataException(Tr("Duplicate controller profile."));
         return configuration;
     }
 }
@@ -197,9 +197,9 @@ public static class BindingEditor
         string actionId, PadBinding binding, int slot, ConflictPolicy policy, ControllerCapabilities? capabilities = null)
     {
         var action = actions.FirstOrDefault(value => value.Id == actionId) ?? throw new ArgumentException("Unknown action.", nameof(actionId));
-        if (binding.Modifier is not null && !action.AllowChord) throw new InvalidOperationException($"{action.Label} cannot use a button combination.");
+        if (binding.Modifier is not null && !action.AllowChord) throw new InvalidOperationException(TrF($"{action.Label} cannot use a button combination."));
         if (capabilities is not null && (!capabilities.Has(binding.Control) || binding.Modifier is { } m && !capabilities.Has(m)))
-            throw new InvalidOperationException("This controller does not have that control.");
+            throw new InvalidOperationException(Tr("This controller does not have that control."));
         if (slot < 0 || slot >= action.MaximumBindings) throw new ArgumentOutOfRangeException(nameof(slot));
         var bindings = Copy(profile.Bindings);
         var list = bindings.TryGetValue(actionId, out var existing) ? existing : bindings[actionId] = new();
@@ -243,18 +243,18 @@ public static class BindingEditor
     public static IReadOnlyList<string> Validate(ControllerProfile profile, IReadOnlyList<InputActionDefinition> actions)
     {
         var errors = new List<string>();
-        errors.AddRange(profile.LeftStick.Validate("Left stick"));
-        errors.AddRange(profile.RightStick.Validate("Right stick"));
-        errors.AddRange(profile.Triggers.Validate("Triggers"));
-        if (profile.Vibration.Strength is < 0 or > 100) errors.Add("Vibration strength must be 0–100%.");
+        errors.AddRange(profile.LeftStick.Validate(Tr("Left stick")));
+        errors.AddRange(profile.RightStick.Validate(Tr("Right stick")));
+        errors.AddRange(profile.Triggers.Validate(Tr("Triggers")));
+        if (profile.Vibration.Strength is < 0 or > 100) errors.Add(Tr("Vibration strength must be 0–100%."));
         foreach (var action in actions)
         {
             IReadOnlyList<PadBinding> bindings;
             try { bindings = profile.BindingsFor(action.Id); }
             catch (FormatException error) { errors.Add($"{action.Label}: {error.Message}"); continue; }
-            if (action.Required && bindings.Count == 0) errors.Add($"{action.Label} needs a controller binding.");
-            if (bindings.Count > action.MaximumBindings) errors.Add($"{action.Label} has too many bindings.");
-            if (!action.AllowChord && bindings.Any(binding => binding.Modifier is not null)) errors.Add($"{action.Label} cannot use a button combination.");
+            if (action.Required && bindings.Count == 0) errors.Add(TrF($"{action.Label} needs a controller binding."));
+            if (bindings.Count > action.MaximumBindings) errors.Add(TrF($"{action.Label} has too many bindings."));
+            if (!action.AllowChord && bindings.Any(binding => binding.Modifier is not null)) errors.Add(TrF($"{action.Label} cannot use a button combination."));
         }
         // Shared bindings are allowed when the player chose them; AllConflicts reports them as warnings.
         return errors;

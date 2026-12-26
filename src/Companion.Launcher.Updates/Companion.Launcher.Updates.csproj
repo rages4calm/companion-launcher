@@ -3,7 +3,7 @@
     <TargetFramework>net8.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>0.20.6</Version>
+    <Version>0.22.0</Version>
     <PackageId>Companion.Launcher.Updates</PackageId>
     <Authors>Carl Prewitt Jr.</Authors>
     <Description>Game-independent, verified, side-by-side self-update for Companion launchers (GitHub releases).</Description>
@@ -15,5 +15,6 @@
   <ItemGroup>
     <None Include="../../README.md" Pack="true" PackagePath="/" />
     <InternalsVisibleTo Include="Companion.Launcher.Tests" />
+    <ProjectReference Include="../Companion.Launcher.Core/Companion.Launcher.Core.csproj" />
   </ItemGroup>
 </Project>

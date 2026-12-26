@@ -26,7 +26,7 @@ public interface ILanguageGame
     /// <summary>Which language <paramref name="path"/> provides. Throw InvalidDataException with a plain reason when the
     /// game does not recognise it (a different version, a different game, a ROM instead of a patch).</summary>
     LanguagePatchMatch IdentifyPatch(ProfileDescriptor profile, string path) =>
-        throw new InvalidDataException("This game does not take translation patches.");
+        throw new InvalidDataException(Tr("This game does not take translation patches."));
 }
 
 /// <summary>Adds translation patches to the game's patch folder.</summary>
@@ -40,15 +40,15 @@ public static class LanguagePatches
     /// the game reads the patch when it starts.</summary>
     public static LanguagePatchMatch Add(ILanguageGame game, ProfileDescriptor profile, string path)
     {
-        var directory = game.PatchDirectory(profile) ?? throw new InvalidOperationException("This game does not take translation patches.");
+        var directory = game.PatchDirectory(profile) ?? throw new InvalidOperationException(Tr("This game does not take translation patches."));
         var full = Path.GetFullPath(path);
-        if (!File.Exists(full)) throw new FileNotFoundException("That file does not exist.", full);
+        if (!File.Exists(full)) throw new FileNotFoundException(Tr("That file does not exist."), full);
         var length = new FileInfo(full).Length;
-        if (length == 0 || length > MaximumBytes) throw new InvalidDataException("That is not a translation patch (its size is wrong).");
+        if (length == 0 || length > MaximumBytes) throw new InvalidDataException(Tr("That is not a translation patch (its size is wrong)."));
         Span<byte> head = stackalloc byte[8];
         using (var stream = File.OpenRead(full)) head = head[..stream.Read(head)];
         if (RomIdentity.ArchiveKind(head) is { } archive)
-            throw new InvalidDataException($"This is a {archive} archive. Extract it and choose the patch file inside.");
+            throw new InvalidDataException(TrF($"This is a {archive} archive. Extract it and choose the patch file inside."));
         var match = game.IdentifyPatch(profile, full);
         Directory.CreateDirectory(directory);
         var destination = Path.Combine(Path.GetFullPath(directory), Path.GetFileName(full));

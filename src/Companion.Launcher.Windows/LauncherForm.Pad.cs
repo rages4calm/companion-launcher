@@ -169,7 +169,8 @@ public sealed partial class LauncherForm
         var bestScore = double.MaxValue;
         foreach (var candidate in Focusables(this))
         {
-            if (candidate == from) continue;
+            // Up and down stay in their column: Left goes to the sidebar, whose foot is level with the page's last lines.
+            if (candidate == from || direction is UiCommand.Up or UiCommand.Down && IsRail(candidate) != IsRail(from)) continue;
             var box = candidate.RectangleToScreen(candidate.ClientRectangle);
             double along, across;
             switch (direction)
@@ -305,9 +306,10 @@ public sealed partial class LauncherForm
     {
         if (!sounds.Available) return null;
         var row = new FlowLayoutPanel { Name = "rail.sounds", FlowDirection = FlowDirection.LeftToRight, WrapContents = false, AutoSize = true, BackColor = palette.Rail, Margin = Pad(0, 0, 0, 6) };
-        var label = palette.Label("Sounds", 10, palette.Muted);
+        var label = palette.Label("", 10, palette.Muted);
         label.Margin = Pad(0, 6, 10, 0);
-        var toggle = new OnOffSwitch(palette) { Name = "rail.sounds-switch", Checked = preferences.Sounds, AccessibleName = "Interface sounds" };
+        var toggle = new OnOffSwitch(palette) { Name = "rail.sounds-switch", Checked = preferences.Sounds };
+        Live(() => { label.Text = Tr("Sounds"); toggle.AccessibleName = Tr("Interface sounds"); toggle.FitWords(); });
         toggle.CheckedChanged += (_, _) =>
         {
             preferences = preferences with { Sounds = toggle.Checked };
@@ -371,7 +373,7 @@ internal sealed class PromptStrip : Control
         if (same && Math.Abs(holdProgress - hold) < 0.01) return;
         prompts = next;
         hold = holdProgress;
-        AccessibleName = "Controller: " + string.Join(", ", prompts.Select(prompt => prompt.Glyph + " " + prompt.Action));
+        AccessibleName = TrF($"Controller: {string.Join(", ", prompts.Select(prompt => prompt.Glyph + " " + prompt.Action))}");
         Invalidate();
     }
 

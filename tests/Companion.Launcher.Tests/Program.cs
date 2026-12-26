@@ -152,11 +152,12 @@ var musicLanguageChecks = await MusicLanguageTests.RunAsync(temporary);
 checks += musicLanguageChecks;
 var padSoundChecks = PadSoundTests.Run(temporary) + PadSoundTests.AndroidInput() + PadSoundTests.BackButtons(temporary) + await ToolTests.Run() + AvailabilityTests.Run(temporary) + await PickedImportTests.Run(temporary);
 checks += padSoundChecks;
+var languageChecks = LanguageTests.Run();
 var jukeboxChecks = JukeboxTests.Run(exe);
 var sdlJoystickChecks = SdlJoystickTests.Run();
 if (sdlJoystickChecks > 0) checks += sdlJoystickChecks;
-checks += jukeboxChecks;
-Console.WriteLine(JsonSerializer.Serialize(new { passed = true, checks, updaterChecks, musicLanguageChecks, padSoundChecks, jukeboxChecks, sdlJoystickChecks = sdlJoystickChecks < 0 ? "skipped: set COMPANION_TEST_SDL3 to a folder with SDL3" : sdlJoystickChecks.ToString(), coreHelperChecks = kitChecks.Core, retroAchievementsChecks = kitChecks.RetroAchievements, controllerChecks = kitChecks.Controllers, data = temporary }));
+checks += jukeboxChecks + languageChecks;
+Console.WriteLine(JsonSerializer.Serialize(new { passed = true, checks, updaterChecks, musicLanguageChecks, padSoundChecks, jukeboxChecks, languageChecks, sdlJoystickChecks = sdlJoystickChecks < 0 ? "skipped: set COMPANION_TEST_SDL3 to a folder with SDL3" : sdlJoystickChecks.ToString(), coreHelperChecks = kitChecks.Core, retroAchievementsChecks = kitChecks.RetroAchievements, controllerChecks = kitChecks.Controllers, data = temporary }));
 return 0;
 
 class TestAdapter : JsonGameAdapterBase

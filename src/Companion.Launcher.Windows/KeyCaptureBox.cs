@@ -40,7 +40,7 @@ public sealed class KeyCaptureBox : Control
     public event Action<string>? Bound;
 
     [System.Diagnostics.CodeAnalysis.AllowNull]
-    public override string Text { get => Capturing ? "Press a key…" : KeyNames.Display(Value); set { } }
+    public override string Text { get => Capturing ? Tr("Press a key…") : KeyNames.Display(Value); set { } }
 
     public void Begin()
     {

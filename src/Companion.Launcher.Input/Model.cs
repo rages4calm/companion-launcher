@@ -60,18 +60,18 @@ public static class PhysicalControls
     /// <summary>Position words that never depend on the controller: used for accessibility names and the generic layout.</summary>
     public static string PositionName(PhysicalControl control) => control switch
     {
-        PhysicalControl.South => "Bottom face button", PhysicalControl.East => "Right face button",
-        PhysicalControl.West => "Left face button", PhysicalControl.North => "Top face button",
-        PhysicalControl.Back => "Left center button", PhysicalControl.Start => "Right center button", PhysicalControl.Guide => "Home button",
-        PhysicalControl.LeftStickPress => "Left stick press", PhysicalControl.RightStickPress => "Right stick press",
-        PhysicalControl.LeftShoulder => "Left shoulder", PhysicalControl.RightShoulder => "Right shoulder",
-        PhysicalControl.LeftTrigger => "Left trigger", PhysicalControl.RightTrigger => "Right trigger",
-        PhysicalControl.DpadUp => "D-pad up", PhysicalControl.DpadDown => "D-pad down", PhysicalControl.DpadLeft => "D-pad left", PhysicalControl.DpadRight => "D-pad right",
-        PhysicalControl.Misc1 => "Extra center button", PhysicalControl.Touchpad => "Touchpad press",
-        PhysicalControl.LeftPaddle1 => "Upper left rear button", PhysicalControl.LeftPaddle2 => "Lower left rear button",
-        PhysicalControl.RightPaddle1 => "Upper right rear button", PhysicalControl.RightPaddle2 => "Lower right rear button",
-        PhysicalControl.LeftStickUp => "Left stick up", PhysicalControl.LeftStickDown => "Left stick down", PhysicalControl.LeftStickLeft => "Left stick left", PhysicalControl.LeftStickRight => "Left stick right",
-        PhysicalControl.RightStickUp => "Right stick up", PhysicalControl.RightStickDown => "Right stick down", PhysicalControl.RightStickLeft => "Right stick left", PhysicalControl.RightStickRight => "Right stick right",
+        PhysicalControl.South => Tr("Bottom face button"), PhysicalControl.East => Tr("Right face button"),
+        PhysicalControl.West => Tr("Left face button"), PhysicalControl.North => Tr("Top face button"),
+        PhysicalControl.Back => Tr("Left center button"), PhysicalControl.Start => Tr("Right center button"), PhysicalControl.Guide => Tr("Home button"),
+        PhysicalControl.LeftStickPress => Tr("Left stick press"), PhysicalControl.RightStickPress => Tr("Right stick press"),
+        PhysicalControl.LeftShoulder => Tr("Left shoulder"), PhysicalControl.RightShoulder => Tr("Right shoulder"),
+        PhysicalControl.LeftTrigger => Tr("Left trigger"), PhysicalControl.RightTrigger => Tr("Right trigger"),
+        PhysicalControl.DpadUp => Tr("D-pad up"), PhysicalControl.DpadDown => Tr("D-pad down"), PhysicalControl.DpadLeft => Tr("D-pad left"), PhysicalControl.DpadRight => Tr("D-pad right"),
+        PhysicalControl.Misc1 => Tr("Extra center button"), PhysicalControl.Touchpad => Tr("Touchpad press"),
+        PhysicalControl.LeftPaddle1 => Tr("Upper left rear button"), PhysicalControl.LeftPaddle2 => Tr("Lower left rear button"),
+        PhysicalControl.RightPaddle1 => Tr("Upper right rear button"), PhysicalControl.RightPaddle2 => Tr("Lower right rear button"),
+        PhysicalControl.LeftStickUp => Tr("Left stick up"), PhysicalControl.LeftStickDown => Tr("Left stick down"), PhysicalControl.LeftStickLeft => Tr("Left stick left"), PhysicalControl.LeftStickRight => Tr("Left stick right"),
+        PhysicalControl.RightStickUp => Tr("Right stick up"), PhysicalControl.RightStickDown => Tr("Right stick down"), PhysicalControl.RightStickLeft => Tr("Right stick left"), PhysicalControl.RightStickRight => Tr("Right stick right"),
         _ => control.ToString(),
     };
 }

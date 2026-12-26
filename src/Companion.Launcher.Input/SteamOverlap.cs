@@ -6,7 +6,7 @@ namespace Companion.Launcher.Input;
 /// </summary>
 public static class SteamOverlap
 {
-    public const string Note = "Steam is also using this controller, so buttons may act twice. Close Steam, or add this launcher to Steam as a non-Steam game and start it there.";
+    public const string Note = /*tr*/ "Steam is also using this controller, so buttons may act twice. Close Steam, or add this launcher to Steam as a non-Steam game and start it there.";
 
     /// <summary>A real Valve controller, not the virtual one Steam makes for programs it started.</summary>
     public static bool IsValveHardware(ControllerDeviceInfo device) => device.Vendor == 0x28de && !device.IsSteamVirtual;

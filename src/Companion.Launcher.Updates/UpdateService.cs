@@ -77,7 +77,7 @@ public sealed class UpdateService : IDisposable
     public bool ManagedByRecompLauncher => UpdateEnvironment.IsManagedByRecompLauncher(Game.InstallDirectory, EnvironmentVariable);
 
     public const string RecompLauncherNote =
-        "RecompLauncher keeps this copy up to date. New releases arrive through RecompLauncher, which keeps your saves and settings.";
+        /*tr*/ "RecompLauncher keeps this copy up to date. New releases arrive through RecompLauncher, which keeps your saves and settings.";
 
     /// <summary>Whether this platform has a declared release asset. The start-up check runs only then; the Updates page and
     /// its Check button are always shown (0.9.0), answering "No releases published yet" before the first release.</summary>
@@ -129,7 +129,7 @@ public sealed class UpdateService : IDisposable
     public Task<UpdateInstallResult> DownloadAndInstallAsync(UpdateRelease release, IProgress<UpdateProgress>? progress = null, CancellationToken cancel = default)
     {
         if (CannotInstallReason is { } reason) throw new UpdateException(reason);
-        if (CurrentVersion is not null && !(release.Version > CurrentVersion)) throw new UpdateException("That version is not newer than this one.");
+        if (CurrentVersion is not null && !(release.Version > CurrentVersion)) throw new UpdateException(Tr("That version is not newer than this one."));
         return UpdateInstaller.DownloadAndInstallAsync(Game, release, client, progress, InstallOptions, cancel);
     }
 

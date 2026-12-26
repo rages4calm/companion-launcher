@@ -38,7 +38,7 @@ public sealed class UpdateClient : IDisposable
             if (url.IsDefaultPort && (host is "api.github.com" or "github.com" || host.EndsWith(".githubusercontent.com", StringComparison.Ordinal))) return;
         }
         if (testing && (url.IsFile || (url.Scheme == Uri.UriSchemeHttp && url.IsLoopback))) return;
-        throw new UpdateException($"Refused to download from {url.Scheme}://{url.Host}: updates only come over HTTPS from GitHub.");
+        throw new UpdateException(TrF($"Refused to download from {url.Scheme}://{url.Host}: updates only come over HTTPS from GitHub."));
     }
 
     /// <summary>
@@ -81,11 +81,11 @@ public sealed class UpdateClient : IDisposable
         }
         var digest = release.Package.Sha256;
         if (digest is null && published is null)
-            throw new UpdateException("This release has no published SHA-256 checksum, so the download cannot be verified. Nothing was downloaded or installed.");
+            throw new UpdateException(Tr("This release has no published SHA-256 checksum, so the download cannot be verified. Nothing was downloaded or installed."));
         if (digest is not null && published is not null && !string.Equals(digest, published, StringComparison.Ordinal))
-            throw new UpdateException("The release's two published checksums disagree. Nothing was installed; please report this to the developer.");
+            throw new UpdateException(Tr("The release's two published checksums disagree. Nothing was installed; please report this to the developer."));
         var expected = digest ?? published!;
-        if (release.Package.Size > source.MaxDownloadBytes) throw new UpdateException("The download is larger than this launcher accepts. It was refused.");
+        if (release.Package.Size > source.MaxDownloadBytes) throw new UpdateException(Tr("The download is larger than this launcher accepts. It was refused."));
 
         RequireAllowed(release.Package.Url);
         var partial = destination + ".partial";
@@ -98,7 +98,7 @@ public sealed class UpdateClient : IDisposable
             {
                 await using var input = await OpenAsync(release.Package.Url, "application/octet-stream", timeout.Token, cancel, out var lengthTask).ConfigureAwait(false);
                 var total = lengthTask ?? release.Package.Size;
-                if (total > source.MaxDownloadBytes) throw new UpdateException("The download is larger than this launcher accepts. It was refused.");
+                if (total > source.MaxDownloadBytes) throw new UpdateException(Tr("The download is larger than this launcher accepts. It was refused."));
                 using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
                 await using (var output = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 16, true))
                 {
@@ -108,10 +108,10 @@ public sealed class UpdateClient : IDisposable
                     while ((read = await input.ReadAsync(buffer, timeout.Token).ConfigureAwait(false)) > 0)
                     {
                         done += read;
-                        if (done > source.MaxDownloadBytes) throw new UpdateException("The download is larger than this launcher accepts. It was refused.");
+                        if (done > source.MaxDownloadBytes) throw new UpdateException(Tr("The download is larger than this launcher accepts. It was refused."));
                         hash.AppendData(buffer, 0, read);
                         await output.WriteAsync(buffer.AsMemory(0, read), timeout.Token).ConfigureAwait(false);
-                        progress?.Report(new("Downloading", done, Math.Max(total, done)));
+                        progress?.Report(new(/*tr*/ "Downloading", done, Math.Max(total, done)));
                     }
                     await output.FlushAsync(timeout.Token).ConfigureAwait(false);
                 }
@@ -119,19 +119,19 @@ public sealed class UpdateClient : IDisposable
             }
             catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
             {
-                throw new UpdateException("The download stalled. Check your connection and try again.");
+                throw new UpdateException(Tr("The download stalled. Check your connection and try again."));
             }
             catch (HttpRequestException error)
             {
-                throw new UpdateException("The download was interrupted. Check your connection and try again.", error);
+                throw new UpdateException(Tr("The download was interrupted. Check your connection and try again."), error);
             }
             catch (IOException error)
             {
-                throw new UpdateException("The download was interrupted: " + error.Message, error);
+                throw new UpdateException(TrF($"The download was interrupted: {error.Message}"), error);
             }
-            progress?.Report(new("Verifying", 1, 1));
+            progress?.Report(new(/*tr*/ "Verifying", 1, 1));
             if (!string.Equals(actual, expected, StringComparison.Ordinal))
-                throw new UpdateException($"The download does not match its published SHA-256 (expected {expected[..12]}…, got {actual[..12]}…). It was deleted and nothing was installed.");
+                throw new UpdateException(TrF($"The download does not match its published SHA-256 (expected {expected[..12]}…, got {actual[..12]}…). It was deleted and nothing was installed."));
             File.Move(partial, destination, overwrite: false);
             return actual;
         }
@@ -145,28 +145,28 @@ public sealed class UpdateClient : IDisposable
         try
         {
             await using var input = await OpenAsync(url, accept, timeout.Token, cancel, out var length).ConfigureAwait(false);
-            if (length > limit) throw new UpdateException("The update server sent an unexpectedly large response. It was refused.");
+            if (length > limit) throw new UpdateException(Tr("The update server sent an unexpectedly large response. It was refused."));
             using var memory = new MemoryStream();
             var buffer = new byte[1 << 14];
             int read;
             while ((read = await input.ReadAsync(buffer, timeout.Token).ConfigureAwait(false)) > 0)
             {
-                if (memory.Length + read > limit) throw new UpdateException("The update server sent an unexpectedly large response. It was refused.");
+                if (memory.Length + read > limit) throw new UpdateException(Tr("The update server sent an unexpectedly large response. It was refused."));
                 memory.Write(buffer, 0, read);
             }
             return memory.ToArray();
         }
         catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
         {
-            throw new UpdateException("The update server did not answer in time. Check your internet connection and try again.");
+            throw new UpdateException(Tr("The update server did not answer in time. Check your internet connection and try again."));
         }
         catch (IOException error) when (error is not FileNotFoundException and not DirectoryNotFoundException)
         {
-            throw new UpdateException("The update server's answer was interrupted. Try again later.", error);
+            throw new UpdateException(Tr("The update server's answer was interrupted. Try again later."), error);
         }
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
         {
-            throw new UpdateException("The test release list could not be found: " + url.LocalPath, error);
+            throw new UpdateException(TrF($"The test release list could not be found: {url.LocalPath}"), error);
         }
     }
 
@@ -191,8 +191,8 @@ public sealed class UpdateClient : IDisposable
         if (accept.Contains("github", StringComparison.Ordinal)) request.Headers.Add("X-GitHub-Api-Version", "2022-11-28");
         HttpResponseMessage response;
         try { response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false); }
-        catch (OperationCanceledException) when (!player.IsCancellationRequested) { throw new UpdateException("The update server did not answer in time. Check your internet connection and try again."); }
-        catch (HttpRequestException error) { throw new UpdateException("Could not reach the update server. Check your internet connection and try again.", error); }
+        catch (OperationCanceledException) when (!player.IsCancellationRequested) { throw new UpdateException(Tr("The update server did not answer in time. Check your internet connection and try again.")); }
+        catch (HttpRequestException error) { throw new UpdateException(Tr("Could not reach the update server. Check your internet connection and try again."), error); }
         try
         {
             if (response.RequestMessage?.RequestUri is { } final) RequireAllowed(final);
@@ -200,11 +200,11 @@ public sealed class UpdateClient : IDisposable
             {
                 var limited = response.Headers.TryGetValues("X-RateLimit-Remaining", out var left) && left.FirstOrDefault() == "0";
                 if (limited || response.StatusCode == (HttpStatusCode)429)
-                    throw new UpdateException("GitHub is limiting update checks from this network right now. Try again in a little while.");
-                throw new UpdateException($"The update server answered {(int)response.StatusCode} {response.ReasonPhrase}. Try again later.") { StatusCode = response.StatusCode };
+                    throw new UpdateException(Tr("GitHub is limiting update checks from this network right now. Try again in a little while."));
+                throw new UpdateException(TrF($"The update server answered {(int)response.StatusCode} {response.ReasonPhrase}. Try again later.")) { StatusCode = response.StatusCode };
             }
             if (response.Content.Headers.ContentLength is { } declared && declared > source.MaxDownloadBytes)
-                throw new UpdateException("The download is larger than this launcher accepts. It was refused.");
+                throw new UpdateException(Tr("The download is larger than this launcher accepts. It was refused."));
             var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
             return new ResponseStream(stream, response);
         }

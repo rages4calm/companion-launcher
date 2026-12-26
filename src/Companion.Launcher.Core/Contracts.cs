@@ -91,12 +91,16 @@ public sealed record OptionDefinition(
     public static OptionDefinition FolderPath(string id, string section, string label, string defaultValue, string help = "") =>
         new(id, section, label, OptionKind.Path, OptionValue.From(defaultValue), help) { Picker = PathPicker.Folder };
 
+    /// <summary>In a translated definition: the option as the game wrote it (an English "On" says more than its translation).</summary>
+    internal OptionDefinition? Original { get; init; }
+
     /// <summary>
     /// True for a Choice with exactly two values labelled On/Off (or Enabled/Disabled, Yes/No): shells show it as a switch,
     /// like a Boolean. <paramref name="on"/> and <paramref name="off"/> are the stored values.
     /// </summary>
     public bool IsOnOffChoice(out string on, out string off)
     {
+        if (Original is { } original) return original.IsOnOffChoice(out on, out off);
         on = off = "";
         if (Kind != OptionKind.Choice || Choices is not { Count: 2 } items) return false;
         static int Sense(string label) => label.Trim().ToLowerInvariant() switch
@@ -124,6 +128,12 @@ public sealed record GameDefinition(
     /// (e.g. ["Archipelago"] = "1. Install … 2. Save your player file …"). Line breaks are kept (0.15.0).
     /// </summary>
     public IReadOnlyDictionary<string, string> SectionIntros { get; init; } = new Dictionary<string, string>(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The game's own texts in other languages (0.22.0), e.g. <c>UiLanguage.Folder(Path.Combine(AppContext.BaseDirectory, "languages"))</c>.
+    /// The launcher brings its own words; these add the settings, help texts and tools.
+    /// </summary>
+    public IReadOnlyList<UiLanguage> Languages { get; init; } = Array.Empty<UiLanguage>();
 
     /// <summary>The intro for <paramref name="section"/>, or null.</summary>
     public string? SectionIntro(string section) => SectionIntros.TryGetValue(section, out var intro) && !string.IsNullOrWhiteSpace(intro) ? intro.Trim() : null;
@@ -186,7 +196,7 @@ public sealed class SettingsValidationException : InvalidOperationException
 
 public sealed class SettingsConflictException : IOException
 {
-    public SettingsConflictException() : base("Settings changed outside this window. They were reloaded; make your change again.") { }
+    public SettingsConflictException() : base(Tr("Settings changed outside this window. They were reloaded; make your change again.")) { }
 }
 
 public static class OptionValue

@@ -274,6 +274,35 @@ public LanguagePatchMatch IdentifyPatch(ProfileDescriptor profile, string path) 
 `LanguagePatches.Add` asks the game to identify a patch before copying it into `PatchDirectory`, so
 only patches the game will use are kept. The game applies them itself; the launcher never patches a ROM.
 
+## 4c. The launcher's own language (optional, 0.22.0)
+
+Section 4b is about the language the game is played in. This is about the launcher: its texts are translated in the kit
+(`src/Companion.Launcher.Core/Languages`), and the player picks a language in the sidebar. Your option names, help and
+messages are yours to translate. Ship one file per language:
+
+```json
+{ "language": "pt-BR", "name": "Português (Brasil)", "texts": { "Integer scaling": "Escala inteira", "Display": "Imagem" } }
+```
+
+The key is the English text exactly as your definition has it. A missing or empty text is shown in English. Texts the kit has
+already (On, Off, Music, Language…) need no line; give one to use another word.
+
+```csharp
+new GameDefinition(...) { Languages = UiLanguage.Folder(Path.Combine(AppContext.BaseDirectory, "languages")) }
+// Android, where files are assets:  Languages = new[] { UiLanguage.Read(Assets.Open("languages/pt-BR.json")) }
+```
+
+- **Write the file with the launcher itself:** `Your.Companion.exe --language-template pt-BR languages/pt-BR.json`. It lists your
+  options, sections, choices, profiles, presets, tools, credits and controller actions. Run it again after adding options: it
+  keeps the translations and adds what is new. Desktop projects on the Avalonia shell call `LanguageTemplate` in `Program.cs`
+  (see `samples/Companion.Desktop`).
+- **Texts made in code** (what `CheckReady` says, why an option is unavailable, track titles) are looked up in your file too.
+  Implement `IGameTexts` so that the template lists them. For a text with values in it, use `UiText.TrF($"Disc {number} is missing.")`;
+  its key is `Disc {0} is missing.`
+- **Values, ids and section names in code stay English.** Only what is shown is translated, so settings files do not change.
+- The launcher starts in the system's language only when your game has a file for it. Otherwise it starts in English and the player can choose.
+- Translations are longer than English. Look at every page once in each language.
+
 ## 5. Manual & extras (optional)
 
 Override `ReadLibrary` to give players the documents that shipped with the game: the manual,
@@ -674,7 +703,7 @@ What they add on top of 0.2.0, and where it lands now:
 - **Settings.** Lagoon's native INI editor maps onto `IniDocument` plus `NativeFileStore`.
   Its edition chooser, X68000 setup and save-copy tools stay game code, exposed as tools.
 
-A migration should bump the pins to 0.20.6 in a branch of that game, build against copied
+A migration should bump the pins to 0.22.0 in a branch of that game, build against copied
 fixtures, prove that settings, save and token paths are unchanged, and replace the released
 launcher only when the owner asks.
 

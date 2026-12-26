@@ -12,15 +12,15 @@ public sealed partial class CompanionView
     void BuildCredits()
     {
         var credits = ((IGameCredits)controller.Adapter).Credits.Validated();
-        page.Children.Add(Display("Credits", 28));
-        var intro = Text(credits.Intro, 15);
+        page.Children.Add(Display(Tr("Credits"), 28));
+        var intro = Text(GameText(credits.Intro), 15);
         intro.Name = "credits.intro";
         page.Children.Add(intro);
         var links = new WrapPanel();
         for (var i = 0; i < credits.Links.Count; i++)
         {
             var link = credits.Links[i];
-            var open = Button(link.Label, "credits.link:" + i, () => _ = OpenPageAsync(link.Address));
+            var open = Button(GameText(link.Label), "credits.link:" + i, () => _ = OpenPageAsync(link.Address));
             if (i == 0) { open.Background = accent; open.Foreground = background; }
             ToolTip.SetTip(open, link.Address.AbsoluteUri);
             links.Children.Add(open);
@@ -29,16 +29,16 @@ public sealed partial class CompanionView
         foreach (var group in credits.Groups)
         {
             var body = new StackPanel { Spacing = 8 };
-            var title = Text(group.Title, 17, accent);
+            var title = Text(GameText(group.Title), 17, accent);
             title.FontWeight = FontWeight.Bold;
             body.Children.Add(title);
-            if (!string.IsNullOrWhiteSpace(group.Note)) body.Children.Add(Text(group.Note, 13, muted));
+            if (!string.IsNullOrWhiteSpace(group.Note)) body.Children.Add(Text(GameText(group.Note), 13, muted));
             if (group.Entries.Any(entry => entry.Role is not null))
                 foreach (var entry in group.Entries)
                 {
                     var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*") };
                     row.Children.Add(Text(entry.Name, 15));
-                    if (entry.Role is { } role) { var words = Text(role, 15, muted); Grid.SetColumn(words, 1); row.Children.Add(words); }
+                    if (entry.Role is { } role) { var words = Text(GameText(role), 15, muted); Grid.SetColumn(words, 1); row.Children.Add(words); }
                     body.Children.Add(row);
                 }
             else
@@ -51,7 +51,7 @@ public sealed partial class CompanionView
             card.Name = "credits.group:" + group.Title;
             page.Children.Add(card);
         }
-        if (!string.IsNullOrWhiteSpace(credits.Closing)) page.Children.Add(Text(credits.Closing, 16));
+        if (!string.IsNullOrWhiteSpace(credits.Closing)) page.Children.Add(Text(GameText(credits.Closing), 16));
     }
 
     /// <summary>Credits are read, not chosen: up and down scroll the page. False at the end, or on another page.</summary>

@@ -155,18 +155,18 @@ public static class UpdateInstaller
     /// <summary>Why this launcher cannot update itself, or null when it can.</summary>
     public static string? CannotSelfUpdateReason(IUpdatableGame game, string? platform)
     {
-        if (platform is null) return "Self-update is not available on this platform.";
-        if (!game.UpdateSource.AssetPatterns.ContainsKey(platform)) return $"No {platform} builds are published for this game.";
+        if (platform is null) return Tr("Self-update is not available on this platform.");
+        if (!game.UpdateSource.AssetPatterns.ContainsKey(platform)) return TrF($"No {platform} builds are published for this game.");
         string install;
         try { install = Path.GetFullPath(game.InstallDirectory); }
-        catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException) { return "The install folder could not be read."; }
-        if (Path.GetDirectoryName(install.TrimEnd(Path.DirectorySeparatorChar)) is null) return "The launcher cannot update itself from a drive's root folder.";
+        catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException) { return Tr("The install folder could not be read."); }
+        if (Path.GetDirectoryName(install.TrimEnd(Path.DirectorySeparatorChar)) is null) return Tr("The launcher cannot update itself from a drive's root folder.");
         if (UpdateEnvironment.IsManagedByRecompLauncher(install))
-            return "RecompLauncher manages this install. Update the game from RecompLauncher instead.";
+            return Tr("RecompLauncher manages this install. Update the game from RecompLauncher instead.");
         if (!File.Exists(UpdatePaths.Combine(install, game.UpdateSource.LauncherPath)))
-            return "This launcher is not running from an installed release folder, so it cannot update itself.";
+            return Tr("This launcher is not running from an installed release folder, so it cannot update itself.");
         if (UpdatePaths.IsInside(game.UpdateDataDirectory, install))
-            return "This game keeps its update preferences inside the install folder. Updates need a user data folder outside it.";
+            return Tr("This game keeps its update preferences inside the install folder. Updates need a user data folder outside it.");
         return null;
     }
 
@@ -179,19 +179,19 @@ public static class UpdateInstaller
         var root = Path.GetFullPath(staging);
         Directory.CreateDirectory(root);
         using var zip = ZipFile.OpenRead(zipPath);
-        if (zip.Entries.Count > MaxEntries) throw new UpdateException("The package lists far too many files. It was refused.");
+        if (zip.Entries.Count > MaxEntries) throw new UpdateException(Tr("The package lists far too many files. It was refused."));
         var names = new List<(ZipArchiveEntry Entry, string[] Parts)>();
         foreach (var entry in zip.Entries)
         {
             var name = entry.FullName.Replace('\\', '/');
             var parts = name.Split('/');
             if (name.StartsWith('/') || name.Contains(':') || name.Contains('\0') || Path.IsPathRooted(name) || parts.Any(part => part is ".." or "."))
-                throw new UpdateException($"The package contains an unsafe path ({entry.FullName}). It was refused.");
+                throw new UpdateException(TrF($"The package contains an unsafe path ({entry.FullName}). It was refused."));
             if (name.EndsWith('/')) continue;
-            if (parts.Any(part => part.Length == 0)) throw new UpdateException($"The package contains an unsafe path ({entry.FullName}). It was refused.");
+            if (parts.Any(part => part.Length == 0)) throw new UpdateException(TrF($"The package contains an unsafe path ({entry.FullName}). It was refused."));
             names.Add((entry, parts));
         }
-        if (names.Count == 0) throw new UpdateException("The package is empty. It was refused.");
+        if (names.Count == 0) throw new UpdateException(Tr("The package is empty. It was refused."));
         var strip = names.All(item => item.Parts.Length > 1) && names.Select(item => item.Parts[0]).Distinct(StringComparer.Ordinal).Count() == 1 ? 1 : 0;
         var seen = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         var files = new List<string>();
@@ -199,19 +199,19 @@ public static class UpdateInstaller
         foreach (var (entry, parts) in names)
         {
             var relative = string.Join('/', parts.Skip(strip));
-            if (relative is ManifestName or MarkerName) throw new UpdateException($"The package contains a reserved file ({relative}). It was refused.");
-            if (!seen.Add(relative)) throw new UpdateException($"The package lists {relative} twice. It was refused.");
+            if (relative is ManifestName or MarkerName) throw new UpdateException(TrF($"The package contains a reserved file ({relative}). It was refused."));
+            if (!seen.Add(relative)) throw new UpdateException(TrF($"The package lists {relative} twice. It was refused."));
             total += Math.Max(0, entry.Length);
-            if (total > maxBytes) throw new UpdateException("The package unpacks to more than this launcher accepts. It was refused.");
+            if (total > maxBytes) throw new UpdateException(Tr("The package unpacks to more than this launcher accepts. It was refused."));
             files.Add(relative);
         }
-        if (!seen.Contains(launcherPath)) throw new UpdateException($"The package is missing {launcherPath}. It was refused.");
+        if (!seen.Contains(launcherPath)) throw new UpdateException(TrF($"The package is missing {launcherPath}. It was refused."));
         foreach (var (entry, parts) in names)
         {
             var target = UpdatePaths.Combine(root, string.Join('/', parts.Skip(strip)));
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             entry.ExtractToFile(target, overwrite: false);
-            if (new FileInfo(target).Length != entry.Length) throw new UpdateException("The package is damaged. It was refused.");
+            if (new FileInfo(target).Length != entry.Length) throw new UpdateException(Tr("The package is damaged. It was refused."));
         }
         return (root, files);
     }
@@ -246,17 +246,17 @@ public static class UpdateInstaller
         options ??= new();
         var source = game.UpdateSource;
         var oldDir = Path.GetFullPath(game.InstallDirectory).TrimEnd(Path.DirectorySeparatorChar);
-        var parent = Path.GetDirectoryName(oldDir) ?? throw new UpdateException("The launcher cannot update itself from a drive's root folder.");
+        var parent = Path.GetDirectoryName(oldDir) ?? throw new UpdateException(Tr("The launcher cannot update itself from a drive's root folder."));
         var previousVersion = SemanticVersion.TryParse(game.CurrentVersion, out var parsed) ? parsed : null;
         var folderName = FolderNameFor(oldDir, previousVersion, release.Version);
         var target = Path.Combine(parent, folderName);
-        if (string.Equals(target, oldDir, PathComparison)) throw new UpdateException("This version is already installed here.");
+        if (string.Equals(target, oldDir, PathComparison)) throw new UpdateException(Tr("This version is already installed here."));
         if (Directory.Exists(target) || File.Exists(target))
-            throw new UpdateException($"A folder named {folderName} already exists next to this install. Rename or remove it, then try again.");
+            throw new UpdateException(TrF($"A folder named {folderName} already exists next to this install. Rename or remove it, then try again."));
         if (!UpdatePaths.IsInside(workDirectory, parent)) throw new UpdateException("Internal error: the update work folder must sit beside the install.");
-        if (UpdatePaths.IsInside(game.UpdateDataDirectory, oldDir)) throw new UpdateException("Updates need a user data folder outside the install.");
+        if (UpdatePaths.IsInside(game.UpdateDataDirectory, oldDir)) throw new UpdateException(Tr("Updates need a user data folder outside the install."));
 
-        progress?.Report(new("Unpacking", 0, 1));
+        progress?.Report(new(/*tr*/ "Unpacking", 0, 1));
         options.Step?.Invoke("unpack");
         var (staged, files) = ExtractVerified(verifiedZip, Path.Combine(workDirectory, "extract"), source.LauncherPath, source.MaxDownloadBytes);
         File.WriteAllText(Path.Combine(staged, ManifestName), JsonSerializer.Serialize(new PackageManifest(release.Version.ToString(), files.ToList()), Json), new UTF8Encoding(false));
@@ -272,7 +272,7 @@ public static class UpdateInstaller
             options.Step?.Invoke("switch-folder");
             Directory.Move(staged, target);   // same volume: the whole folder appears at once
             created = true;
-            progress?.Report(new("Carrying your files", 0, 1));
+            progress?.Report(new(/*tr*/ "Carrying your files", 0, 1));
             context = new UpdateMigrationContext(oldDir, target, previousVersion, release.Version, Path.GetFullPath(game.UpdateDataDirectory), files, options.Step);
             if (game.CarryPlayerFiles) context.CarryPlayerFiles();
             game.MigrateInstall(context);
@@ -287,7 +287,7 @@ public static class UpdateInstaller
             pointerWritten = true;
             File.Move(temporary, pointerPath, overwrite: true);   // atomic replace on the same volume
             options.Step?.Invoke("switched");
-            progress?.Report(new("Installed", 1, 1));
+            progress?.Report(new(/*tr*/ "Installed", 1, 1));
         }
         catch (Exception error)
         {
@@ -299,25 +299,25 @@ public static class UpdateInstaller
                     if (previousPointer is null) { if (File.Exists(pointerPath)) File.Delete(pointerPath); }
                     else File.WriteAllBytes(pointerPath, previousPointer);
                 }
-                catch (Exception undo) { problems.Add($"restore {pointerPath} ({undo.Message})"); }
+                catch (Exception undo) { problems.Add(TrF($"restore {pointerPath} ({undo.Message})")); }
                 foreach (var leftover in Directory.EnumerateFiles(parent, PointerName + ".*.tmp")) TryDelete(leftover);
             }
             if (created)
             {
                 try { DeleteTree(target); }
-                catch (Exception undo) { problems.Add($"remove {target} by hand ({undo.Message})"); }
+                catch (Exception undo) { problems.Add(TrF($"remove {target} by hand ({undo.Message})")); }
             }
             if (error is OperationCanceledException && problems.Count == 0) throw;
             var why = error is UpdateException ? error.Message : error.Message.TrimEnd('.') + ".";
             throw new UpdateException(problems.Count == 0
-                ? $"The update could not be installed: {why} Your current version was left exactly as it was."
-                : $"The update failed ({why}) and could not be fully undone: {string.Join("; ", problems)}.", error);
+                ? TrF($"The update could not be installed: {why} Your current version was left exactly as it was.")
+                : TrF($"The update failed ({why}) and could not be fully undone: {string.Join("; ", problems)}."), error);
         }
 
         var warnings = new List<string>();
         var shortcuts = new List<string>();
         try { shortcuts.AddRange(Shortcuts.Retarget(oldDir, target, options.ShortcutDirectories ?? Shortcuts.DefaultDirectories())); }
-        catch (Exception error) { warnings.Add("Shortcuts could not be updated: " + error.Message); }
+        catch (Exception error) { warnings.Add(TrF($"Shortcuts could not be updated: {error.Message}")); }
         return new(release.Version, oldDir, target, UpdatePaths.Combine(target, source.LauncherPath), context.Carried.ToList(), shortcuts, warnings);
     }
 
@@ -326,11 +326,11 @@ public static class UpdateInstaller
         IProgress<UpdateProgress>? progress = null, UpdateInstallOptions? options = null, CancellationToken cancel = default)
     {
         var oldDir = Path.GetFullPath(game.InstallDirectory).TrimEnd(Path.DirectorySeparatorChar);
-        var parent = Path.GetDirectoryName(oldDir) ?? throw new UpdateException("The launcher cannot update itself from a drive's root folder.");
+        var parent = Path.GetDirectoryName(oldDir) ?? throw new UpdateException(Tr("The launcher cannot update itself from a drive's root folder."));
         FileStream gate;
         try { gate = new FileStream(Path.Combine(parent, LockName), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose); }
-        catch (UnauthorizedAccessException) { throw new UpdateException($"The launcher cannot write to {parent}. Move the game folder somewhere you own to use updates. Administrator rights are never needed."); }
-        catch (IOException) { throw new UpdateException("Another update is already running."); }
+        catch (UnauthorizedAccessException) { throw new UpdateException(TrF($"The launcher cannot write to {parent}. Move the game folder somewhere you own to use updates. Administrator rights are never needed.")); }
+        catch (IOException) { throw new UpdateException(Tr("Another update is already running.")); }
         var work = Path.Combine(parent, WorkPrefix + Guid.NewGuid().ToString("N")[..8]);
         try
         {

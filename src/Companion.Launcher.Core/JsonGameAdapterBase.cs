@@ -37,7 +37,7 @@ public abstract class JsonGameAdapterBase : IGameAdapter
     public abstract Readiness CheckReady(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values);
     public abstract LaunchPlan BuildLaunchPlan(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values, bool resume);
     public virtual Task SetupAsync(ProfileDescriptor profile, IProgress<OperationProgress>? progress, CancellationToken cancellationToken) =>
-        Task.FromException(new NotSupportedException("This adapter does not provide setup."));
+        Task.FromException(new NotSupportedException(Tr("This adapter does not provide setup.")));
     public virtual AchievementSnapshot ReadAchievements(ProfileDescriptor profile) => new("Achievements", Array.Empty<AchievementEntry>());
     public virtual IReadOnlyList<LibraryDocument> ReadLibrary(ProfileDescriptor profile) => Array.Empty<LibraryDocument>();
 }

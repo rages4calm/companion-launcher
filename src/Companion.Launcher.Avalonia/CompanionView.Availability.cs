@@ -19,7 +19,7 @@ public sealed partial class CompanionView
     OptionAvailability AskAvailability()
     {
         var answer = controller.CheckAvailability();
-        if (controller.AvailabilityError is { } error) Notify("Could not check which settings go together: " + error, true);
+        if (controller.AvailabilityError is { } error) Notify(TrF($"Could not check which settings go together: {error}"), true);
         return answer;
     }
 
@@ -49,11 +49,11 @@ public sealed partial class CompanionView
                 note.Text = text ?? "";
                 note.IsVisible = text is not null;
                 note.Focusable = reason is not null;
-                AutomationProperties.SetName(note, text is null ? "" : reason is null ? $"{option.Label}. {text}" : $"{option.Label} is not available. {text}");
+                AutomationProperties.SetName(note, text is null ? "" : reason is null ? $"{option.Label}. {text}" : TrF($"{option.Label} is not available. {text}"));
             }
         }
         AutomationProperties.SetName(input, option.Label);
-        AutomationProperties.SetHelpText(input, text is null ? option.Help : ((reason is null ? text : "Not available. " + reason) + " " + option.Help).Trim());
+        AutomationProperties.SetHelpText(input, text is null ? option.Help : ((reason is null ? text : TrF($"Not available. {reason}")) + " " + option.Help).Trim());
         var controls = page.GetLogicalDescendants().OfType<Control>().Where(control => control == input || control.Name == "browse:" + option.Id);
         foreach (var control in controls)
         {
@@ -75,7 +75,7 @@ public sealed partial class CompanionView
             {
                 Select(box, IndexOf(box, saved));
                 sounds.Play(UiSound.Error);
-                Notify(picked.Label + " is not available: " + reason, true);
+                Notify(TrF($"{picked.Label} is not available: {reason}"), true);
                 return;
             }
             CommitOption(option, OptionValue.From(picked.Value));

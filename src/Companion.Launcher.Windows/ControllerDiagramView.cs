@@ -24,7 +24,7 @@ internal sealed class ControllerDiagramView : Control
         TabStop = true;
         BackColor = palette.Surface;
         AccessibleRole = AccessibleRole.Diagram;
-        AccessibleName = "Controller diagram";
+        AccessibleName = Tr("Controller diagram");
         Cursor = Cursors.Hand;
     }
 
@@ -59,7 +59,7 @@ internal sealed class ControllerDiagramView : Control
     {
         var actions = BindingEditor.ActionsOn(Session.Profile, Session.Actions, control);
         var label = Session.Label(control);
-        var bound = actions.Count == 0 ? "not bound" : string.Join(", ", actions.Select(pair => pair.Action.Label + (pair.Binding.Modifier is { } m ? $" (with {Session.Label(m)})" : "")));
+        var bound = actions.Count == 0 ? Tr("not bound") : string.Join(", ", actions.Select(pair => pair.Action.Label + (pair.Binding.Modifier is { } m ? TrF($" (with {Session.Label(m)})") : "")));
         return $"{PromptSets.Spoken(label)} ({Session.PositionName(control)}): {bound}";
     }
 
@@ -126,7 +126,7 @@ internal sealed class ControllerDiagramView : Control
             using var insetBrush = new SolidBrush(Blend(palette.Background, palette.Surface, .7f));
             using var insetPath = Round(40, 8, 920, 112, 18);
             g.FillPath(insetBrush, insetPath);
-            Centered(g, "TOP & REAR", 500, 113, 12, palette.Muted, false);
+            Centered(g, Tr("TOP & REAR"), 500, 113, 12, palette.Muted, false);
         }
         using (var fill = new SolidBrush(bodyFill))
         using (var pen = new Pen(line, 3f))
@@ -204,7 +204,7 @@ internal sealed class ControllerDiagramView : Control
         }
         g.Restore(state);
         if (Session.Layout.FallbackNote is { } note)
-            TextRenderer.DrawText(g, note, LauncherPalette.Font(9), new Rectangle(Px(8), ClientSize.Height - Px(24), ClientSize.Width - Px(16), Px(20)), palette.Muted, TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+            TextRenderer.DrawText(g, Tr(note), LauncherPalette.Font(9), new Rectangle(Px(8), ClientSize.Height - Px(24), ClientSize.Width - Px(16), Px(20)), palette.Muted, TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
     }
 
     private static string Trim(string text, int length) => text.Length <= length ? text : text[..(length - 1)] + "…";

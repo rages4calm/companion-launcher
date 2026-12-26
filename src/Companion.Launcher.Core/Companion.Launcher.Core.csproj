@@ -3,7 +3,7 @@
     <TargetFramework>net8.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>0.20.6</Version>
+    <Version>0.22.0</Version>
     <PackageId>Companion.Launcher.Core</PackageId>
     <Authors>Carl Prewitt Jr.</Authors>
     <Description>Game-independent Companion launcher contracts, settings and process helpers.</Description>
@@ -11,4 +11,8 @@
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
   <ItemGroup><None Include="../../README.md" Pack="true" PackagePath="/" /></ItemGroup>
+  <ItemGroup>
+    <!-- WithCulture: "pt-BR" in the name would otherwise move it into a satellite assembly. -->
+    <EmbeddedResource Include="Languages/*.json" LogicalName="languages/%(Filename)%(Extension)" WithCulture="false" />
+  </ItemGroup>
 </Project>

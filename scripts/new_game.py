@@ -8,7 +8,7 @@ import json
 import re
 from pathlib import Path
 
-VERSION = "0.20.6"
+VERSION = "0.22.0"
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -295,6 +295,8 @@ internal static class Program
         if (RecompLauncherPrepare.IsRequested(args)) { Environment.ExitCode = RecompLauncherPrepare.Run(new GameAdapter(), args); return; }
         // Straight to the game under RecompLauncher's Big Picture mode, or with --play, when nothing needs choosing.
         if (DirectPlay.IsRequested(args) && DirectPlay.Run(new LauncherController(new GameAdapter()), Console.Error) is { } exitCode) { Environment.ExitCode = exitCode; return; }
+        // --language-template pt-BR languages/pt-BR.json: the file to translate this game's texts in.
+        if (Companion.Launcher.Input.LanguageTemplate.IsRequested(args)) { Environment.ExitCode = Companion.Launcher.Input.LanguageTemplate.Run(new GameAdapter(), args, Console.Error); return; }
         CompanionApp.AdapterFactory = () => new GameAdapter();
         AppBuilder.Configure<CompanionApp>().UsePlatformDetect().WithInterFont().StartWithClassicDesktopLifetime(args);
     }

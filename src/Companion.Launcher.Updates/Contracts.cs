@@ -206,7 +206,7 @@ internal static class UpdatePaths
         var full = Path.GetFullPath(Path.Combine(root, relative));
         var prefix = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
         if (!full.StartsWith(prefix, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
-            throw new UpdateException("Refused a path outside the install: " + relative);
+            throw new UpdateException(TrF($"Refused a path outside the install: {relative}"));
         return full;
     }
 

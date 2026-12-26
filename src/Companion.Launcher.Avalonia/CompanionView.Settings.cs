@@ -37,7 +37,7 @@ public sealed partial class CompanionView
         {
             option.IsOnOffChoice(out var onValue, out var offValue);
             var on = option.Kind == OptionKind.Boolean ? value.ValueKind == JsonValueKind.True : value.GetString() == onValue;
-            var toggle = new ToggleSwitch { IsChecked = on, OnContent = "On", OffContent = "Off" };
+            var toggle = new ToggleSwitch { IsChecked = on, OnContent = Tr("On"), OffContent = Tr("Off") };
             toggle.IsCheckedChanged += (_, _) => CommitOption(option, option.Kind == OptionKind.Boolean
                 ? OptionValue.From(toggle.IsChecked == true)
                 : OptionValue.From(toggle.IsChecked == true ? onValue : offValue));
@@ -48,7 +48,7 @@ public sealed partial class CompanionView
             var control = new NumericUpDown { Minimum = option.Minimum ?? int.MinValue, Maximum = option.Maximum ?? int.MaxValue, Value = value.GetInt32(), Increment = option.Step ?? 1, FormatString = "0", HorizontalAlignment = HorizontalAlignment.Stretch };
             control.ValueChanged += (_, _) =>
             {
-                if (control.Value is not { } number || decimal.Truncate(number) != number) ShowOptionError(option.Id, option.Label + ": enter a whole number.");
+                if (control.Value is not { } number || decimal.Truncate(number) != number) ShowOptionError(option.Id, TrF($"{option.Label}: enter a whole number."));
                 else CommitOption(option, OptionValue.From((int)number));
             };
             input = named = control;
@@ -60,7 +60,7 @@ public sealed partial class CompanionView
         else if (option.Kind == OptionKind.Path)
         {
             var box = TypedText(option, value.GetString() ?? "");
-            var browse = Button("Browse…", "browse:" + option.Id, () => _ = BrowseAsync(option, box));
+            var browse = Button(Tr("Browse…"), "browse:" + option.Id, () => _ = BrowseAsync(option, box));
             browse.Margin = new Thickness(8, 0, 0, 0);
             var row = new DockPanel();
             DockPanel.SetDock(browse, Dock.Right);
@@ -155,14 +155,14 @@ public sealed partial class CompanionView
         else
         {
             var storage = TopLevel.GetTopLevel(this)?.StorageProvider;
-            if (storage is null) { Notify("This device has no file picker. Type the path instead."); return null; }
+            if (storage is null) { Notify(Tr("This device has no file picker. Type the path instead.")); return null; }
             if (option.Picker?.Target == PathTarget.Folder)
                 item = PickedItem.From((await storage.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = option.Label })).FirstOrDefault());
             else
             {
                 var extensions = option.Picker?.Extensions;
                 var filter = extensions is { Count: > 0 }
-                    ? new[] { new FilePickerFileType(string.IsNullOrWhiteSpace(option.Picker!.FilterName) ? "Supported files" : option.Picker.FilterName) { Patterns = extensions.Select(extension => "*." + extension).ToArray() }, FilePickerFileTypes.All }
+                    ? new[] { new FilePickerFileType(string.IsNullOrWhiteSpace(option.Picker!.FilterName) ? Tr("Supported files") : option.Picker.FilterName) { Patterns = extensions.Select(extension => "*." + extension).ToArray() }, FilePickerFileTypes.All }
                     : new[] { FilePickerFileTypes.All };
                 item = PickedItem.From((await storage.OpenFilePickerAsync(new FilePickerOpenOptions { Title = option.Label, AllowMultiple = false, FileTypeFilter = filter })).FirstOrDefault());
             }
@@ -183,20 +183,20 @@ public sealed partial class CompanionView
         {
             var value = controller.Snapshot.Values.TryGetValue(option.Id, out var saved) && saved.ValueKind == System.Text.Json.JsonValueKind.String ? saved.GetString() ?? "" : "";
             var words = new StackPanel { Spacing = 4 };
-            words.Children.Add(Text("Choose " + LowerFirst(option.Label), 16, accent));
-            var detail = Text(editErrors.TryGetValue(option.Id, out var refused) ? refused : value.Length > 0 ? value : option.Help, 13, refused is null ? muted : errorBrush);
+            words.Children.Add(Text(TrF($"Choose {LowerFirst(option.Label)}"), 16, accent));
+            var detail = Text(editErrors.TryGetValue(option.Id, out var refused) ? refused : value.Length > 0 ? option.Choices?.FirstOrDefault(choice => choice.Value == value)?.Label ?? value : option.Help, 13, refused is null ? muted : errorBrush);
             detail.Name = "option-error:" + option.Id;
             detail.TextTrimming = global::Avalonia.Media.TextTrimming.CharacterEllipsis;
             detail.TextWrapping = global::Avalonia.Media.TextWrapping.NoWrap;
             words.Children.Add(detail);
             Button action = option.Kind == OptionKind.Path
-                ? Button("Browse…", "play.browse:" + option.Id, async () =>
+                ? Button(Tr("Browse…"), "play.browse:" + option.Id, async () =>
                 {
                     if (await PickForAsync(option) is not { } chosen) return;
                     CommitOption(option, OptionValue.From(chosen));
                     Navigate(current);
                 })
-                : Button("Open " + option.Section, "play.open:" + option.Id, () => Navigate("section:" + option.Section));
+                : Button(TrF($"Open {GameText(option.Section)}"), "play.open:" + option.Id, () => Navigate("section:" + option.Section));
             if (option.Kind == OptionKind.Path) { action.Background = accent; action.Foreground = background; }
             action.VerticalAlignment = VerticalAlignment.Center;
             action.Margin = new Thickness(12, 0, 0, 0);
@@ -230,14 +230,14 @@ public sealed partial class CompanionView
             controller.Commit(option.Id, value);
             editErrors.Remove(option.Id);
             ShowOptionError(option.Id, null);
-            Notify("Saved: " + option.Label + ".");
+            Notify(TrF($"Saved: {option.Label}."));
             RefreshAvailability();
             languageShown?.Invoke();
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or JsonException)
         {
             editErrors[option.Id] = error.Message;
-            Notify(option.Label + " was not changed: " + error.Message, true);
+            Notify(TrF($"{option.Label} was not changed: {error.Message}"), true);
             // Rebuild after this event: the control is replaced, showing the saved value and the message.
             Dispatcher.UIThread.Post(() => Navigate(current));
         }
@@ -266,8 +266,8 @@ public sealed partial class CompanionView
         try { controller.CommitExtensions(); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException) { failure = error; }
         finally { quietEdit = quiet; committingExtensions = false; }
-        if (failure is null) { Notify("Saved: controller settings."); return; }
-        controllerNote = "That change was not saved: " + failure.Message;
+        if (failure is null) { Notify(Tr("Saved: controller settings.")); return; }
+        controllerNote = TrF($"That change was not saved: {failure.Message}");
         Notify(controllerNote, true);
         ScheduleControllerRebuild();
     }
@@ -281,11 +281,11 @@ public sealed partial class CompanionView
             controller.Undo();
             editErrors.Clear();
             Navigate(current);
-            Notify("Undone: " + what + ".");
+            Notify(TrF($"Undone: {what}."));
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
         {
-            Notify("Could not undo " + what + ": " + error.Message, true);
+            Notify(TrF($"Could not undo {what}: {error.Message}"), true);
         }
         Refresh();
     }
@@ -293,16 +293,16 @@ public sealed partial class CompanionView
     void ApplyPresetNow(OptionPreset preset)
     {
         FlushPendingEdit();
-        try { controller.CommitPreset(preset.Id); editErrors.Clear(); Navigate("play"); Notify(preset.Title + " is on. Undo last change takes it back."); }
+        try { controller.CommitPreset(preset.Id); editErrors.Clear(); Navigate("play"); Notify(TrF($"{GameText(preset.Title)} is on. Undo last change takes it back.")); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
-        { Notify(preset.Title + " was not applied: " + error.Message, true); }
+        { Notify(TrF($"{GameText(preset.Title)} was not applied: {error.Message}"), true); }
         Refresh();
     }
 
     /// <summary>A caption with an on/off switch beside it, for switches outside option cards (controller, updates).</summary>
     Control LabeledSwitch(string name, string text, bool value, Action<bool> changed)
     {
-        var toggle = new ToggleSwitch { Name = name, IsChecked = value, OnContent = "On", OffContent = "Off", VerticalAlignment = VerticalAlignment.Center };
+        var toggle = new ToggleSwitch { Name = name, IsChecked = value, OnContent = Tr("On"), OffContent = Tr("Off"), VerticalAlignment = VerticalAlignment.Center };
         toggle.IsCheckedChanged += (_, _) => changed(toggle.IsChecked == true);
         var caption = Text(text);
         caption.VerticalAlignment = VerticalAlignment.Center;
@@ -335,25 +335,28 @@ public sealed partial class CompanionView
     {
         var block = new StackPanel { Name = name, Spacing = 6 };
         if (SoundSwitch(name) is { } soundSwitch) block.Children.Add(soundSwitch);
-        var version = Text("Version " + LauncherVersion(), 13, muted);
+        var version = Text("", 13, muted);
+        Live(() => version.Text = TrF($"Version {LauncherVersion()}"));
         version.Name = name + ".version";
         block.Children.Add(version);
         if (updates is not null)
         {
-            var check = Button("Check for updates", name + ".check-updates", () =>
+            var check = Button("", name + ".check-updates", () =>
             {
                 Navigate("updates");
                 if (updateOperation is null && updateInstalled is null && !updates.ManagedByRecompLauncher) _ = CheckUpdatesAsync();
             });
+            Live(() => check.Content = Tr("Check for updates"));
             checkButtons.Add(check);
             block.Children.Add(check);
         }
+        if (name == "rail") block.Children.Add(LanguagePicker("rail.language"));   // the narrow layout has it on the Play page
         return block;
     }
 
     string UpdateSummary(UpdateCheck check) =>
-        check.IsNewer ? $"Version {check.Latest!.Version} is available"
-        : check.Latest is not null ? $"You have the latest version ({check.Current?.ToString() ?? LauncherVersion()})."
-        : check.PublishedReleases == 0 ? "No releases published yet."
-        : "No release for this computer has been published yet.";
+        check.IsNewer ? TrF($"Version {check.Latest!.Version} is available")
+        : check.Latest is not null ? TrF($"You have the latest version ({check.Current?.ToString() ?? LauncherVersion()}).")
+        : check.PublishedReleases == 0 ? Tr("No releases published yet.")
+        : Tr("No release for this computer has been published yet.");
 }

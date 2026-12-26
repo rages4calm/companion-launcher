@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.22.0
+
+The launcher in the player's language. Asked for by a player of the Breath of Fire III port. (0.21 is the PlayStation line.)
+- **The launcher's own texts can be translated, and Brazilian Portuguese is the first language.** A language list in the sidebar (on
+  the Play page of a narrow window) changes everything at once, and the choice is remembered. All shells have it.
+- **A game can translate its own texts**: option names, help, choices, page names, tools and messages, in one file per language
+  (`GameDefinition.Languages`; ADAPTER-GUIDE 4c). The launcher starts in the system's language when the game has that translation,
+  and in English otherwise. A text without a translation is shown in English.
+- `--language-template pt-BR <file>` writes the file to translate, and completes one that exists. `IGameTexts` adds texts made in code.
+- `scripts/check_languages.py` checks the launcher's own files: nothing missing, nothing left over, same placeholders.
+- A refused value says what is allowed ("enter a whole number from 0 to 10") instead of "invalid integer value".
+- With a controller, up and down stay in the page or in the sidebar; left goes to the sidebar.
+- The "before you play" list on the Play page shows a chosen option by its name, not its stored value.
+
 ## 0.20.6
 
 Found by a player of the Breath of Fire III port.

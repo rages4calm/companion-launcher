@@ -35,8 +35,11 @@ internal static class Program
             Application.SetCompatibleTextRenderingDefault(false);
             if (args.Contains("--scaling-only"))
             {
-                foreach (var scale in new[] { 1f, 1.25f, 1.5f, 1.75f, 2f, 2.25f, 2.5f })
+                if (!args.Contains("--language-only")) foreach (var scale in new[] { 1f, 1.25f, 1.5f, 1.75f, 2f, 2.25f, 2.5f })
                     try { Console.WriteLine(JsonSerializer.Serialize(DisplayScaling(Path.Combine(data, "scale-" + (int)(scale * 100)), output, scale))); }
+                    catch (InvalidOperationException error) { Console.WriteLine(error.Message); }
+                foreach (var (scale, language) in Languages)
+                    try { Console.WriteLine(JsonSerializer.Serialize(DisplayScaling(Path.Combine(data, $"scale-{(int)(scale * 100)}-{language}"), output, scale, language))); }
                     catch (InvalidOperationException error) { Console.WriteLine(error.Message); }
                 return 0;
             }
@@ -143,6 +146,8 @@ internal static class Program
 
             form.Hide();
             foreach (var scale in new[] { 1f, 1.25f, 1.5f, 1.75f, 2f, 2.25f, 2.5f }) results.Add(DisplayScaling(Path.Combine(data, "scale-" + (int)(scale * 100)), output, scale));
+            foreach (var (scale, language) in Languages) results.Add(DisplayScaling(Path.Combine(data, $"scale-{(int)(scale * 100)}-{language}"), output, scale, language));
+            results.Add(LauncherLanguage(Path.Combine(data, "language")));
             results.Add(PathsAndSwitches(Path.Combine(data, "paths"), output));
             results.Add(NoReleasesYet(Path.Combine(data, "no-releases"), output));
             results.Add(QuietWhilePlaying(Path.Combine(data, "playing")));
@@ -176,11 +181,14 @@ internal static class Program
     /// 0.20.6: every page at a display scale this computer need not run at. Fonts and sizes are laid out as Windows would have them, and
     /// no word may be cut: not by its own box, and not by a box around it.
     /// </summary>
-    private static object DisplayScaling(string root, string output, float scale)
+    /// <summary>0.22.0: the same walk in the launcher's other languages, and "marked", where a text that is not translatable stands out.</summary>
+    private static readonly (float Scale, string Language)[] Languages = [(1f, "marked"), (1f, "pt-BR"), (1.5f, "pt-BR")];
+
+    private static object DisplayScaling(string root, string output, float scale, string language = "en")
     {
         // Windows keeps a window within the screen: on a small one (a build machine's 1024x768) the larger scales leave less room than any real display.
         var screen = Screen.PrimaryScreen!.WorkingArea;
-        if (screen.Width / scale < 760 || screen.Height / scale < 400) return new { name = "display-scaling-" + (int)(scale * 100), passed = true, skipped = $"the screen is only {screen.Width}x{screen.Height}" };
+        if (screen.Width / scale < 760 || screen.Height / scale < 400) return new { name = $"display-scaling-{(int)(scale * 100)}-{language}", passed = true, skipped = $"the screen is only {screen.Width}x{screen.Height}" };
         var engine = Path.Combine(AppContext.BaseDirectory, "Engine", "SampleEngine.exe");
         const string words = "A description with enough words in it to need a second line on a narrow window, as real games have for most of their settings and tools.";
         var options = new[]
@@ -215,7 +223,8 @@ internal static class Program
             { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-32000, -32000), SteamIsRunning = () => true };
             form.UseMusicOutput(new TestPcmOutput());
             form.Show();
-            foreach (var size in new[] { form.Size, form.MinimumSize })
+            if (language != "en") form.ShowLanguage(language);
+            foreach (var size in language == "marked" ? new[] { form.Size } : new[] { form.Size, form.MinimumSize })
             {
                 form.Size = size;
                 form.PollPad(TimeSpan.FromSeconds(1));   // the footer then shares its room with the controller prompts
@@ -225,14 +234,75 @@ internal static class Program
                     form.PerformLayout();
                     Application.DoEvents();
                     pages++;
-                    foreach (var problem in CutText(form)) cut.Add($"{(int)(scale * 100)}% {form.Text} / {link.Text} at {size.Width}x{size.Height}: {problem}");
+                    foreach (var problem in language == "marked" ? Unmarked(form) : CutText(form)) cut.Add($"{(int)(scale * 100)}% {form.Text} / {link.Text} at {size.Width}x{size.Height}: {problem}");
+                    if (language == "pt-BR" && scale == 1f && size == form.Size) Capture(form, Path.Combine(output, $"pt-BR-{game}-{string.Concat(link.Text.Where(char.IsLetterOrDigit))}.png"));
                     if (scale == 2.25f && size == form.MinimumSize) Capture(form, Path.Combine(output, $"scale-225-{game}-{string.Concat(link.Text.Where(char.IsLetterOrDigit))}.png"));
                 }
             }
             form.Hide();
         }
-        Require(cut.Count == 0, $"{cut.Count} texts are cut at {(int)(scale * 100)}% display scaling:\n" + string.Join("\n", cut.Take(60)));
-        return new { name = "display-scaling-" + (int)(scale * 100), passed = true, pages, simulated = true };
+        UiLanguages.Use("en", new GameDefinition("none", "None", "", Array.Empty<OptionDefinition>()));
+        Require(cut.Count == 0, language == "marked" ? $"{cut.Count} texts cannot be translated:\n" + string.Join("\n", cut.Distinct().Take(80)) : $"{cut.Count} texts are cut in {language} at {(int)(scale * 100)}% display scaling:\n" + string.Join("\n", cut.Take(60)));
+        return new { name = $"display-scaling-{(int)(scale * 100)}-{language}", passed = true, pages, simulated = true };
+    }
+
+    /// <summary>Every visible text and accessible name that did not come through Tr or GameText.</summary>
+    private static IEnumerable<string> Unmarked(Form form)
+    {
+        // Names that stay as they are: the game's, the brand, languages, products, files, and what the player typed.
+        string[] fixedNames = [((LauncherForm)form).GameTitle, "C O M P A N I O N", "Synthetic", "Synthetic Controller", "Xbox", "PlayStation", "Nintendo", "SNES"];
+        if (((LauncherForm)form).CurrentPage == "credits") fixedNames = [.. fixedNames, "One", "Two & Three", "Somebody & the synthetic community", "Solo", .. Enumerable.Range(1, 40).SelectMany(n => new[] { "Artist_" + n, "Song " + n })];
+        foreach (var control in Descendants(form).Where(control => control.Visible).ToList())
+        {
+            if (control is TextBox or NumericUpDown or KeyCaptureBox || control.Name is "rail.language") continue;
+            var texts = new List<string> { control.AccessibleName ?? "", control.AccessibleDescription ?? "" };
+            if (control is ComboBox choice) texts.AddRange(choice.Items.Cast<object>().Select(item => item.ToString() ?? "")); else texts.Add(control.Text);
+            foreach (var text in texts)
+                if (text.Any(char.IsLetter) && !text.Contains(UiText.MarkStart) && !fixedNames.Contains(text)) yield return $"{control.GetType().Name} {control.Name}: \"{text}\"";
+        }
+    }
+
+    /// <summary>0.22.0: a game's own translation, the start language, choosing another one while open, and remembering it.</summary>
+    private static object LauncherLanguage(string root)
+    {
+        Directory.CreateDirectory(root);
+        var folder = Directory.CreateDirectory(Path.Combine(root, "languages")).FullName;
+        File.WriteAllText(Path.Combine(folder, "pt-BR.json"), """{ "language": "pt-BR", "name": "Português (Brasil)", "texts": { "Display": "Imagem", "Integer scaling": "Escala inteira" } }""");
+        File.WriteAllText(Path.Combine(folder, "broken.json"), "{ not json");
+        LauncherForm Open() => new(new LauncherController(new TranslatedProbeAdapter(root, Path.Combine(AppContext.BaseDirectory, "Engine", "SampleEngine.exe"), UiLanguage.Folder(folder))))
+            { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-32000, -32000) };
+        var before = System.Globalization.CultureInfo.CurrentUICulture;
+        try
+        {
+            System.Globalization.CultureInfo.CurrentUICulture = new("en-US");
+            using (var form = Open())
+            {
+                form.Show();
+                Navigation(form, "Display").PerformClick();
+                var picker = Descendants(form).OfType<ComboBox>().Single(choice => choice.Name == "rail.language");
+                Require(picker.Items.Count == 2 && picker.Text == "English", "The language list is not English and Português (Brasil).");
+                picker.SelectedIndex = 1;
+                Application.DoEvents();
+                Navigation(form, "Imagem");
+                Navigation(form, "Jogar");
+                Require(Descendants(form).OfType<CheckBox>().Any(control => control.AccessibleName == "Escala inteira"), "The open page did not change to the game's own translation.");
+                Action(form, "Desfazer última alteração");
+                Require(VisibleStatus(form, "As alterações são salvas na hora."), "The status line kept the old language.");
+                form.Hide();
+            }
+            Require(LauncherPreferences.Load(root).Language == "pt-BR", "The chosen language was not saved.");
+            using (var form = Open()) { form.Show(); Navigation(form, "Imagem"); form.Hide(); }
+            File.Delete(Path.Combine(root, LauncherPreferences.FileName));
+            using (var form = Open()) { form.Show(); Navigation(form, "Display"); form.Hide(); }
+            System.Globalization.CultureInfo.CurrentUICulture = new("pt-PT");   // the game has a translation for the system's language family
+            using (var form = Open()) { form.Show(); Navigation(form, "Imagem"); form.Hide(); }
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentUICulture = before;
+            UiLanguages.Use("en", new GameDefinition("none", "None", "", Array.Empty<OptionDefinition>()));
+        }
+        return new { name = "launcher-language", passed = true };
     }
 
     /// <summary>Every visible text that its own box, or a box around it, does not show whole.</summary>
@@ -252,7 +322,7 @@ internal static class Program
                 case RailButton link: needed = new Size(RailButton.WidthFor(link), line); break;
                 case Button { TextAlign: ContentAlignment.MiddleLeft } row: needed = new Size(0, line); break;
                 case Button button: needed = TextRenderer.MeasureText(button.Text, button.Font, Size.Empty, TextFormatFlags.NoPrefix); break;
-                case OnOffSwitch toggle: needed = new Size(UiScale.Px(60) + TextRenderer.MeasureText("Off", toggle.Font).Width, line); break;
+                case OnOffSwitch toggle: needed = new Size(UiScale.Px(60) + TextRenderer.MeasureText(UiText.Tr("Off"), toggle.Font).Width, line); break;
                 case ComboBox choice: needed = new Size(0, line + 2); if (choice.ItemHeight < line) yield return $"the list of {choice.Name} has rows of {choice.ItemHeight} for text of {line}"; break;
                 case TextBox or NumericUpDown or RadioButton or KeyCaptureBox or PromptStrip or AvailabilityNote: needed = new Size(0, Math.Min(control.Height, line)); if (control.Height < line) yield return $"{control.Name} is {control.Height} high for text of {line}"; break;
                 default: continue;
@@ -348,6 +418,8 @@ internal static class Program
         Require(prompts.Any(prompt => prompt.Glyph == "Options" && prompt.Action == "Play"), "A ready game does not offer Start (Options) to play.");
 
         Press(PhysicalControl.DpadDown, pad);
+        Require(form.ActiveControl is not ComboBox { Name: "rail.language" }, "Down from the page went into the sidebar.");
+        Press(PhysicalControl.DpadRight, pad);
         Require(form.ActiveControl is Button && heard.Played.Contains(UiSound.Move), "The D-pad did not focus a control with a move sound.");
         Capture(form, Path.Combine(output, "controller-prompts.png"));
 
@@ -1377,6 +1449,12 @@ internal sealed class UpdatableProbeAdapter(string root, string engine, UpdateSo
     public string UpdateDataDirectory => updateData;
     public string? CurrentVersion => "1.0.0";
     public string InstallDirectory => install;
+}
+
+internal sealed class TranslatedProbeAdapter(string root, string engine, IReadOnlyList<UiLanguage> languages) : ProbeAdapter(root, engine), IGameAdapter
+{
+    private GameDefinition? translated;
+    GameDefinition IGameAdapter.Definition => translated ??= Definition with { Languages = languages };
 }
 
 internal sealed class CreditsProbeAdapter(string root, string engine) : ProbeAdapter(root, engine), IGameCredits

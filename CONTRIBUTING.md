@@ -18,3 +18,11 @@ updates are explicit, tested version changes; do not silently replace another
 game's launcher or move its user data.
 
 The project is MIT licensed. Retain notices for any dependency or contributed code.
+
+## Translating the launcher
+
+- A new language: `python scripts/check_languages.py --add de-DE`, then fill in the empty texts in
+  `src/Companion.Launcher.Core/Languages/de-DE.json`. Keep `{0}` and `{1}`, and spaces at either end.
+- `music|Play` is the word "Play" where it is about music. The part before `|` is not translated.
+- A new text in the source goes through `Tr("…")` or `TrF($"…")`. `--add` then puts it in the files to translate, and
+  `python scripts/check_languages.py` must report no problems.

@@ -10,6 +10,7 @@ public static class CompanionApplication
     /// Runs the launcher, starts the game without a window (<c>--play</c>, or RecompLauncher's Big Picture mode, falling
     /// back to the window when something must be chosen first), renders every declared page with --smoke-test
     /// [fresh directory], or runs RecompLauncher's windowless setup step (<see cref="RecompLauncherPrepare.Flag"/>) for adapters that implement <see cref="IRecompLauncherGame"/>.
+    /// <c>--language-template pt-BR file.json</c> writes the file to translate the game's own texts in.
     /// </summary>
     [STAThread]
     public static int Run(IGameAdapter adapter, string[]? args = null)
@@ -21,6 +22,7 @@ public static class CompanionApplication
             Console.Error.WriteLine("This launcher does not support RecompLauncher setup.");
             return RecompLauncherPrepare.Failed;
         }
+        if (Companion.Launcher.Input.LanguageTemplate.IsRequested(args)) return Companion.Launcher.Input.LanguageTemplate.Run(adapter, args, Console.Error);
         try
         {
             // One scale for the whole run, the main display's: sizes and fonts then always agree (UiScale).
@@ -47,7 +49,7 @@ public static class CompanionApplication
         catch (Exception error)
         {
             Console.Error.WriteLine(error.Message);
-            if (!args.Contains("--smoke-test")) MessageBox.Show(error.Message, "Companion could not start", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (!args.Contains("--smoke-test")) MessageBox.Show(error.Message, Tr("Companion could not start"), MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
     }
