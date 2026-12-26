@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.21.3
+
+- The fix of 0.20.5 (below): on Linux, macOS and Android a file picked with Browse on a settings page is saved at once, so
+  the line under it and the background check are about the new file.
+
 ## 0.21.2
 
 - The quicker start of 0.20.4 (below): save backups before Play, and a launcher that leaves the game's files alone while it runs.
@@ -32,6 +37,13 @@ Asked for by the first PlayStation game (psxrecomp).
   the taskbar and never takes the focus.
 - **Tests:** made-up discs, cards and files; the check in both shells with a simulated controller. The Android
   package was started and used in one game, in LDPlayer; not on a phone.
+## 0.20.5
+
+Found by the Breath of Fire III port.
+- **Fixed (Linux, macOS, Android):** a file or folder picked with Browse on a settings page was shown but only saved when the
+  player left the page. Until then the line under it was about the old file, and closing the app lost the pick. Browse on
+  the Play page was not affected, nor was the Windows launcher.
+- **Fixed (Linux, macOS, Android):** a typed text that went back to what it was when the page opened was not saved.
 
 ## 0.20.4
 
