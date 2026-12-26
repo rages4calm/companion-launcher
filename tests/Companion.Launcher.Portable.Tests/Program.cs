@@ -583,6 +583,23 @@ internal static class Program
         Control<Button>("play.browse:game.rom").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Until(() => !Has("play.browse:game.rom"));
         Check(controller.Snapshot.Values["game.rom"].GetString() == rom && Control<Button>("play").IsEnabled, "Browse on the Play page saved the ROM and enabled Play");
+        // On its own page the box shows the pick; it must also be saved then, not when the player leaves the page.
+        var section = "section:" + controller.Definition.Options.Single(option => option.Id == "game.rom").Section;
+        var second = Path.Combine(root, "second.sfc");
+        File.WriteAllBytes(second, new byte[512]);
+        view.PickPath = _ => second;
+        view.Navigate(section); Pump();
+        Control<Button>("browse:game.rom").RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
+        Check(Control<TextBox>("option:game.rom").Text == second && new LauncherController(adapter).Snapshot.Values["game.rom"].GetString() == second, "Browse on a settings page saves the pick at once");
+        Check(view.GetVisualDescendants().OfType<TextBlock>().Any(block => block.Text?.StartsWith("Saved: ", StringComparison.Ordinal) == true), "and says so");
+        // Typing the path the page opened with is a change too, once another one was saved.
+        view.Navigate(section); Pump();
+        foreach (var typed in new[] { rom, second })
+        {
+            Control<TextBox>("option:game.rom").Text = typed; Pump();
+            view.FlushPendingEdit(); Pump();
+            Check(controller.Snapshot.Values["game.rom"].GetString() == typed, "a typed path is saved, also when it goes back to the first one");
+        }
         window.Close();
         return count;
     }

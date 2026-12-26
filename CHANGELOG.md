@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.20.5
+
+Found by the Breath of Fire III port.
+- **Fixed (Linux, macOS, Android):** a file or folder picked with Browse on a settings page was shown but only saved when the
+  player left the page. Until then the line under it was about the old file, and closing the app lost the pick. Browse on
+  the Play page was not affected, nor was the Windows launcher.
+- **Fixed (Linux, macOS, Android):** a typed text that went back to what it was when the page opened was not saved.
+
 ## 0.20.4
 
 A shorter wait after Play. Asked for by the Breath of Fire III port.
