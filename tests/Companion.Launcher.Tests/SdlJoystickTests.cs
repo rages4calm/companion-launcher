@@ -26,6 +26,11 @@ static class SdlJoystickTests
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate byte SetAxis(IntPtr joystick, int axis, short value);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate byte IsGamepad(uint id);
 
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate byte SetHat(IntPtr joystick, int hat, byte value);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int AddFile(IntPtr path);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate byte Reload();
+
     const ushort TypeUnknown = 0, TypeGamepad = 1;
 
     /// <summary>Returns the number of checks, or -1 when no SDL3 was supplied.</summary>
@@ -48,6 +53,7 @@ static class SdlJoystickTests
         var close = F<Close>("SDL_CloseJoystick");
         var setButton = F<SetButton>("SDL_SetJoystickVirtualButton");
         var setAxis = F<SetAxis>("SDL_SetJoystickVirtualAxis");
+        var setHat = F<SetHat>("SDL_SetJoystickVirtualHat");
         var isGamepad = F<IsGamepad>("SDL_IsGamepad");
 
         uint AttachJoystick(string name, ushort type, ushort buttons, ushort axes, ushort hats)
@@ -96,6 +102,60 @@ static class SdlJoystickTests
                 "axis 4 is the left trigger and axis 3 the right stick's Y, as in game");
         }
         finally { close(joystick); }
+
+        // 0.24.0: the guided setup against the real SDL. D-pad on the hat, right stick on axes 3 and 4, triggers resting at -1 on
+        // axes 2 and 5, the left stick's Y upside down, Start on button 15.
+        var folderForMappings = Directory.CreateTempSubdirectory("companion-mappings-").FullName;
+        var mappingFile = Path.Combine(folderForMappings, "controller-mappings.txt");
+        joystick = open(id);
+        var time = TimeSpan.Zero;
+        var setup = new GamepadSetup(listed.Name);
+        void Feed(int times = 1) { for (; times > 0; times--) { time += TimeSpan.FromMilliseconds(60); backend.Poll(); setup.Update(backend.Raw(id.ToString())!, time); } }
+        try
+        {
+            for (var index = 0; index < 16; index++) setButton(joystick, index, 0);
+            for (var index = 0; index < 6; index++) setAxis(joystick, index, index is 2 or 5 ? short.MinValue : (short)0);
+            var buttonFor = new Dictionary<string, int> { ["a"] = 2, ["b"] = 1, ["x"] = 3, ["y"] = 0, ["leftshoulder"] = 4, ["rightshoulder"] = 5, ["back"] = 8, ["start"] = 15, ["leftstick"] = 10, ["rightstick"] = 11 };
+            var hatFor = new Dictionary<string, byte> { ["dpup"] = 1, ["dpright"] = 2, ["dpdown"] = 4, ["dpleft"] = 8 };
+            var axisFor = new Dictionary<string, (int Axis, short To, short Home)> { ["lefttrigger"] = (2, short.MaxValue, short.MinValue), ["righttrigger"] = (5, short.MaxValue, short.MinValue),
+                ["leftx"] = (0, short.MaxValue, 0), ["lefty"] = (1, short.MinValue, 0), ["rightx"] = (3, short.MaxValue, 0), ["righty"] = (4, short.MaxValue, 0) };
+            while (setup.Current is { } step)
+            {
+                Feed(5);
+                if (buttonFor.TryGetValue(step.Target, out var press)) { setButton(joystick, press, 1); Feed(2); setButton(joystick, press, 0); Feed(2); }
+                else if (hatFor.TryGetValue(step.Target, out var way)) { setHat(joystick, 0, way); Feed(2); setHat(joystick, 0, 0); Feed(2); }
+                else if (axisFor.TryGetValue(step.Target, out var pull)) { setAxis(joystick, pull.Axis, pull.To); Feed(5); setAxis(joystick, pull.Axis, pull.Home); Feed(6); }
+                else setup.Skip();
+                Check(setup.Current != step, $"the setup takes {step.Target}");
+            }
+            var line = GamepadMappingFile.Compose(listed.Guid, listed.Name, backend.MappingPlatform, setup.Answers);
+            Check(line.Contains(",a:b2,b:b1,x:b3,y:b0,dpup:h0.1,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,") && line.Contains("lefttrigger:a2,righttrigger:a5,") && line.Contains("start:b15,leftx:a0,lefty:a1~,rightx:a3,righty:a4,"), "and finds each control: " + line);
+            GamepadMappingFile.Set(mappingFile, listed.Guid, backend.MappingPlatform, line);
+        }
+        finally { close(joystick); }
+        backend.UseMappings(GamepadMappingFile.Mappings(GamepadMappingFile.Read(mappingFile), backend.MappingPlatform));
+        var mapped = backend.Poll().Single(device => device.InstanceId == id.ToString());
+        Check(isGamepad(id) != 0 && !mapped.IsRawJoystick && mapped.ProfileKey == listed.ProfileKey, "SDL takes the line: the joystick is a gamepad now, under the same profile");
+        joystick = open(id);
+        try
+        {
+            setButton(joystick, 15, 1); setButton(joystick, 2, 1); setHat(joystick, 0, 9); setAxis(joystick, 1, short.MinValue); setAxis(joystick, 5, short.MaxValue);
+            backend.Poll();
+            var state = backend.State(id.ToString())!;
+            Check(state.Pressed().ToHashSet().SetEquals(new[] { PhysicalControl.Start, PhysicalControl.South, PhysicalControl.DpadUp, PhysicalControl.DpadLeft, PhysicalControl.LeftStickDown, PhysicalControl.RightTrigger }) && state.LeftTrigger == 0,
+                "every control reads as what the player said: " + string.Join(", ", state.Pressed()));
+            setButton(joystick, 15, 0); setButton(joystick, 2, 0); setHat(joystick, 0, 0); setAxis(joystick, 1, 0); setAxis(joystick, 5, short.MinValue);
+        }
+        finally { close(joystick); }
+        // What the game does: the file, through SDL's own reader.
+        backend.UseMappings(Array.Empty<string>());
+        Check(backend.Poll().Single(device => device.InstanceId == id.ToString()).IsRawJoystick, "without the line it is a plain joystick again");
+        var path = Marshal.StringToCoTaskMemUTF8(mappingFile);
+        Check(F<AddFile>("SDL_AddGamepadMappingsFromFile")(path) == 1 && isGamepad(id) != 0, "SDL_AddGamepadMappingsFromFile reads the file, as the game will");
+        Marshal.FreeCoTaskMem(path);
+        F<Reload>("SDL_ReloadGamepadMappings")();
+        Check(backend.Poll().Single(device => device.InstanceId == id.ToString()).IsRawJoystick, "SDL is back as it was");
+        Directory.Delete(folderForMappings, recursive: true);
 
         // Hot-plug: unplugged, it goes; plugged back in, it returns.
         Check(detach(id) != 0, "SDL detaches the virtual joystick");

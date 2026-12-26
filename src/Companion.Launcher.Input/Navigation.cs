@@ -17,10 +17,14 @@ public sealed class PadNavigator
     /// <summary>How long East must be held to leave a page that uses the buttons itself (the Controller page).</summary>
     public static readonly TimeSpan HoldToLeave = TimeSpan.FromMilliseconds(900);
 
+    /// <summary>A plain joystick's axis held this long rests there (a pedal, a throttle): it stops moving the focus (0.24.0).</summary>
+    public static readonly TimeSpan RestingAxis = TimeSpan.FromSeconds(4);
+
     private const double StickOn = 0.6, StickOff = 0.4;
     private readonly HashSet<UiCommand> held = new();
     private readonly Dictionary<UiCommand, TimeSpan> nextRepeat = new();
     private readonly HashSet<UiCommand> stickHeld = new();
+    private readonly Dictionary<(string Device, UiCommand Command), TimeSpan> axisSince = new();
     private TimeSpan? backSince;
     private bool backFired;
     private bool primed;
@@ -56,8 +60,9 @@ public sealed class PadNavigator
             If(state.Buttons[(int)PhysicalControl.LeftShoulder], UiCommand.PreviousPage);
             If(state.Buttons[(int)PhysicalControl.RightShoulder], UiCommand.NextPage);
             If(state.Buttons[(int)PhysicalControl.Start], UiCommand.Play);
-            Stick(state.LeftY, -1, UiCommand.Up, down); Stick(state.LeftY, 1, UiCommand.Down, down);
-            Stick(state.LeftX, -1, UiCommand.Left, down); Stick(state.LeftX, 1, UiCommand.Right, down);
+            double Live(double value, int sign, UiCommand command) => device.IsRawJoystick && Resting(device.InstanceId, value * sign, command, now) ? 0 : value;
+            Stick(Live(state.LeftY, -1, UiCommand.Up), -1, UiCommand.Up, down); Stick(Live(state.LeftY, 1, UiCommand.Down), 1, UiCommand.Down, down);
+            Stick(Live(state.LeftX, -1, UiCommand.Left), -1, UiCommand.Left, down); Stick(Live(state.LeftX, 1, UiCommand.Right), 1, UiCommand.Right, down);
             if (down.Count > before) source ??= device;
         }
 
@@ -102,6 +107,13 @@ public sealed class PadNavigator
 
     /// <summary>Forget held buttons (call when the window regains focus or a game exits): they must be released first.</summary>
     public void Reset() { primed = false; held.Clear(); nextRepeat.Clear(); stickHeld.Clear(); backSince = null; backFired = false; HoldProgress = 0; }
+
+    private bool Resting(string device, double amount, UiCommand command, TimeSpan now)
+    {
+        if (amount <= StickOff) { axisSince.Remove((device, command)); return false; }
+        if (!axisSince.TryGetValue((device, command), out var since)) axisSince[(device, command)] = since = now;
+        return now - since >= RestingAxis;
+    }
 
     private void Stick(double value, int sign, UiCommand command, HashSet<UiCommand> down)
     {

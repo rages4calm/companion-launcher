@@ -20,6 +20,7 @@ public sealed partial class CompanionView
     ControllerDiagramControl? diagram;
     TextBlock? liveReadout;
     string? controllerNote;
+    string? captureRow;   // the row whose "Press…" was used: what happened is said right under it (0.24.0)
     bool diagramShowsActions = true, rebuildPending, quietEdit, rebuilding;
     (string ActionId, PadBinding Binding, int Slot, BindingConflict Conflict)? pendingConflict;
     string? confirmRestore;
@@ -42,8 +43,11 @@ public sealed partial class CompanionView
         controller.AddExtension(controllerSession);
         controllerSession.Changed += () => { if (!quietEdit) ScheduleControllerRebuild(); };
         controllerSession.Captured += (action, slot, binding) => AssignWithPrompt(action, binding, slot);
+        controllerSession.CaptureFailed += why => { controllerNote = why; };
+        controllerSession.SetupEnded += why => { controllerNote = why; captureRow = null; };
         inputTimer.Tick += (_, _) => PollInput();
-        KeyDown += (_, args) => { if (args.Key == Key.Escape && controllerSession.Capturing is not null) { controllerSession.CancelCapture(); controllerNote = Tr("Capture cancelled."); args.Handled = true; } };
+        KeyDown += (_, args) => { if (args.Key == Key.Escape && controllerSession.Setup is not null) { controllerSession.CancelSetup(); controllerNote = Tr("Setup cancelled. Nothing changed."); args.Handled = true; }
+            else if (args.Key == Key.Escape && controllerSession.Capturing is not null) { controllerSession.CancelCapture(); controllerNote = Tr("Capture cancelled."); args.Handled = true; } };
         DetachedFromVisualTree += (_, _) => inputTimer.Stop();
     }
 
@@ -69,6 +73,7 @@ public sealed partial class CompanionView
         if (next != current) { confirmRestore = null; confirmMusicRemove = false; }
         // A re-render of the Controller page keeps an in-progress capture; leaving the page cancels it.
         if (!rebuilding && controllerSession?.Capturing is not null) controllerSession.CancelCapture();
+        if (!rebuilding && next != current) { captureRow = null; controllerSession?.CancelSetup(); }
     }
 
     bool BuildExtensionPage(string id)
@@ -138,6 +143,7 @@ public sealed partial class CompanionView
             if (current != "controller") return;
             rebuilding = true;
             try { Navigate("controller"); } finally { rebuilding = false; }
+            if (controllerSession?.Setup is not null) page.Children.OfType<WrapPanel>().SelectMany(row => row.Children).OfType<Button>().FirstOrDefault(button => button.Name == "setup.skip")?.Focus();
         });
     }
 
@@ -172,6 +178,7 @@ public sealed partial class CompanionView
     {
         var session = controllerSession!;
         if (!busy) { try { session.Poll(); } catch (Exception error) { controllerNote = error.Message; } }
+        if (session.Setup is { } setup) { BuildSetup(session, setup); return; }
         page.Children.Add(Text(Tr("Controller"), 26));
         page.Children.Add(Text(Tr("Press buttons to see them light up. Tap a control to change what it does. Choosing a layout or button labels never changes your bindings."), 14, muted));
         var backend = session.Backend;
@@ -206,8 +213,15 @@ public sealed partial class CompanionView
         {
             page.Children.Add(Text(TrF($"{device.Name} · {device.Api} ({device.BackendType}) · {device.Connection} · USB ID {device.HardwareId}{(device.Rumble ? Tr(" · vibration") : "")}"), 12, muted));
             var confidence = identification.Confidence switch { IdentificationConfidence.Exact => Tr("Identified"), IdentificationConfidence.Manual => Tr("Your choice"), IdentificationConfidence.Likely => Tr("Probably"), IdentificationConfidence.Ambiguous => Tr("Uncertain"), _ => Tr("Unknown") };
-            page.Children.Add(Text($"{confidence}: {Tr(identification.Layout.Title)}. {identification.Reason}", 12,
-                identification.Confidence is IdentificationConfidence.Ambiguous or IdentificationConfidence.Unknown ? accent : muted));
+            page.Children.Add(Text($"{confidence}: {Tr(identification.Layout.Title)}. {(session.NeedsSetup ? Tr(NeedsSetupNote) : identification.Reason)}", session.NeedsSetup ? 15 : 12,
+                session.NeedsSetup || identification.Confidence is IdentificationConfidence.Ambiguous or IdentificationConfidence.Unknown ? accent : muted));
+            if (session.CanSetUp)
+            {
+                var row = new WrapPanel();
+                row.Children.Add(session.NeedsSetup ? Primary(Tr("Set up this controller"), "setup.begin", session.BeginSetup) : Button(Tr("Buttons mixed up? Set it up"), "setup.begin", session.BeginSetup));
+                if (session.WasSetUp) row.Children.Add(Button(Tr("Remove its setup"), "setup.remove", () => Try(session.RemoveSetup)));
+                page.Children.Add(row);
+            }
             if (session.MaxPlayers > 1) page.Children.Add(Button(TrF($"Use for player {session.Seat}"), "controller.assign-seat", () => Try(() => session.AssignSeat(session.Seat, device.ProfileKey))));
         }
         page.Children.Add(Text(session.EditingDeviceProfile ? TrF($"Editing the saved profile for {session.Profile.Name}. Other controllers keep their own settings.")
@@ -244,6 +258,32 @@ public sealed partial class CompanionView
         page.Children.Add(footerRow);
         page.Children.Add(Text(TrF($"Saved to {session.StorePath}. The game reads its own copy; the launcher does not need to stay open."), 11, muted));
         if (session.Migrated) page.Children.Add(Text(Tr("These controls were read from the game's existing settings. Nothing has been rewritten yet."), 11, muted));
+        if (!busy && session.Backend is { Available: true }) inputTimer.Start();
+    }
+
+    const string NeedsSetupNote = /*tr*/ "The game does not know this controller yet. Set it up once: its buttons, D-pad and sticks then work here and in the game.";
+
+    /// <summary>The guided setup (0.24.0): one control at a time, large enough to read from where the controller is held.</summary>
+    void BuildSetup(ControllerSession session, GamepadSetup setup)
+    {
+        page.Children.Add(Text(Tr("Set up this controller"), 26));
+        page.Children.Add(Text(TrF($"{setup.DeviceName}. Do what the line below says, one control at a time. At the end the controls of this controller start from the defaults."), 14, muted));
+        var count = Text(TrF($"{setup.Index + 1} of {GamepadSetup.Steps.Count}"), 13, muted);
+        count.Name = "setup.count";
+        page.Children.Add(count);
+        var prompt = Text(setup.Current!.Prompt, 24, accent);
+        prompt.Name = "setup.prompt";
+        page.Children.Add(prompt);
+        if (setup.Hint is { } hint) page.Children.Add(Text(hint, 15));
+        var row = new WrapPanel();
+        row.Children.Add(Button(Tr("My controller does not have it"), "setup.skip", () => Try(session.SkipSetupStep)));
+        var back = Button(Tr("Previous one"), "setup.back", () => Try(session.UndoSetupStep));
+        back.IsEnabled = setup.CanGoBack;
+        row.Children.Add(back);
+        row.Children.Add(Button(Tr("Cancel"), "setup.cancel", () => { controllerNote = Tr("Setup cancelled. Nothing changed."); session.CancelSetup(); }));
+        page.Children.Add(row);
+        diagram = new ControllerDiagramControl(session, background, surface, foreground, muted, accent) { Name = "controller.diagram", ShowActions = false, MaxWidth = 820, HorizontalAlignment = HorizontalAlignment.Left, IsHitTestVisible = false, Focusable = false };
+        page.Children.Add(diagram);
         if (!busy && session.Backend is { Available: true }) inputTimer.Start();
     }
 
@@ -425,7 +465,14 @@ public sealed partial class CompanionView
                 var row = new WrapPanel();
                 row.Children.Add(new TextBlock { Text = action.Label + (action.OriginalButton is { } original ? "  ·  " + GameText(original) : ""), Foreground = foreground, Width = 220, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
                 row.Children.Add(choice);
-                var press = Button(TrF($"Press…{(bindings.Count > 1 ? " +" + (bindings.Count - 1) : "")}"), "binding-capture:" + action.Id, () => Try(() => { session.BeginCapture(action.Id, 0); controllerNote = null; }));
+                var waiting = session.Capturing?.ActionId == action.Id;
+                var press = Button(waiting ? Tr("Cancel") : TrF($"Press…{(bindings.Count > 1 ? " +" + (bindings.Count - 1) : "")}"), "binding-capture:" + action.Id, () => Try(() =>
+                {
+                    if (session.Capturing?.ActionId == action.Id) { controllerNote = Tr("Capture cancelled."); session.CancelCapture(); return; }
+                    captureRow = action.Id;
+                    session.BeginCapture(action.Id, 0);
+                    controllerNote = null;
+                }));
                 press.IsEnabled = remap && session.Backend is { Available: true };
                 row.Children.Add(press);
                 var clear = Button(Tr("Clear"), "binding-clear:" + action.Id, () => Try(() => session.ClearBinding(action.Id, 0)));
@@ -435,6 +482,13 @@ public sealed partial class CompanionView
                 restore.IsEnabled = remap;
                 row.Children.Add(restore);
                 page.Children.Add(new Border { Name = "binding:" + action.Id, Background = surface, Padding = new Thickness(12, 6), CornerRadius = new CornerRadius(4), Child = row });
+                // The tap was here, so what to do and what came of it is said here too, not only at the top of the page.
+                if (captureRow == action.Id && (waiting ? TrF($"Press the controller button for “{action.Label}”. Esc cancels.") : controllerNote) is { } said)
+                {
+                    var below = Text(said, 14, accent);
+                    below.Name = "capture-note";
+                    page.Children.Add(below);
+                }
             }
         }
     }

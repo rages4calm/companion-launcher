@@ -18,6 +18,7 @@ public sealed partial class LauncherForm
     private bool rebuildPending, quietEdit, rebuilding;
     private string? controllerNote;
     private bool controllerNoteError;
+    private string? captureRow;   // the row whose "Press…" was used: what happened is said right under it (0.24.0)
     private CancellationTokenSource? raOperation;
     private CancellationTokenSource? toolOperation;
 
@@ -41,11 +42,14 @@ public sealed partial class LauncherForm
             controller.AddExtension(controllerSession);
             controllerSession.Changed += () => { if (!quietEdit) ScheduleControllerRebuild(); };
             controllerSession.Captured += (action, slot, binding) => AssignWithPrompt(action, binding, slot);
+            controllerSession.CaptureFailed += why => { controllerNote = why; controllerNoteError = false; };
+            controllerSession.SetupEnded += why => { controllerNote = why; captureRow = null; controllerNoteError = false; };
             inputTimer.Tick += (_, _) => PollInput();
             KeyPreview = true;
             KeyDown += (_, args) =>
             {
-                if (args.KeyCode == Keys.Escape && controllerSession.Capturing is not null) { controllerSession.CancelCapture(); controllerNote = Tr("Capture cancelled."); args.Handled = true; }
+                if (args.KeyCode == Keys.Escape && controllerSession.Setup is not null) { controllerSession.CancelSetup(); controllerNote = Tr("Setup cancelled. Nothing changed."); args.Handled = true; }
+                else if (args.KeyCode == Keys.Escape && controllerSession.Capturing is not null) { controllerSession.CancelCapture(); controllerNote = Tr("Capture cancelled."); args.Handled = true; }
             };
         }
     }
@@ -80,6 +84,7 @@ public sealed partial class LauncherForm
         inputTimer.Stop();
         // A re-render of the Controller page keeps an in-progress capture; leaving the page cancels it.
         if (!rebuilding && controllerSession?.Capturing is not null) controllerSession.CancelCapture();
+        if (!rebuilding && currentPage != "controller") { captureRow = null; controllerSession?.CancelSetup(); }
     }
 
     private bool IsOwnSection(string section) => (retro is not null && section == "RetroAchievements") || IsMediaSection(section);
@@ -163,6 +168,7 @@ public sealed partial class LauncherForm
             try { ShowPage("controller"); } finally { rebuilding = false; }
             page.AutoScrollPosition = new Point(0, scroll);
             if (hadFocus) diagramView?.Focus();
+            if (controllerSession?.Setup is not null) page.Controls.Find("setup.skip", true).FirstOrDefault()?.Focus();
         });
     }
 
@@ -199,6 +205,7 @@ public sealed partial class LauncherForm
     {
         var session = controllerSession!;
         if (runningGames.Count == 0) { try { session.Poll(); } catch (Exception error) { controllerNote = error.Message; } }
+        if (session.Setup is { } setup) { BuildSetup(session, setup); return; }
         Heading(Tr("Controller"), Tr("Press buttons to see them light up. Click a control to change what it does. Choosing a layout or button labels never changes your bindings."));
         var backend = session.Backend;
         var status = backend is null ? Tr("Live controller testing is not available.") : !backend.Available ? backend.UnavailableReason ?? Tr("Live controller testing is not available.")
@@ -235,8 +242,21 @@ public sealed partial class LauncherForm
                 IdentificationConfidence.Exact => Tr("Identified"), IdentificationConfidence.Manual => Tr("Your choice"), IdentificationConfidence.Likely => Tr("Probably"),
                 IdentificationConfidence.Ambiguous => Tr("Uncertain"), _ => Tr("Unknown"),
             };
-            page.Controls.Add(palette.Label($"{confidence}: {Tr(identification.Layout.Title)}. {identification.Reason}", 10,
-                identification.Confidence is IdentificationConfidence.Ambiguous or IdentificationConfidence.Unknown ? palette.Accent : palette.Muted));
+            page.Controls.Add(palette.Label($"{confidence}: {Tr(identification.Layout.Title)}. {(session.NeedsSetup ? Tr(NeedsSetupNote) : identification.Reason)}", session.NeedsSetup ? 12 : 10,
+                session.NeedsSetup || identification.Confidence is IdentificationConfidence.Ambiguous or IdentificationConfidence.Unknown ? palette.Accent : palette.Muted));
+            if (session.CanSetUp)
+            {
+                var row = Actions();
+                var begin = palette.Button(session.NeedsSetup ? Tr("Set up this controller") : Tr("Buttons mixed up? Set it up"), session.BeginSetup, primary: session.NeedsSetup, width: 260);
+                begin.Name = "setup.begin";
+                row.Controls.Add(begin);
+                if (session.WasSetUp)
+                {
+                    var remove = palette.Button(Tr("Remove its setup"), session.RemoveSetup, width: 190);
+                    remove.Name = "setup.remove";
+                    row.Controls.Add(remove);
+                }
+            }
             if (session.MaxPlayers > 1)
                 Actions().Controls.Add(palette.Button(TrF($"Use for player {session.Seat}"), () => session.AssignSeat(session.Seat, device.ProfileKey), width: 200));
         }
@@ -274,6 +294,36 @@ public sealed partial class LauncherForm
             footer.Controls.Add(palette.Button(Tr("Use the default profile"), () => { session.ForgetDeviceProfile(); controllerNote = Tr("This controller now uses the default profile."); }, width: 230));
         page.Controls.Add(palette.Label(TrF($"Saved to {session.StorePath}. The game reads its own copy; the launcher does not need to stay open."), 9, palette.Muted));
         if (session.Migrated) page.Controls.Add(palette.Label(Tr("These controls were read from the game's existing settings. Nothing has been rewritten yet."), 9, palette.Muted));
+        if (runningGames.Count == 0) inputTimer.Start();
+    }
+
+    private const string NeedsSetupNote = /*tr*/ "The game does not know this controller yet. Set it up once: its buttons, D-pad and sticks then work here and in the game.";
+
+    /// <summary>The guided setup (0.24.0): one control at a time, large enough to read from where the controller is held.</summary>
+    private void BuildSetup(ControllerSession session, GamepadSetup setup)
+    {
+        Heading(Tr("Set up this controller"), TrF($"{setup.DeviceName}. Do what the line below says, one control at a time. At the end the controls of this controller start from the defaults."));
+        var count = palette.Label(TrF($"{setup.Index + 1} of {GamepadSetup.Steps.Count}"), 11, palette.Muted);
+        count.Name = "setup.count";
+        page.Controls.Add(count);
+        var prompt = palette.Label(setup.Current!.Prompt, 18, palette.Accent);
+        prompt.Name = "setup.prompt";
+        page.Controls.Add(prompt);
+        if (setup.Hint is { } hint) page.Controls.Add(palette.Label(hint, 12));
+        var row = Actions();
+        var skip = palette.Button(Tr("My controller does not have it"), session.SkipSetupStep, width: 280);
+        skip.Name = "setup.skip";
+        row.Controls.Add(skip);
+        var back = palette.Button(Tr("Previous one"), session.UndoSetupStep, width: 160);
+        back.Name = "setup.back";
+        back.Enabled = setup.CanGoBack;
+        row.Controls.Add(back);
+        var cancel = palette.Button(Tr("Cancel"), () => { controllerNote = Tr("Setup cancelled. Nothing changed."); session.CancelSetup(); }, width: 120);
+        cancel.Name = "setup.cancel";
+        row.Controls.Add(cancel);
+        diagramView = new ControllerDiagramView(session, palette) { Name = "controller.diagram", Height = Px(420), Margin = Pad(0, 6, 0, 8), ShowActions = false, Enabled = false };
+        diagramView.SizeChanged += (_, _) => { if (diagramView is { } view) { var height = Math.Clamp((int)(view.Width * 0.62), Px(300), Px(620)); if (view.Height != height) view.Height = height; } };
+        page.Controls.Add(diagramView);
         if (runningGames.Count == 0) inputTimer.Start();
     }
 
@@ -439,8 +489,11 @@ public sealed partial class LauncherForm
                 };
                 row.Controls.Add(choice, 1, 0);
                 var extra = bindings.Count > 1 ? " +" + (bindings.Count - 1) : "";
-                var capture = palette.Button(TrF($"Press…{extra}"), () =>
+                var waiting = session.Capturing?.ActionId == action.Id;
+                var capture = palette.Button(waiting ? Tr("Cancel") : TrF($"Press…{extra}"), () =>
                 {
+                    if (session.Capturing?.ActionId == action.Id) { controllerNote = Tr("Capture cancelled."); session.CancelCapture(); return; }
+                    captureRow = action.Id;
                     try { session.BeginCapture(action.Id, 0); controllerNote = null; }
                     catch (InvalidOperationException error) { controllerNote = error.Message; controllerNoteError = true; ScheduleControllerRebuild(); }
                 }, width: 104);
@@ -466,6 +519,13 @@ public sealed partial class LauncherForm
                     row.Height = Math.Max(Px(52), LauncherPalette.HeightOf(name, width) + name.Margin.Vertical + row.Padding.Vertical);
                 };
                 page.Controls.Add(row);
+                // The click was here, so what to do and what came of it is said here too, not only at the top of the page.
+                if (captureRow == action.Id && (waiting ? TrF($"Press the controller button for “{action.Label}”. Esc cancels.") : controllerNote) is { } said)
+                {
+                    var below = palette.Label(said, 11, palette.Accent);
+                    below.Name = "capture-note";
+                    page.Controls.Add(below);
+                }
             }
         }
     }

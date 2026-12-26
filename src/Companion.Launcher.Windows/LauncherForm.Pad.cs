@@ -81,6 +81,14 @@ public sealed partial class LauncherForm
         if (padBackend is null || IsDisposed) return Array.Empty<UiCommand>();
         // A running game owns the controllers; so does any other window.
         if (!force && (runningGames.Count > 0 || ActiveForm != this)) { navigator.Reset(); return Array.Empty<UiCommand>(); }
+        // The guided setup listens to every button of a controller whose buttons are not known yet.
+        if (controllerSession?.Setup is not null)
+        {
+            navigator.Reset();
+            padActive = false;
+            if (promptStrip is not null) promptStrip.Visible = false;
+            return Array.Empty<UiCommand>();
+        }
         List<(ControllerDeviceInfo, ControllerState)> pads;
         try
         {

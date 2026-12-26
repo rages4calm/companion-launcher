@@ -158,6 +158,16 @@ public static class UiLanguages
     private static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
     private static string Family(string code) => code.Split('-', '_')[0];
 
+    /// <summary>A game's list can grow while the launcher runs (packs the player adds), so it is read again each time (0.24.0).</summary>
+    private sealed class TranslatedChoices(IReadOnlyList<ChoiceItem> source) : IReadOnlyList<ChoiceItem>
+    {
+        private static ChoiceItem Shown(ChoiceItem choice) => UiText.GameText(choice.Label) is var label && label == choice.Label ? choice : choice with { Label = label };
+        public int Count => source.Count;
+        public ChoiceItem this[int index] => Shown(source[index]);
+        public IEnumerator<ChoiceItem> GetEnumerator() => source.Select(Shown).GetEnumerator();
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
     /// <summary>The definition in the language in use. Ids, sections and stored values stay as they are; only what is shown changes.</summary>
     internal static GameDefinition Translate(GameDefinition definition) => definition with
     {
@@ -166,7 +176,7 @@ public static class UiLanguages
         {
             Label = UiText.GameText(option.Label),
             Help = UiText.GameText(option.Help),
-            Choices = option.Choices?.Select(choice => choice with { Label = UiText.GameText(choice.Label) }).ToArray(),
+            Choices = option.Choices is { } choices ? new TranslatedChoices(choices) : null,
             Picker = option.Picker is { FilterName.Length: > 0 } picker ? picker with { FilterName = UiText.GameText(picker.FilterName) } : option.Picker,
             Original = option
         }).ToArray(),
