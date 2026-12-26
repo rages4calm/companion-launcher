@@ -165,11 +165,11 @@ public static class ControllerPrompts
         var style = StyleFor(device, savedLayoutId, environment);
         var layout = device is null ? ControllerLayouts.Get("xbox") : ControllerIdentifier.Identify(device, savedLayoutId).Layout;
         ControllerPrompt P(PhysicalControl control, string action) => new(control, Glyph(layout, style, control), action, style);
-        if (buttonsInUse) return new[] { P(PhysicalControl.East, "Hold to leave") };
-        var prompts = new List<ControllerPrompt> { P(PhysicalControl.South, "Select") };
-        if (!onFirstPage) prompts.Add(P(PhysicalControl.East, "Back"));
-        prompts.Add(new(PhysicalControl.LeftShoulder, Glyph(layout, style, PhysicalControl.LeftShoulder) + " " + Glyph(layout, style, PhysicalControl.RightShoulder), "Pages", style));
-        if (canPlay) prompts.Add(P(PhysicalControl.Start, "Play"));
+        if (buttonsInUse) return new[] { P(PhysicalControl.East, Tr("Hold to leave")) };
+        var prompts = new List<ControllerPrompt> { P(PhysicalControl.South, Tr("Select", "action")) };
+        if (!onFirstPage) prompts.Add(P(PhysicalControl.East, Tr("Back", "action")));
+        prompts.Add(new(PhysicalControl.LeftShoulder, Glyph(layout, style, PhysicalControl.LeftShoulder) + " " + Glyph(layout, style, PhysicalControl.RightShoulder), Tr("Pages"), style));
+        if (canPlay) prompts.Add(P(PhysicalControl.Start, Tr("Play")));
         return prompts;
     }
 

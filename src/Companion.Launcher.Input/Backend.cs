@@ -109,15 +109,15 @@ public sealed unsafe class Sdl3ControllerBackend : IControllerBackend
     public Sdl3ControllerBackend(IEnumerable<string>? searchDirectories = null)
     {
         library = Sdl3Library.Load(searchDirectories);
-        if (library == IntPtr.Zero) { UnavailableReason = "SDL3 was not found, so live controller testing is off. Layouts and bindings can still be edited."; return; }
+        if (library == IntPtr.Zero) { UnavailableReason = Tr("SDL3 was not found, so live controller testing is off. Layouts and bindings can still be edited."); return; }
         try
         {
             Bind();
             fixed (byte* hint = "SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS\0"u8) fixed (byte* one = "1\0"u8) setHint(hint, one);
-            if (init(InitGamepad) == 0) { UnavailableReason = "SDL3 could not start its gamepad system: " + Error(); return; }
+            if (init(InitGamepad) == 0) { UnavailableReason = TrF($"SDL3 could not start its gamepad system: {Error()}"); return; }
             initialized = true;
         }
-        catch (EntryPointNotFoundException) { UnavailableReason = "The SDL library found is not SDL 3.2 or newer."; }
+        catch (EntryPointNotFoundException) { UnavailableReason = Tr("The SDL library found is not SDL 3.2 or newer."); }
     }
 
     private delegate* unmanaged[Cdecl]<uint, byte> init;

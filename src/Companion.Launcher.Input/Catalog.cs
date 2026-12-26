@@ -12,7 +12,7 @@ public sealed record ControllerLayout(
     /// <summary>Words for controls that are not where <see cref="PhysicalControls.PositionName"/> says (0.20.0).</summary>
     public IReadOnlyDictionary<PhysicalControl, string>? PositionOverrides { get; init; }
     public string PositionName(PhysicalControl control) =>
-        PositionOverrides is not null && PositionOverrides.TryGetValue(control, out var name) ? name : PhysicalControls.PositionName(control);
+        PositionOverrides is not null && PositionOverrides.TryGetValue(control, out var name) ? Tr(name) : PhysicalControls.PositionName(control);
 
     /// <summary>
     /// This layout plus buttons the device has and the layout does not draw (0.20.0). They are named after what the
@@ -23,7 +23,7 @@ public sealed record ControllerLayout(
         if (extra is not { Count: > 0 } || Capabilities.Paddles) return this;
         var labels = new Dictionary<PhysicalControl, string>(LabelOverrides ?? new Dictionary<PhysicalControl, string>());
         var positions = new Dictionary<PhysicalControl, string>(PositionOverrides ?? new Dictionary<PhysicalControl, string>());
-        foreach (var (control, label) in extra) { labels[control] = label; positions[control] = "Extra button " + label; }
+        foreach (var (control, label) in extra) { labels[control] = label; positions[control] = TrF($"Extra button {label}"); }
         return this with { Capabilities = Capabilities with { Paddles = true, LowerPaddles = false }, LabelOverrides = labels, PositionOverrides = positions };
     }
 }
@@ -71,7 +71,7 @@ public static class PromptSets
     }
 
     /// <summary>A label screen readers can pronounce (PlayStation symbols become words).</summary>
-    public static string Spoken(string label) => label switch { "✕" => "Cross", "○" => "Circle", "□" => "Square", "△" => "Triangle", "−" => "Minus", "+" => "Plus", "↑" => "Up", "↓" => "Down", "←" => "Left", "→" => "Right", _ => label };
+    public static string Spoken(string label) => label switch { "✕" => Tr("Cross"), "○" => Tr("Circle"), "□" => Tr("Square"), "△" => Tr("Triangle"), "−" => Tr("Minus"), "+" => Tr("Plus"), "↑" => Tr("Up"), "↓" => Tr("Down"), "←" => Tr("Left"), "→" => Tr("Right"), _ => label };
 }
 
 public static class ControllerLayouts
@@ -87,38 +87,38 @@ public static class ControllerLayouts
         new("xbox", "Xbox One / Series X|S Controller", PromptStyle.Xbox, "xbox", Pad with { Misc1 = true }),
         new("xbox-elite", "Xbox Elite Controller", PromptStyle.Xbox, "xbox", Pad with { Paddles = true }),
         new("playstation3", "PlayStation DualShock 3", PromptStyle.PlayStation, "playstation", Pad with { },
-            "PlayStation family diagram", new Dictionary<PhysicalControl, string> { [PhysicalControl.Back] = "Select", [PhysicalControl.Start] = "Start" }),
+            /*tr*/ "PlayStation family diagram", new Dictionary<PhysicalControl, string> { [PhysicalControl.Back] = "Select", [PhysicalControl.Start] = "Start" }),
         new("playstation4", "PlayStation DualShock 4", PromptStyle.PlayStation, "playstation", Pad with { Touchpad = true },
             LabelOverrides: new Dictionary<PhysicalControl, string> { [PhysicalControl.Back] = "Share" }),
         new("dualsense", "PlayStation DualSense", PromptStyle.PlayStation, "playstation", Pad with { Touchpad = true, Misc1 = true }),
         new("dualsense-edge", "PlayStation DualSense Edge", PromptStyle.PlayStation, "playstation", Pad with { Touchpad = true, Misc1 = true, Paddles = true, LowerPaddles = false }),
         new("switch-pro", "Nintendo Switch Pro Controller", PromptStyle.Nintendo, "switch", NintendoPad),
-        new("joycon-pair", "Nintendo Joy-Con (pair)", PromptStyle.Nintendo, "switch", NintendoPad, "Nintendo Switch family diagram: Joy-Con pairs are drawn as a Pro Controller"),
-        new("joycon-single", "Nintendo Joy-Con (single, sideways)", PromptStyle.Nintendo, "generic",
+        new("joycon-pair", /*tr*/ "Nintendo Joy-Con (pair)", PromptStyle.Nintendo, "switch", NintendoPad, /*tr*/ "Nintendo Switch family diagram: Joy-Con pairs are drawn as a Pro Controller"),
+        new("joycon-single", /*tr*/ "Nintendo Joy-Con (single, sideways)", PromptStyle.Nintendo, "generic",
             new ControllerCapabilities(RightStick: false, AnalogTriggers: false, DigitalTriggers: false, Guide: false, Misc1: false, StickPress: true),
-            "Generic diagram: a single sideways Joy-Con has one stick, four buttons and SL/SR"),
+            /*tr*/ "Generic diagram: a single sideways Joy-Con has one stick, four buttons and SL/SR"),
         new("switch2-pro", "Nintendo Switch 2 Pro Controller", PromptStyle.Nintendo, "switch", NintendoPad with { Paddles = true, LowerPaddles = false },
-            "Nintendo Switch family diagram; GL/GR are shown as rear buttons. Not verified on hardware",
+            /*tr*/ "Nintendo Switch family diagram; GL/GR are shown as rear buttons. Not verified on hardware",
             new Dictionary<PhysicalControl, string> { [PhysicalControl.LeftPaddle1] = "GL", [PhysicalControl.RightPaddle1] = "GR" }),
-        new("snes", "SNES / Super Famicom style", PromptStyle.Snes, "snes", Retro),
+        new("snes", /*tr*/ "SNES / Super Famicom style", PromptStyle.Snes, "snes", Retro),
         new("8bitdo-sn30pro-usb", "8BitDo SN30 Pro USB", PromptStyle.Snes, "sn30pro",
             new ControllerCapabilities(AnalogTriggers: false, DigitalTriggers: true)),
         new("8bitdo-sn30pro", "8BitDo SN30 Pro / SN30 Pro+", PromptStyle.Snes, "sn30pro",
             new ControllerCapabilities(AnalogTriggers: false, DigitalTriggers: true), LabelOverrides: null),
-        new("8bitdo-sn30", "8BitDo SN30 (no sticks)", PromptStyle.Snes, "snes", Retro with { Guide = true }),
+        new("8bitdo-sn30", /*tr*/ "8BitDo SN30 (no sticks)", PromptStyle.Snes, "snes", Retro with { Guide = true }),
         new("steam-deck", "Steam Deck", PromptStyle.Xbox, "handheld", Pad with { Paddles = true, Misc1 = true },
-            "Handheld family diagram; trackpads are not drawn", new Dictionary<PhysicalControl, string> { [PhysicalControl.Guide] = "Steam", [PhysicalControl.Misc1] = "···",
+            /*tr*/ "Handheld family diagram; trackpads are not drawn", new Dictionary<PhysicalControl, string> { [PhysicalControl.Guide] = "Steam", [PhysicalControl.Misc1] = "···",
                 [PhysicalControl.LeftPaddle1] = "L4", [PhysicalControl.LeftPaddle2] = "L5", [PhysicalControl.RightPaddle1] = "R4", [PhysicalControl.RightPaddle2] = "R5" }),
-        new("rog-ally", "ASUS ROG Ally", PromptStyle.Xbox, "handheld", Pad, "Handheld family diagram"),
+        new("rog-ally", "ASUS ROG Ally", PromptStyle.Xbox, "handheld", Pad, /*tr*/ "Handheld family diagram"),
         new(Odin3, "AYN Odin 3", PromptStyle.Generic, "handheld", Pad with { DigitalTriggers = true, Paddles = true, LowerPaddles = false },
-            "Handheld family diagram; face buttons are shown by position. Not verified on hardware",
+            /*tr*/ "Handheld family diagram; face buttons are shown by position. Not verified on hardware",
             new Dictionary<PhysicalControl, string> { [PhysicalControl.LeftPaddle1] = "M1", [PhysicalControl.RightPaddle1] = "M2" })
         {
-            PositionOverrides = new Dictionary<PhysicalControl, string> { [PhysicalControl.LeftPaddle1] = "Left rear button", [PhysicalControl.RightPaddle1] = "Right rear button" },
+            PositionOverrides = new Dictionary<PhysicalControl, string> { [PhysicalControl.LeftPaddle1] = /*tr*/ "Left rear button", [PhysicalControl.RightPaddle1] = /*tr*/ "Right rear button" },
         },
-        new("generic", "Generic controller", PromptStyle.Generic, "generic", Pad, "Generic diagram: buttons are shown by position"),
-        new(RawJoystick, "Plain joystick (button numbers)", PromptStyle.Generic, "generic", Pad with { Guide = true, LowerPaddles = false },
-            "Generic diagram: a plain joystick's buttons are shown by number, as the game reads them", RawLabels()),
+        new("generic", /*tr*/ "Generic controller", PromptStyle.Generic, "generic", Pad, /*tr*/ "Generic diagram: buttons are shown by position"),
+        new(RawJoystick, /*tr*/ "Plain joystick (button numbers)", PromptStyle.Generic, "generic", Pad with { Guide = true, LowerPaddles = false },
+            /*tr*/ "Generic diagram: a plain joystick's buttons are shown by number, as the game reads them", RawLabels()),
     };
 
     /// <summary>The layout of a plain joystick (0.16.0): labels are the raw button and axis numbers the game reads.</summary>
@@ -142,11 +142,11 @@ public static class ControllerLayouts
     /// <summary>Layout menu shown to the player, in this order. "Custom" means: choose diagram and prompts separately.</summary>
     public static readonly IReadOnlyList<(string Id, string Title)> Menu = new (string, string)[]
     {
-        (Automatic, "Automatic detection"), ("xbox", "Xbox"), ("xbox360", "Xbox 360"), ("dualsense", "PlayStation (DualSense)"),
+        (Automatic, /*tr*/ "Automatic detection"), ("xbox", "Xbox"), ("xbox360", "Xbox 360"), ("dualsense", "PlayStation (DualSense)"),
         ("playstation4", "PlayStation (DualShock 4)"), ("playstation3", "PlayStation (DualShock 3)"), ("dualsense-edge", "PlayStation (DualSense Edge)"),
         ("switch-pro", "Nintendo Switch"), ("joycon-pair", "Nintendo Switch Joy-Con pair"), ("switch2-pro", "Nintendo Switch 2"),
         ("snes", "SNES / Retro Nintendo"), ("8bitdo-sn30pro-usb", "8BitDo SN30 Pro USB"), ("8bitdo-sn30pro", "8BitDo SN30 Pro / Pro+"), ("8bitdo-sn30", "8BitDo SN30"),
-        ("steam-deck", "Steam Deck"), ("rog-ally", "ASUS ROG Ally"), (Odin3, "AYN Odin 3"), ("generic", "Generic"), (RawJoystick, "Plain joystick (button numbers)"), ("custom", "Custom"),
+        ("steam-deck", "Steam Deck"), ("rog-ally", "ASUS ROG Ally"), (Odin3, "AYN Odin 3"), ("generic", /*tr*/ "Generic"), (RawJoystick, /*tr*/ "Plain joystick (button numbers)"), ("custom", /*tr*/ "Custom"),
     };
 
     public static ControllerLayout Get(string id) => All.FirstOrDefault(layout => layout.Id == id) ?? All.First(layout => layout.Id == "generic");
@@ -186,8 +186,8 @@ public sealed record RawJoystickCounts(int Buttons, int Axes, int Hats)
         static string Range(string one, string many, int first, int last) => first == last ? $"{one} {first}" : $"{many} {first}–{last}";
         if (Buttons > Sdl3ControllerBackend.RawButtonsRead) unread.Add(Range("button", "buttons", Sdl3ControllerBackend.RawButtonsRead, Buttons - 1));
         if (Axes > 6) unread.Add(Range("axis", "axes", 6, Axes - 1));
-        if (Hats > 0) unread.Add(Hats == 1 ? "its hat (D-pad)" : $"its {Hats} hats");
-        return unread.Count == 0 ? null : "The game does not read " + string.Join(", ", unread) + " on a plain joystick.";
+        if (Hats > 0) unread.Add(Hats == 1 ? Tr("its hat (D-pad)") : TrF($"its {Hats} hats"));
+        return unread.Count == 0 ? null : TrF($"The game does not read {string.Join(", ", unread)} on a plain joystick.");
     }
 }
 
@@ -203,12 +203,12 @@ public sealed record ControllerIdentification(string LayoutId, IdentificationCon
 /// </summary>
 public static class ControllerIdentifier
 {
-    public const string SharedXboxIdNote = "This is Microsoft's Xbox 360 USB ID. Many third-party controllers (8BitDo pads in X-input mode, for example) report the same ID, so the printed labels can differ. If they do, choose your controller from the layout menu; the choice is saved for this device.";
+    public const string SharedXboxIdNote = /*tr*/ "This is Microsoft's Xbox 360 USB ID. Many third-party controllers (8BitDo pads in X-input mode, for example) report the same ID, so the printed labels can differ. If they do, choose your controller from the layout menu; the choice is saved for this device.";
 
     private static readonly Dictionary<(ushort, ushort), (string Layout, string Note)> Known = new()
     {
         [(0x045e, 0x028e)] = ("xbox360", SharedXboxIdNote),
-        [(0x045e, 0x0719)] = ("xbox360", "Xbox 360 Wireless Receiver."),
+        [(0x045e, 0x0719)] = ("xbox360", /*tr*/ "Xbox 360 Wireless Receiver."),
         [(0x045e, 0x02d1)] = ("xbox", "Microsoft Xbox One Controller."),
         [(0x045e, 0x02dd)] = ("xbox", "Microsoft Xbox One Controller."),
         [(0x045e, 0x02ea)] = ("xbox", "Microsoft Xbox One S Controller."),
@@ -218,27 +218,25 @@ public static class ControllerIdentifier
         [(0x045e, 0x0b00)] = ("xbox-elite", "Microsoft Xbox Elite Series 2 Controller."),
         [(0x054c, 0x0268)] = ("playstation3", "Sony DualShock 3."),
         [(0x054c, 0x05c4)] = ("playstation4", "Sony DualShock 4."),
-        [(0x054c, 0x09cc)] = ("playstation4", "Sony DualShock 4 (second revision)."),
+        [(0x054c, 0x09cc)] = ("playstation4", /*tr*/ "Sony DualShock 4 (second revision)."),
         [(0x054c, 0x0ce6)] = ("dualsense", "Sony DualSense."),
         [(0x054c, 0x0df2)] = ("dualsense-edge", "Sony DualSense Edge."),
         [(0x057e, 0x2009)] = ("switch-pro", "Nintendo Switch Pro Controller."),
         [(0x057e, 0x2006)] = ("joycon-single", "Nintendo Joy-Con (L)."),
         [(0x057e, 0x2007)] = ("joycon-single", "Nintendo Joy-Con (R)."),
-        [(0x28de, 0x1205)] = ("steam-deck", "Valve Steam Deck built-in controls."),
-        [(0x2dc8, 0x6001)] = ("8bitdo-sn30pro", "8BitDo SN30 Pro in D-input mode."),
-        [(0x2dc8, 0x6002)] = ("8bitdo-sn30pro", "8BitDo SN30 Pro+ in D-input mode."),
+        [(0x28de, 0x1205)] = ("steam-deck", /*tr*/ "Valve Steam Deck built-in controls."),
+        [(0x2dc8, 0x6001)] = ("8bitdo-sn30pro", /*tr*/ "8BitDo SN30 Pro in D-input mode."),
+        [(0x2dc8, 0x6002)] = ("8bitdo-sn30pro", /*tr*/ "8BitDo SN30 Pro+ in D-input mode."),
     };
 
     public static ControllerIdentification Identify(ControllerDeviceInfo device, string? manualLayoutId = null)
     {
         if (manualLayoutId is { } manual && manual != ControllerLayouts.Automatic && ControllerLayouts.Exists(manual))
-            return new(manual, IdentificationConfidence.Manual, "Chosen by you and saved for this controller.");
+            return new(manual, IdentificationConfidence.Manual, Tr("Chosen by you and saved for this controller."));
         // A plain joystick is read by raw index whatever its IDs say, so its labels are the raw numbers.
         if (device.IsRawJoystick)
             return new(ControllerLayouts.RawJoystick, IdentificationConfidence.Exact,
-                "SDL has no gamepad mapping for this controller, so the game reads it as a plain joystick: buttons and axes by number. "
-                + (device.RawCounts?.UnreadNote() is { } note ? note + " " : "")
-                + "If this is a gamepad, adding its SDL mapping (or a newer SDL3) lets the game read it as one.");
+                TrF($"SDL has no gamepad mapping for this controller, so the game reads it as a plain joystick: buttons and axes by number. {(device.RawCounts?.UnreadNote() is { } note ? note + " " : "")}If this is a gamepad, adding its SDL mapping (or a newer SDL3) lets the game read it as one."));
         // Other handhelds use these IDs too, with the rear buttons the other way round, so the model must match.
         if (device is { Vendor: 0x2020, Product: 0x0111 or 0x0112 } && string.Equals(device.HostModel, "Odin3", StringComparison.OrdinalIgnoreCase))
             return new(ControllerLayouts.Odin3, IdentificationConfidence.Exact, "AYN Odin 3 built-in controls.");
@@ -248,22 +246,22 @@ public static class ControllerIdentifier
         {
             // A shared ID plus an explicit 8BitDo/SNES name is the one case where the name is more specific than the ID.
             if (known.Layout == "xbox360" && device.Product == 0x028e && named is { } better && better != "xbox360")
-                return new(better, IdentificationConfidence.Likely, $"The device reports Microsoft's shared Xbox 360 ID but calls itself \"{name}\".");
-            return new(known.Layout, known.Note == SharedXboxIdNote ? IdentificationConfidence.Ambiguous : IdentificationConfidence.Exact, known.Note);
+                return new(better, IdentificationConfidence.Likely, TrF($"The device reports Microsoft's shared Xbox 360 ID but calls itself \"{name}\"."));
+            return new(known.Layout, known.Note == SharedXboxIdNote ? IdentificationConfidence.Ambiguous : IdentificationConfidence.Exact, Tr(known.Note));
         }
         if (device.IsSteamVirtual)
         {
             var fromType = FromBackendType(device.BackendType) ?? "xbox";
             return new(named ?? fromType, IdentificationConfidence.Ambiguous,
-                "Steam Input virtual controller: Steam is translating another controller. Its labels follow the type Steam reports; choose your controller if they look wrong, or turn Steam Input off for this game.");
+                Tr("Steam Input virtual controller: Steam is translating another controller. Its labels follow the type Steam reports; choose your controller if they look wrong, or turn Steam Input off for this game."));
         }
         if (device.Vendor == 0x2dc8)
             return new(named ?? "8bitdo-sn30pro", named is null ? IdentificationConfidence.Ambiguous : IdentificationConfidence.Likely,
-                "8BitDo vendor ID. 8BitDo makes several layouts; confirm your model in the layout menu if needed.");
-        if (named is not null) return new(named, IdentificationConfidence.Likely, $"Recognised from the name \"{name}\".");
+                Tr("8BitDo vendor ID. 8BitDo makes several layouts; confirm your model in the layout menu if needed."));
+        if (named is not null) return new(named, IdentificationConfidence.Likely, TrF($"Recognised from the name \"{name}\"."));
         if (FromBackendType(device.BackendType) is { } typed)
-            return new(typed, IdentificationConfidence.Likely, $"The input system reports a {device.BackendType} controller.");
-        return new("generic", IdentificationConfidence.Unknown, "Unrecognised controller. Buttons are shown by position; choose a layout if you know it.");
+            return new(typed, IdentificationConfidence.Likely, TrF($"The input system reports a {device.BackendType} controller."));
+        return new("generic", IdentificationConfidence.Unknown, Tr("Unrecognised controller. Buttons are shown by position; choose a layout if you know it."));
     }
 
     /// <summary>Name rules for products whose IDs vary by mode or firmware.</summary>

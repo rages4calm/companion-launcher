@@ -65,7 +65,7 @@ public static class LauncherPaths
     public static string RequireExecutable(string name, string installHint, IEnumerable<string>? extraDirectories = null)
     {
         return FindExecutable(name, extraDirectories)
-            ?? throw new FileNotFoundException($"{name} was not found. {installHint}".TrimEnd(), name);
+            ?? throw new FileNotFoundException(TrF($"{name} was not found. {installHint}").TrimEnd(), name);
     }
 
     private static IEnumerable<string> Candidates(string path, string[] extensions)
@@ -99,7 +99,7 @@ public static class ScriptLaunch
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Windows PowerShell scripts run only on Windows.");
         var full = LauncherPaths.ResolveUserPath(script);
-        if (!File.Exists(full)) throw new FileNotFoundException("The setup script was not found.", full);
+        if (!File.Exists(full)) throw new FileNotFoundException(Tr("The setup script was not found."), full);
         var system = Environment.GetFolderPath(Environment.SpecialFolder.System);
         var home = Path.Join(system, "WindowsPowerShell", "v1.0");
         var executable = Path.Join(home, "powershell.exe");
@@ -116,11 +116,11 @@ public static class ScriptLaunch
     public static LaunchPlan Python(string script, IReadOnlyList<string>? arguments = null, string? workingDirectory = null, string? interpreter = null)
     {
         var full = LauncherPaths.ResolveUserPath(script);
-        if (!File.Exists(full)) throw new FileNotFoundException("The helper script was not found.", full);
+        if (!File.Exists(full)) throw new FileNotFoundException(Tr("The helper script was not found."), full);
         var python = interpreter is not null ? LauncherPaths.ResolveUserPath(interpreter)
             : LauncherPaths.FindExecutable(OperatingSystem.IsWindows() ? "python" : "python3")
               ?? LauncherPaths.FindExecutable(OperatingSystem.IsWindows() ? "py" : "python")
-              ?? throw new FileNotFoundException("Python 3 was not found. Install it from python.org (tick \"Add python.exe to PATH\"), then try again.");
+              ?? throw new FileNotFoundException(Tr("Python 3 was not found. Install it from python.org (tick \"Add python.exe to PATH\"), then try again."));
         var args = new List<string> { "-X", "utf8", full };
         if (arguments is not null) args.AddRange(arguments);
         return new(python, workingDirectory ?? Path.GetDirectoryName(full)!, args,

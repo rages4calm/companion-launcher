@@ -176,7 +176,7 @@ public sealed partial class CompanionView
         stage.Children.Add(art);
 
         var lockup = new StackPanel { Spacing = 10, Margin = new Thickness(40, 48, 40, 32), MaxWidth = 620, HorizontalAlignment = HorizontalAlignment.Left };
-        var kicker = Text(string.Join("\u2009", (string.IsNullOrWhiteSpace(theme.Kicker) ? "Companion" : theme.Kicker!).ToUpperInvariant().ToCharArray()), 12, ruleBrush);
+        var kicker = Text(string.Join("\u2009", (string.IsNullOrWhiteSpace(theme.Kicker) ? "Companion" : GameText(theme.Kicker)).ToUpperInvariant().ToCharArray()), 12, ruleBrush);
         kicker.FontWeight = FontWeight.Bold;
         lockup.Children.Add(kicker);
         Image? logo = null;

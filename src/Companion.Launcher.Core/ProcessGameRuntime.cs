@@ -9,7 +9,7 @@ public static class ProcessGameRuntime
         var process = new Process { StartInfo = CreateStartInfo(plan) };
         try
         {
-            if (!process.Start()) throw new IOException("The game process could not be started.");
+            if (!process.Start()) throw new IOException(Tr("The game process could not be started."));
             return new(process);
         }
         catch { process.Dispose(); throw; }
@@ -17,8 +17,8 @@ public static class ProcessGameRuntime
 
     internal static ProcessStartInfo CreateStartInfo(LaunchPlan plan)
     {
-        if (!Path.IsPathFullyQualified(plan.Executable) || !File.Exists(plan.Executable)) throw new FileNotFoundException("Configure an existing absolute executable path.", plan.Executable);
-        if (!Path.IsPathFullyQualified(plan.WorkingDirectory) || !Directory.Exists(plan.WorkingDirectory)) throw new DirectoryNotFoundException("The game's working directory does not exist.");
+        if (!Path.IsPathFullyQualified(plan.Executable) || !File.Exists(plan.Executable)) throw new FileNotFoundException(Tr("Configure an existing absolute executable path."), plan.Executable);
+        if (!Path.IsPathFullyQualified(plan.WorkingDirectory) || !Directory.Exists(plan.WorkingDirectory)) throw new DirectoryNotFoundException(Tr("The game's working directory does not exist."));
         var info = new ProcessStartInfo(plan.Executable) { WorkingDirectory = plan.WorkingDirectory, UseShellExecute = false };
         foreach (var argument in plan.Arguments) info.ArgumentList.Add(argument);
         if (plan.Environment is not null) foreach (var pair in plan.Environment) info.Environment[pair.Key] = pair.Value;

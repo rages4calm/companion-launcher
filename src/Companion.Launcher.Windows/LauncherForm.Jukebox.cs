@@ -92,41 +92,41 @@ public sealed partial class LauncherForm
     private void BuildJukeboxPage()
     {
         var game = JukeboxGame!;
-        Heading("Jukebox", "The game's own music, played live from your game files. Nothing is saved to disk.");
+        Heading(Tr("Jukebox"), Tr("The game's own music, played live from your game files. Nothing is saved to disk."));
         var player = EnsureJukebox();
         if (game.JukeboxProcess(controller.Profile) is null)
         {
-            page.Controls.Add(palette.Label(game.JukeboxUnavailableReason(controller.Profile) ?? "The jukebox cannot play yet.", 11, palette.Muted));
+            page.Controls.Add(palette.Label(game.JukeboxUnavailableReason(controller.Profile) ?? Tr("The jukebox cannot play yet."), 11, palette.Muted));
             return;
         }
         if (player is null)
         {
-            page.Controls.Add(palette.Label("Playing music here needs SDL3, which the game ships beside its executable. It was not found, or no sound device opened.", 11, palette.Muted));
+            page.Controls.Add(palette.Label(Tr("Playing music here needs SDL3, which the game ships beside its executable. It was not found, or no sound device opened."), 11, palette.Muted));
             return;
         }
         jukeboxDeck = new JukeboxDeck(palette) { Name = "jukebox.deck", Height = Px(150), Margin = Pad(0, 0, 0, 12) };
         page.Controls.Add(jukeboxDeck);
 
         var actions = Actions();
-        var play = palette.Button("Play", () => TogglePlay(game), primary: true, width: 130);
+        var play = palette.Button(Tr("Play", "music"), () => TogglePlay(game), primary: true, width: 130);
         play.Name = "jukebox.play";
-        var previous = palette.Button("Previous", () => Skip(game, -1), width: 120);
+        var previous = palette.Button(Tr("Previous"), () => Skip(game, -1), width: 120);
         previous.Name = "jukebox.previous";
-        var next = palette.Button("Next", () => Skip(game, 1), width: 110);
+        var next = palette.Button(Tr("Next"), () => Skip(game, 1), width: 110);
         next.Name = "jukebox.next";
-        var mode = new ComboBox { Name = "jukebox.mode", Width = Px(150), Margin = Pad(6, 12, 12, 8), AccessibleName = "Play order" };
+        var mode = new ComboBox { Name = "jukebox.mode", Width = Px(150), Margin = Pad(6, 12, 12, 8), AccessibleName = Tr("Play order") };
         ConfigureChoice(mode);
-        string[] labels = ["Play one", "In order", "Repeat", "Shuffle"];
+        string[] labels = [Tr("Play one"), Tr("In order"), Tr("Repeat"), Tr("Shuffle")];
         foreach (var label in labels) mode.Items.Add(label);
         mode.SelectedIndex = (int)player.Mode;
         mode.SelectedIndexChanged += (_, _) => { player.Mode = (JukeboxMode)mode.SelectedIndex; SaveJukeboxChoices(); };
-        var volume = new TrackBar { Name = "jukebox.volume", Minimum = 0, Maximum = 100, TickStyle = TickStyle.None, Width = Px(170), Value = (int)Math.Round(player.Volume * 100), Margin = Pad(6, 10, 0, 0), AccessibleName = "Music volume", BackColor = palette.Background };
+        var volume = new TrackBar { Name = "jukebox.volume", Minimum = 0, Maximum = 100, TickStyle = TickStyle.None, Width = Px(170), Value = (int)Math.Round(player.Volume * 100), Margin = Pad(6, 10, 0, 0), AccessibleName = Tr("Music volume"), BackColor = palette.Background };
         volume.ValueChanged += (_, _) => { player.Volume = volume.Value / 100.0; SaveJukeboxChoices(); };
         actions.Controls.Add(play);
         actions.Controls.Add(previous);
         actions.Controls.Add(next);
         actions.Controls.Add(mode);
-        var volumeLabel = palette.Label("Volume", 10, palette.Muted);
+        var volumeLabel = palette.Label(Tr("Volume"), 10, palette.Muted);
         volumeLabel.Margin = Pad(6, 16, 0, 0);
         actions.Controls.Add(volumeLabel);
         actions.Controls.Add(volume);
@@ -139,12 +139,12 @@ public sealed partial class LauncherForm
                 else player.Play(track);
             }, width: 400);
             row.Name = "jukebox.track:" + track.Number;
-            row.Text = $"{track.Number,3}    {track.Title}" + (track.Scene.Length > 0 ? "   ·   " + track.Scene : "");
+            row.Text = $"{track.Number,3}    {GameText(track.Title)}" + (track.Scene.Length > 0 ? "   ·   " + GameText(track.Scene) : "");
             row.TextAlign = ContentAlignment.MiddleLeft;
             row.Padding = Pad(18, 0, 12, 0);
             row.Height = Px(38);
             row.Margin = Pad(0, 0, 0, 4);
-            row.AccessibleName = $"Play {track.Title}";
+            row.AccessibleName = TrF($"Play {GameText(track.Title)}");
             page.Controls.Add(row);
         }
         RefreshJukeboxPage();
@@ -171,7 +171,7 @@ public sealed partial class LauncherForm
     {
         if (jukebox is not { } player) return;
         var playing = player.State is JukeboxState.Playing or JukeboxState.Fading or JukeboxState.Starting;
-        if (page.Controls.Find("jukebox.play", true).FirstOrDefault() is Button play) play.Text = playing ? "Stop" : "Play";
+        if (page.Controls.Find("jukebox.play", true).FirstOrDefault() is Button play) play.Text = playing ? Tr("Stop") : Tr("Play", "music");
         foreach (var row in page.Controls.OfType<Button>().Where(button => button.Name.StartsWith("jukebox.track:", StringComparison.Ordinal)))
         {
             var on = playing && player.Current is { } current && row.Name == "jukebox.track:" + current.Number;
@@ -201,7 +201,7 @@ public sealed class JukeboxDeck : Control
     private readonly LauncherPalette palette;
     private readonly float[] history = new float[96];
     private int head;
-    private string title = "Nothing playing", detail = "Choose a track below, or press Play.";
+    private string title = Tr("Nothing playing"), detail = Tr("Choose a track below, or press Play.");
     private bool live;
 
     internal JukeboxDeck(LauncherPalette palette)
@@ -217,14 +217,14 @@ public sealed class JukeboxDeck : Control
     public void Feed(JukeboxPlayer player)
     {
         live = player.State is JukeboxState.Playing or JukeboxState.Fading;
-        title = player.Current?.Title ?? "Nothing playing";
+        title = player.Current?.Title ?? Tr("Nothing playing");
         var time = player.Position;
         detail = player.State switch
         {
-            JukeboxState.Starting => $"Track {player.Current?.Number} · starting…",
-            JukeboxState.Playing or JukeboxState.Fading => $"Track {player.Current?.Number} · {(int)time.TotalMinutes}:{time.Seconds:00}" + (player.State == JukeboxState.Fading ? " · fading out" : ""),
-            JukeboxState.Failed => player.Problem ?? "The jukebox stopped.",
-            _ => player.Current is null ? "Choose a track below, or press Play." : $"Track {player.Current.Number} · stopped",
+            JukeboxState.Starting => TrF($"Track {player.Current?.Number} · starting…"),
+            JukeboxState.Playing or JukeboxState.Fading => TrF($"Track {player.Current?.Number} · {(int)time.TotalMinutes}:{time.Seconds:00}{(player.State == JukeboxState.Fading ? Tr(" · fading out") : "")}"),
+            JukeboxState.Failed => player.Problem ?? Tr("The jukebox stopped."),
+            _ => player.Current is null ? Tr("Choose a track below, or press Play.") : TrF($"Track {player.Current.Number} · stopped"),
         };
         history[head] = (float)player.Level;
         head = (head + 1) % history.Length;
@@ -243,7 +243,7 @@ public sealed class JukeboxDeck : Control
             g.FillPath(fill, path);
         var meterWidth = Width < Px(760) ? Width / 3 : Math.Min(Px(360), Width / 2);   // on a narrow window the title comes first
         var words = new Rectangle(Px(22), Px(18), Width - meterWidth - Px(56), Height - Px(36));
-        TextRenderer.DrawText(g, live ? "NOW PLAYING" : "JUKEBOX", LauncherPalette.Font(9, FontStyle.Bold), new Point(words.X, words.Y), palette.Rule, TextFormatFlags.NoPrefix);
+        TextRenderer.DrawText(g, live ? Tr("NOW PLAYING") : Tr("JUKEBOX"), LauncherPalette.Font(9, FontStyle.Bold), new Point(words.X, words.Y), palette.Rule, TextFormatFlags.NoPrefix);
         using (var display = palette.Display(22))
             TextRenderer.DrawText(g, title, display, new Rectangle(words.X, words.Y + Px(22), words.Width, Px(44)), palette.Title, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         TextRenderer.DrawText(g, detail, LauncherPalette.Font(11), new Rectangle(words.X, words.Y + Px(72), words.Width, Px(40)), palette.Muted, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak);

@@ -155,11 +155,12 @@ var padSoundChecks = PadSoundTests.Run(temporary) + PadSoundTests.AndroidInput()
 var playStationChecks = await PlayStationTests.Run(temporary);
 checks += playStationChecks;
 checks += padSoundChecks;
+var languageChecks = LanguageTests.Run();
 var jukeboxChecks = JukeboxTests.Run(exe);
 var sdlJoystickChecks = SdlJoystickTests.Run();
 if (sdlJoystickChecks > 0) checks += sdlJoystickChecks;
-checks += jukeboxChecks;
-Console.WriteLine(JsonSerializer.Serialize(new { passed = true, checks, updaterChecks, musicLanguageChecks, padSoundChecks, jukeboxChecks, playStationChecks, sdlJoystickChecks = sdlJoystickChecks < 0 ? "skipped: set COMPANION_TEST_SDL3 to a folder with SDL3" : sdlJoystickChecks.ToString(), coreHelperChecks = kitChecks.Core, retroAchievementsChecks = kitChecks.RetroAchievements, controllerChecks = kitChecks.Controllers, data = temporary }));
+checks += jukeboxChecks + languageChecks;
+Console.WriteLine(JsonSerializer.Serialize(new { passed = true, checks, updaterChecks, musicLanguageChecks, padSoundChecks, jukeboxChecks, languageChecks, playStationChecks, sdlJoystickChecks = sdlJoystickChecks < 0 ? "skipped: set COMPANION_TEST_SDL3 to a folder with SDL3" : sdlJoystickChecks.ToString(), coreHelperChecks = kitChecks.Core, retroAchievementsChecks = kitChecks.RetroAchievements, controllerChecks = kitChecks.Controllers, data = temporary }));
 return 0;
 
 class TestAdapter : JsonGameAdapterBase

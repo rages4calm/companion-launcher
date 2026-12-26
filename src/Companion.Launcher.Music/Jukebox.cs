@@ -119,12 +119,12 @@ public sealed class JukeboxPlayer : IDisposable
         Changed?.Invoke();
         if (game.JukeboxProcess(profile) is not { } start)
         {
-            Fail(ticket, game.JukeboxUnavailableReason(profile) ?? "The jukebox cannot play yet.");
+            Fail(ticket, game.JukeboxUnavailableReason(profile) ?? Tr("The jukebox cannot play yet."));
             return;
         }
         if (!output.Open(game.JukeboxSampleRate, game.JukeboxChannels))
         {
-            Fail(ticket, "No sound device is available for music.");
+            Fail(ticket, Tr("No sound device is available for music."));
             return;
         }
         output.Clear();
@@ -132,10 +132,10 @@ public sealed class JukeboxPlayer : IDisposable
         start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
         start.CreateNoWindow = true;
         Process process;
-        try { process = Process.Start(start) ?? throw new InvalidOperationException("The game did not start."); }
+        try { process = Process.Start(start) ?? throw new InvalidOperationException(Tr("The game did not start.")); }
         catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
         {
-            Fail(ticket, "The game could not be started for the jukebox: " + error.Message);
+            Fail(ticket, TrF($"The game could not be started for the jukebox: {error.Message}"));
             return;
         }
         var current = new Session(process, ticket, track);
@@ -231,7 +231,7 @@ public sealed class JukeboxPlayer : IDisposable
         current.Events?.Join(1000);
         if (code != 0)
         {
-            var reason = current.LastLine is { Length: > 0 } line ? line : $"The game's jukebox stopped (exit code {code}).";
+            var reason = current.LastLine is { Length: > 0 } line ? line : TrF($"The game's jukebox stopped (exit code {code}).");
             Fail(current.Ticket, reason);
         }
         else Advance(current);   // the game finished the track (Repeat plays it again)

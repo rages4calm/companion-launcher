@@ -44,21 +44,21 @@ public sealed class DiscImage
         var name = System.IO.Path.GetFileName(path);
         try
         {
-            if (Directory.Exists(path)) throw new DiscImageException("This is a folder. Open it and choose the .cue file inside.");
-            if (!File.Exists(path)) throw new DiscImageException($"{name} was not found.");
+            if (Directory.Exists(path)) throw new DiscImageException(Tr("This is a folder. Open it and choose the .cue file inside."));
+            if (!File.Exists(path)) throw new DiscImageException(TrF($"{name} was not found."));
             var start = Head(path, 16);
-            if (RomIdentity.ArchiveKind(start) is { } archive) throw new DiscImageException($"This is a {archive} archive. Unpack it first and choose the .cue file.");
+            if (RomIdentity.ArchiveKind(start) is { } archive) throw new DiscImageException(TrF($"This is a {archive} archive. Unpack it first and choose the .cue file."));
             if (ChdInfo.Matches(start)) return new(DiscFileKind.Chd, path, Array.Empty<DiscTrack>(), ChdInfo.Read(path));
             switch (System.IO.Path.GetExtension(path).ToLowerInvariant())
             {
                 case ".cue": return new(DiscFileKind.Cue, path, ReadCue(path));
-                case ".chd": throw new DiscImageException($"{name} is not a CHD disc image, or it is damaged.");
+                case ".chd": throw new DiscImageException(TrF($"{name} is not a CHD disc image, or it is damaged."));
             }
             if (FindCue(path) is { } cue) return new(DiscFileKind.Cue, cue, ReadCue(cue));
             return new(DiscFileKind.Image, path, new[] { new DiscTrack(1, "MODE2/2352", path, 0, new FileInfo(path).Length) });
         }
-        catch (UnauthorizedAccessException) { throw new DiscImageException($"{name} cannot be opened: this account may not read it."); }
-        catch (Exception error) when (error is IOException and not DiscImageException) { throw new DiscImageException($"{name} cannot be read: {error.Message}"); }
+        catch (UnauthorizedAccessException) { throw new DiscImageException(TrF($"{name} cannot be opened: this account may not read it.")); }
+        catch (Exception error) when (error is IOException and not DiscImageException) { throw new DiscImageException(TrF($"{name} cannot be read: {error.Message}")); }
     }
 
     /// <summary>The .cue in the same folder that names this file, or null.</summary>
@@ -82,7 +82,7 @@ public sealed class DiscImage
     private static IReadOnlyList<DiscTrack> ReadCue(string cue)
     {
         var cueName = System.IO.Path.GetFileName(cue);
-        if (new FileInfo(cue).Length > MaximumCueBytes) throw new DiscImageException($"{cueName} is not a cue sheet: it is too large.");
+        if (new FileInfo(cue).Length > MaximumCueBytes) throw new DiscImageException(TrF($"{cueName} is not a cue sheet: it is too large."));
         var folder = System.IO.Path.GetDirectoryName(cue)!;
         var tracks = new List<Draft>();
         string? file = null;
@@ -93,7 +93,7 @@ public sealed class DiscImage
             if (words.Length < 3) continue;
             if (words[0].Equals("TRACK", StringComparison.OrdinalIgnoreCase) && int.TryParse(words[1], out var number))
             {
-                if (file is null) throw new DiscImageException($"{cueName} has a track without a file. It is damaged.");
+                if (file is null) throw new DiscImageException(TrF($"{cueName} has a track without a file. It is damaged."));
                 tracks.Add(new() { Number = number, Mode = words[2].ToUpperInvariant(), File = file });
             }
             else if (words[0].Equals("INDEX", StringComparison.OrdinalIgnoreCase) && tracks.Count > 0 && int.TryParse(words[1], out var index) && Frames(words[2]) is { } frames)
@@ -102,10 +102,10 @@ public sealed class DiscImage
                 else if (index == 1) tracks[^1].Start = frames;
             }
         }
-        if (tracks.Count == 0) throw new DiscImageException($"{cueName} lists no tracks. It is not a cue sheet, or it is damaged.");
+        if (tracks.Count == 0) throw new DiscImageException(TrF($"{cueName} lists no tracks. It is not a cue sheet, or it is damaged."));
         var missing = tracks.Select(track => track.File).Distinct(StringComparer.OrdinalIgnoreCase).Where(path => !System.IO.File.Exists(path)).Select(path => System.IO.Path.GetFileName(path)).ToArray();
         if (missing.Length > 0)
-            throw new DiscImageException($"{cueName} needs {(missing.Length == 1 ? "a file that is" : "files that are")} missing from its folder: {string.Join(", ", missing)}. Keep every file of the disc together.");
+            throw new DiscImageException(TrF($"{cueName} needs files that are missing from its folder: {string.Join(", ", missing)}. Keep every file of the disc together."));
         var result = new List<DiscTrack>();
         for (var i = 0; i < tracks.Count; i++)
         {
@@ -116,7 +116,7 @@ public sealed class DiscImage
             var from = shares ? (track.Pregap ?? track.Start ?? 0) * sector : 0;
             var next = shares && i + 1 < tracks.Count && tracks[i + 1].File == track.File ? tracks[i + 1] : null;
             var to = next is null ? length : (next.Pregap ?? next.Start ?? 0) * sector;
-            if (to > length || from >= to) throw new DiscImageException($"{System.IO.Path.GetFileName(track.File)} is shorter than {cueName} says. Copy it again.");
+            if (to > length || from >= to) throw new DiscImageException(TrF($"{System.IO.Path.GetFileName(track.File)} is shorter than {cueName} says. Copy it again."));
             result.Add(new(track.Number, track.Mode, track.File, from, to - from));
         }
         return result;
@@ -173,18 +173,18 @@ public sealed record ChdInfo(uint Version, IReadOnlyList<ChdTrack> Tracks, bool 
         using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         var header = new byte[124];
         var got = file.ReadAtLeast(header, header.Length, throwOnEndOfStream: false);
-        if (got < 16) throw new DiscImageException("This CHD file is damaged: it has no header.");
+        if (got < 16) throw new DiscImageException(Tr("This CHD file is damaged: it has no header."));
         var version = BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(12));
         if (version != 5) return new(version, Array.Empty<ChdTrack>(), false);
-        if (got < header.Length) throw new DiscImageException("This CHD file is damaged: its header is cut off.");
+        if (got < header.Length) throw new DiscImageException(Tr("This CHD file is damaged: its header is cut off."));
         var tracks = new List<ChdTrack>();
         var next = BinaryPrimitives.ReadUInt64BigEndian(header.AsSpan(48));
         for (var n = 0; next != 0 && n < 512; n++)
         {
             var entry = new byte[16];
-            if (next > (ulong)file.Length) throw new DiscImageException("This CHD file is cut off. Copy it again.");
+            if (next > (ulong)file.Length) throw new DiscImageException(Tr("This CHD file is cut off. Copy it again."));
             file.Position = (long)next;
-            if (file.ReadAtLeast(entry, 16, throwOnEndOfStream: false) < 16) throw new DiscImageException("This CHD file is cut off. Copy it again.");
+            if (file.ReadAtLeast(entry, 16, throwOnEndOfStream: false) < 16) throw new DiscImageException(Tr("This CHD file is cut off. Copy it again."));
             var length = (int)(BinaryPrimitives.ReadUInt32BigEndian(entry.AsSpan(4)) & 0xffffff);
             if (entry.AsSpan(0, 4).SequenceEqual("CHT2"u8) || entry.AsSpan(0, 4).SequenceEqual("CHTR"u8))
             {
@@ -225,7 +225,7 @@ public sealed class DiscFileSystem : IDisposable
             (sectorSize, dataOffset) = raw ? (DiscImage.RawSector, start[15] == 2 ? 24 : 16) : (2048, 0);
             descriptor = Sector(16) ?? Array.Empty<byte>();
             if (descriptor.Length == 0 || descriptor[0] != 1 || !descriptor.AsSpan(1, 5).SequenceEqual("CD001"u8))
-                throw new DiscImageException($"{Path.GetFileName(track.FilePath)} is not the data track of a disc, or it is damaged.");
+                throw new DiscImageException(TrF($"{Path.GetFileName(track.FilePath)} is not the data track of a disc, or it is damaged."));
         }
         catch { file.Dispose(); throw; }
     }
@@ -254,7 +254,7 @@ public sealed class DiscFileSystem : IDisposable
             if (Lookup(sector, size, parts[i], folder: i < parts.Length - 1) is not { } found) return null;
             (sector, size) = found;
         }
-        return size > maximumBytes ? throw new DiscImageException($"{path} on the disc is larger than expected.") : Bytes(sector, size);
+        return size > maximumBytes ? throw new DiscImageException(TrF($"{path} on the disc is larger than expected.")) : Bytes(sector, size);
     }
 
     private static (long Sector, long Size) Extent(ReadOnlySpan<byte> record) =>

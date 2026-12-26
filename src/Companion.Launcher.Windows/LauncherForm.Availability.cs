@@ -12,7 +12,7 @@ public sealed partial class LauncherForm
     private OptionAvailability AskAvailability()
     {
         var answer = controller.CheckAvailability();
-        if (controller.AvailabilityError is { } error) Notify("Could not check which settings go together: " + error, true);
+        if (controller.AvailabilityError is { } error) Notify(TrF($"Could not check which settings go together: {error}"), true);
         return answer;
     }
 
@@ -43,7 +43,7 @@ public sealed partial class LauncherForm
             note.Explain(option.Label, text, reason is not null);
         }
         if (page.Controls.Find("option-label:" + option.Id, true).FirstOrDefault() is Label label) label.ForeColor = reason is null ? palette.Text : palette.Muted;
-        input.AccessibleDescription = text is null ? option.Help : (reason is null ? text : "Not available. " + reason) + (string.IsNullOrEmpty(option.Help) ? "" : " " + option.Help);
+        input.AccessibleDescription = text is null ? option.Help : (reason is null ? text : TrF($"Not available. {reason}")) + (string.IsNullOrEmpty(option.Help) ? "" : " " + option.Help);
         input.Enabled = reason is null;
         if (page.Controls.Find("browse:" + option.Id, true).FirstOrDefault() is { } browse) browse.Enabled = reason is null;
     }
@@ -77,7 +77,7 @@ public sealed partial class LauncherForm
                 try { choice.SelectedIndex = choice.Items.Cast<OptionItem>().ToList().FindIndex(other => other.Choice.Value == saved); }
                 finally { revertingChoice = false; }
                 sounds.Play(UiSound.Error);
-                Notify(item.Choice.Label + " is not available: " + reason, true);
+                Notify(TrF($"{item.Choice.Label} is not available: {reason}"), true);
                 return;
             }
             CommitOption(option, JsonSerializer.SerializeToElement(item.Choice.Value));
@@ -121,7 +121,7 @@ internal sealed class AvailabilityNote : Control
     public void Explain(string option, string? text, bool disabled)
     {
         TabStop = disabled;
-        AccessibleName = text is null ? "" : disabled ? $"{option} is not available. {text}" : $"{option}. {text}";
+        AccessibleName = text is null ? "" : disabled ? TrF($"{option} is not available. {text}") : $"{option}. {text}";
         Visible = text is not null;
         Text = text ?? "";
         Invalidate();

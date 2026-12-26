@@ -77,11 +77,11 @@ public sealed class KeyCaptureButton : Button
 
     void Show()
     {
-        Content = Capturing ? "Press a key…" : KeyNames.Display(Value);
+        Content = Capturing ? Tr("Press a key…") : KeyNames.Display(Value);
         FontStyle = Capturing || Value == KeyNames.None ? FontStyle.Italic : FontStyle.Normal;
         BorderBrush = clashes && !Capturing ? ClashBrush : null;
         BorderThickness = clashes && !Capturing ? new global::Avalonia.Thickness(2) : default;
-        global::Avalonia.Automation.AutomationProperties.SetName(this, Capturing ? "Press a key" : KeyNames.Display(Value));
+        global::Avalonia.Automation.AutomationProperties.SetName(this, Capturing ? Tr("Press a key") : KeyNames.Display(Value));
     }
 
     protected override void OnLostFocus(FocusChangedEventArgs e)

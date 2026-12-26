@@ -90,7 +90,7 @@ public static class KeyNames
     public static string Display(string? value)
     {
         if (Normalize(value) is not { } key) return value ?? "";
-        if (key == None) return "None";
+        if (key == None) return Tr("None", "key");
         var split = key.Length < 2 ? -1 : key.LastIndexOf('+', key.Length - 2);
         var prefix = split < 0 ? "" : key[..(split + 1)];
         var name = split < 0 ? key : key[(split + 1)..];
@@ -105,9 +105,13 @@ public static class KeyNames
             "ScrollLock" => "Scroll Lock",
             "PrintScreen" => "Print Screen",
             "Escape" => "Esc",
-            "Left GUI" => "Left " + gui,
-            "Right GUI" => "Right " + gui,
-            _ when name.StartsWith("Keypad ", StringComparison.Ordinal) => "Numpad " + name[7..],
+            "Left GUI" => TrF($"Left {gui}"),
+            "Right GUI" => TrF($"Right {gui}"),
+            "Left Shift" => Tr("Left Shift"), "Right Shift" => Tr("Right Shift"),
+            "Left Ctrl" => Tr("Left Ctrl"), "Right Ctrl" => Tr("Right Ctrl"),
+            "Left Alt" => Tr("Left Alt"), "Right Alt" => Tr("Right Alt"),
+            "Space" => Tr("Space"), "Up" => Tr("Up"), "Down" => Tr("Down"), "Left" => Tr("Left"), "Right" => Tr("Right"),
+            _ when name.StartsWith("Keypad ", StringComparison.Ordinal) => TrF($"Numpad {name[7..]}"),
             _ => name
         };
         return prefix + name;
@@ -129,7 +133,7 @@ public static class KeyNames
     {
         var items = values.ToArray();
         if (items.FirstOrDefault(item => item.Contains(',')) is { } comma)
-            throw new InvalidOperationException($"\"{Display(comma)}\" cannot be used here, because the game separates these keys with commas. Choose another key.");
+            throw new InvalidOperationException(TrF($"\"{Display(comma)}\" cannot be used here, because the game separates these keys with commas. Choose another key."));
         return string.Join(",", items);
     }
 
@@ -154,7 +158,7 @@ public static class KeyNames
 
     /// <summary>"Also used by Jump and Run." for a conflict list, or null when there is none.</summary>
     public static string? ConflictText(IReadOnlyList<string>? others) => others is not { Count: > 0 } ? null :
-        "Also used by " + (others.Count == 1 ? others[0] : string.Join(", ", others.Take(others.Count - 1)) + " and " + others[^1]) + ".";
+        TrF($"Also used by {(others.Count == 1 ? others[0] : string.Join(", ", others.Take(others.Count - 1)) + Tr(" and ") + others[^1])}.");
 }
 
 public enum KeyCaptureOutcome { Waiting, Bound, Cancelled }

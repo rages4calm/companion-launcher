@@ -35,8 +35,8 @@ public sealed class PlayStationMemoryCard
     public static PlayStationMemoryCard ReadFile(string path)
     {
         var info = new FileInfo(path);
-        if (!info.Exists) throw new FileNotFoundException("The memory card file was not found.", path);
-        if (info.Length > Size + DexDriveHeader) throw new InvalidDataException($"{info.Name} is too large to be a PlayStation memory card.");
+        if (!info.Exists) throw new FileNotFoundException(Tr("The memory card file was not found."), path);
+        if (info.Length > Size + DexDriveHeader) throw new InvalidDataException(TrF($"{info.Name} is too large to be a PlayStation memory card."));
         try { return Parse(File.ReadAllBytes(path)); }
         catch (InvalidDataException error) { throw new InvalidDataException($"{info.Name}: {error.Message}"); }
     }
@@ -48,11 +48,11 @@ public sealed class PlayStationMemoryCard
             Size => 0,
             Size + DexDriveHeader when file.AsSpan().StartsWith("123-456-STD"u8) => DexDriveHeader,
             Size + PspHeader when file.AsSpan().StartsWith("\0PMV"u8) => PspHeader,
-            _ => throw new InvalidDataException("this is not a whole PlayStation memory card (128 KB). A file with a single save cannot be used."),
+            _ => throw new InvalidDataException(Tr("this is not a whole PlayStation memory card (128 KB). A file with a single save cannot be used.")),
         };
         var data = file[skip..];
         if (!data.AsSpan().ContainsAnyExcept((byte)0) || !data.AsSpan().ContainsAnyExcept((byte)0xff)) return Blank();   // never formatted: as good as empty
-        if (data[0] != 'M' || data[1] != 'C') throw new InvalidDataException("this is not a PlayStation memory card.");
+        if (data[0] != 'M' || data[1] != 'C') throw new InvalidDataException(Tr("this is not a PlayStation memory card."));
         return new(data) { Saves = List(data) };
     }
 

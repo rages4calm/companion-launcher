@@ -21,10 +21,10 @@ public static class UpdateFeed
         published = 0;
         JsonDocument document;
         try { document = JsonDocument.Parse(feedJson, new JsonDocumentOptions { MaxDepth = 32 }); }
-        catch (JsonException error) { throw new UpdateException("The release list could not be read. Try again later.", error); }
+        catch (JsonException error) { throw new UpdateException(Tr("The release list could not be read. Try again later."), error); }
         using (document)
         {
-            if (document.RootElement.ValueKind != JsonValueKind.Array) throw new UpdateException("The release list had an unexpected shape.");
+            if (document.RootElement.ValueKind != JsonValueKind.Array) throw new UpdateException(Tr("The release list had an unexpected shape."));
             UpdateRelease? best = null;
             foreach (var release in document.RootElement.EnumerateArray())
             {
@@ -68,7 +68,7 @@ public static class UpdateFeed
             if (match.Success && (!match.Groups[2].Success || match.Groups[2].Value.Trim() == assetName))
                 return match.Groups[1].Value.ToLowerInvariant();
         }
-        throw new UpdateException("The release's .sha256 file could not be read, so the download cannot be verified. Nothing was installed.");
+        throw new UpdateException(Tr("The release's .sha256 file could not be read, so the download cannot be verified. Nothing was installed."));
     }
 
     /// <summary>Release notes are Markdown; show them as readable plain text.</summary>

@@ -187,6 +187,9 @@ public sealed record LauncherPreferences
     public string JukeboxMode { get; init; } = "InOrder";
     public double JukeboxVolume { get; init; } = 0.8;
 
+    /// <summary>The launcher's language the player chose, e.g. "pt-BR"; null follows the system (0.22.0).</summary>
+    public string? Language { get; init; }
+
     public const string FileName = "launcher-preferences.json";
 
     public static LauncherPreferences Load(string folder)

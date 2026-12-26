@@ -21,8 +21,8 @@ public sealed partial class CompanionView
                 checks.Progressed += ShowCheck;
                 checks.Finished += () =>
                 {
-                    if (checks.Error is { } error) Notify("The check did not finish: " + error, true);
-                    else if (!ReferenceEquals(status.Foreground, errorBrush)) Notify("Check finished.");
+                    if (checks.Error is { } error) Notify(TrF($"The check did not finish: {error}"), true);
+                    else if (!ReferenceEquals(status.Foreground, errorBrush)) Notify(Tr("Check finished."));
                     if (current is "play" or "setup") Navigate(current); else { RefreshAvailability(); Refresh(); }
                 };
             }

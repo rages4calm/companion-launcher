@@ -11,7 +11,22 @@ public sealed class LauncherController
 {
     private SettingsSnapshot saved;
     public IGameAdapter Adapter { get; }
-    public GameDefinition Definition => Adapter.Definition;
+    /// <summary>The game's definition, its texts in the launcher's language (0.22.0). Ids, sections and values are the game's own.</summary>
+    public GameDefinition Definition
+    {
+        get
+        {
+            var source = Adapter.Definition;
+            var language = UiText.State;
+            if (UiText.Code == UiLanguages.English && source.Languages.Count == 0) return source;
+            if (translated is { } known && ReferenceEquals(known.Source, source) && ReferenceEquals(known.Language, language)) return known.Result;
+            var result = UiLanguages.Translate(source);
+            translated = new(source, language, result);
+            return result;
+        }
+    }
+    private sealed record Translated(GameDefinition Source, object Language, GameDefinition Result);
+    private Translated? translated;
     public IReadOnlyList<ProfileDescriptor> Profiles => Adapter.Profiles;
     public ProfileDescriptor Profile { get; private set; }
     public SettingsSnapshot Snapshot { get; private set; }
@@ -117,7 +132,7 @@ public sealed class LauncherController
     /// <summary>Takes back the last saved change (an option, a preset or an extension that supports it), saving at once.</summary>
     public void Undo()
     {
-        if (undo.Count == 0) throw new InvalidOperationException("There is nothing to undo.");
+        if (undo.Count == 0) throw new InvalidOperationException(Tr("There is nothing to undo."));
         var step = undo[^1];
         if (step.Options is not null) Save(step.Options, step.Description, record: false);
         else
@@ -173,8 +188,8 @@ public sealed class LauncherController
 
     private static string ExtensionTitle(IDraftExtension extension) => extension.Name switch
     {
-        "controllers" => "Controller settings",
-        "" => "Settings",
+        "controllers" => Tr("Controller settings"),
+        "" => Tr("Settings"),
         _ => char.ToUpperInvariant(extension.Name[0]) + extension.Name[1..]
     };
 
@@ -192,7 +207,7 @@ public sealed class LauncherController
     public void SelectProfile(string id)
     {
         if (id == Profile.Id) return;
-        if (HasChanges) throw new InvalidOperationException("Apply or revert your changes before switching profiles.");
+        if (HasChanges) throw new InvalidOperationException(Tr("Apply or revert your changes before switching profiles."));
         var selected = Profiles.FirstOrDefault(profile => profile.Id == id) ?? throw new ArgumentException("Unknown profile.", nameof(id));
         // A failed profile read must leave the current profile and draft intact.
         var next = ReadWithDefaults(selected);
@@ -266,8 +281,8 @@ public sealed class LauncherController
 
     public LaunchPlan BuildLaunchPlan(bool resume = false)
     {
-        if (HasChanges) throw new InvalidOperationException("Apply or revert your changes before playing.");
-        if (resume && !Definition.CanResume) throw new NotSupportedException("This game does not provide quick-save resume.");
+        if (HasChanges) throw new InvalidOperationException(Tr("Apply or revert your changes before playing."));
+        if (resume && !Definition.CanResume) throw new NotSupportedException(Tr("This game does not provide quick-save resume."));
         var readiness = GetReadiness();
         if (!readiness.Ready) throw new InvalidOperationException(readiness.Summary);
         return Adapter.BuildLaunchPlan(Profile, Copy(saved).Values, resume);
@@ -275,8 +290,8 @@ public sealed class LauncherController
 
     public Task SetupAsync(IProgress<OperationProgress>? progress, CancellationToken cancellationToken)
     {
-        if (!Definition.HasSetup) throw new NotSupportedException("This game does not provide launcher setup.");
-        if (HasChanges) throw new InvalidOperationException("Apply or revert your changes before setup.");
+        if (!Definition.HasSetup) throw new NotSupportedException(Tr("This game does not provide launcher setup."));
+        if (HasChanges) throw new InvalidOperationException(Tr("Apply or revert your changes before setup."));
         return Adapter.SetupAsync(Profile, progress, cancellationToken);
     }
 

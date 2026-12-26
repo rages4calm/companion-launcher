@@ -15,18 +15,18 @@ public static class PsxRecompInput
 
     private static readonly (string Key, string Label, string Group, string Original, PhysicalControl Default)[] Buttons =
     {
-        ("up", "Up", "D-pad", "D-pad Up", PhysicalControl.DpadUp), ("down", "Down", "D-pad", "D-pad Down", PhysicalControl.DpadDown),
-        ("left", "Left", "D-pad", "D-pad Left", PhysicalControl.DpadLeft), ("right", "Right", "D-pad", "D-pad Right", PhysicalControl.DpadRight),
-        ("cross", "Cross", "Buttons", "✕", PhysicalControl.South), ("circle", "Circle", "Buttons", "○", PhysicalControl.East),
-        ("square", "Square", "Buttons", "□", PhysicalControl.West), ("triangle", "Triangle", "Buttons", "△", PhysicalControl.North),
-        ("l1", "L1", "Buttons", "L1", PhysicalControl.LeftShoulder), ("r1", "R1", "Buttons", "R1", PhysicalControl.RightShoulder),
-        ("l2", "L2", "Buttons", "L2", PhysicalControl.LeftTrigger), ("r2", "R2", "Buttons", "R2", PhysicalControl.RightTrigger),
-        ("start", "Start", "Buttons", "Start", PhysicalControl.Start), ("select", "Select", "Buttons", "Select", PhysicalControl.Back),
-        ("l3", "L3", "Stick presses", "L3", PhysicalControl.LeftStickPress), ("r3", "R3", "Stick presses", "R3", PhysicalControl.RightStickPress),
-        ("ls_up", "Left stick up", "Left stick", "Left stick", PhysicalControl.LeftStickUp), ("ls_down", "Left stick down", "Left stick", "Left stick", PhysicalControl.LeftStickDown),
-        ("ls_left", "Left stick left", "Left stick", "Left stick", PhysicalControl.LeftStickLeft), ("ls_right", "Left stick right", "Left stick", "Left stick", PhysicalControl.LeftStickRight),
-        ("rs_up", "Right stick up", "Right stick", "Right stick", PhysicalControl.RightStickUp), ("rs_down", "Right stick down", "Right stick", "Right stick", PhysicalControl.RightStickDown),
-        ("rs_left", "Right stick left", "Right stick", "Right stick", PhysicalControl.RightStickLeft), ("rs_right", "Right stick right", "Right stick", "Right stick", PhysicalControl.RightStickRight),
+        ("up", /*tr*/ "Up", /*tr*/ "D-pad", "D-pad Up", PhysicalControl.DpadUp), ("down", /*tr*/ "Down", /*tr*/ "D-pad", "D-pad Down", PhysicalControl.DpadDown),
+        ("left", /*tr*/ "Left", /*tr*/ "D-pad", "D-pad Left", PhysicalControl.DpadLeft), ("right", /*tr*/ "Right", /*tr*/ "D-pad", "D-pad Right", PhysicalControl.DpadRight),
+        ("cross", /*tr*/ "Cross", /*tr*/ "Buttons", "✕", PhysicalControl.South), ("circle", /*tr*/ "Circle", /*tr*/ "Buttons", "○", PhysicalControl.East),
+        ("square", /*tr*/ "Square", /*tr*/ "Buttons", "□", PhysicalControl.West), ("triangle", /*tr*/ "Triangle", /*tr*/ "Buttons", "△", PhysicalControl.North),
+        ("l1", "L1", /*tr*/ "Buttons", "L1", PhysicalControl.LeftShoulder), ("r1", "R1", /*tr*/ "Buttons", "R1", PhysicalControl.RightShoulder),
+        ("l2", "L2", /*tr*/ "Buttons", "L2", PhysicalControl.LeftTrigger), ("r2", "R2", /*tr*/ "Buttons", "R2", PhysicalControl.RightTrigger),
+        ("start", "Start", /*tr*/ "Buttons", "Start", PhysicalControl.Start), ("select", "Select", /*tr*/ "Buttons", "Select", PhysicalControl.Back),
+        ("l3", "L3", /*tr*/ "Stick presses", "L3", PhysicalControl.LeftStickPress), ("r3", "R3", /*tr*/ "Stick presses", "R3", PhysicalControl.RightStickPress),
+        ("ls_up", /*tr*/ "Left stick up", /*tr*/ "Left stick", "Left stick", PhysicalControl.LeftStickUp), ("ls_down", /*tr*/ "Left stick down", /*tr*/ "Left stick", "Left stick", PhysicalControl.LeftStickDown),
+        ("ls_left", /*tr*/ "Left stick left", /*tr*/ "Left stick", "Left stick", PhysicalControl.LeftStickLeft), ("ls_right", /*tr*/ "Left stick right", /*tr*/ "Left stick", "Left stick", PhysicalControl.LeftStickRight),
+        ("rs_up", /*tr*/ "Right stick up", /*tr*/ "Right stick", "Right stick", PhysicalControl.RightStickUp), ("rs_down", /*tr*/ "Right stick down", /*tr*/ "Right stick", "Right stick", PhysicalControl.RightStickDown),
+        ("rs_left", /*tr*/ "Right stick left", /*tr*/ "Right stick", "Right stick", PhysicalControl.RightStickLeft), ("rs_right", /*tr*/ "Right stick right", /*tr*/ "Right stick", "Right stick", PhysicalControl.RightStickRight),
     };
 
     /// <summary>

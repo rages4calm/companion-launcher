@@ -33,7 +33,7 @@ public static class SnesRecompGamepadMap
         PhysicalControl.LeftTrigger => "L2", PhysicalControl.RightTrigger => "R2",
         PhysicalControl.DpadUp => "DpadUp", PhysicalControl.DpadDown => "DpadDown", PhysicalControl.DpadLeft => "DpadLeft", PhysicalControl.DpadRight => "DpadRight",
         // InvalidOperationException, so a shell shows it and keeps the saved binding, like every other refused change.
-        _ => throw new InvalidOperationException($"The snesrecomp pad map has no name for {PhysicalControls.PositionName(control)}. Choose a button, trigger or stick click."),
+        _ => throw new InvalidOperationException(TrF($"The snesrecomp pad map has no name for {PhysicalControls.PositionName(control)}. Choose a button, trigger or stick click.")),
     };
 
     public static bool Supports(PhysicalControl control) => Names.ContainsValue(control);
@@ -74,18 +74,18 @@ public static class SnesRecompGamepadMap
     /// </summary>
     public static IReadOnlyList<InputActionDefinition> SnesActions(string prefix = "snes.") => new InputActionDefinition[]
     {
-        new(prefix + "up", "Up", "D-pad", new[] { new PadBinding(PhysicalControl.DpadUp) }, "SNES Up", MaximumBindings: 1),
-        new(prefix + "down", "Down", "D-pad", new[] { new PadBinding(PhysicalControl.DpadDown) }, "SNES Down", MaximumBindings: 1),
-        new(prefix + "left", "Left", "D-pad", new[] { new PadBinding(PhysicalControl.DpadLeft) }, "SNES Left", MaximumBindings: 1),
-        new(prefix + "right", "Right", "D-pad", new[] { new PadBinding(PhysicalControl.DpadRight) }, "SNES Right", MaximumBindings: 1),
-        new(prefix + "select", "Select", "Buttons", new[] { new PadBinding(PhysicalControl.Back) }, "SNES Select", MaximumBindings: 1),
-        new(prefix + "start", "Start", "Buttons", new[] { new PadBinding(PhysicalControl.Start) }, "SNES Start", MaximumBindings: 1),
-        new(prefix + "a", "A", "Buttons", new[] { new PadBinding(PhysicalControl.East) }, "SNES A", MaximumBindings: 1),
-        new(prefix + "b", "B", "Buttons", new[] { new PadBinding(PhysicalControl.South) }, "SNES B", MaximumBindings: 1),
-        new(prefix + "x", "X", "Buttons", new[] { new PadBinding(PhysicalControl.North) }, "SNES X", MaximumBindings: 1),
-        new(prefix + "y", "Y", "Buttons", new[] { new PadBinding(PhysicalControl.West) }, "SNES Y", MaximumBindings: 1),
-        new(prefix + "l", "L", "Buttons", new[] { new PadBinding(PhysicalControl.LeftShoulder) }, "SNES L", MaximumBindings: 1),
-        new(prefix + "r", "R", "Buttons", new[] { new PadBinding(PhysicalControl.RightShoulder) }, "SNES R", MaximumBindings: 1),
+        new(prefix + "up", /*tr*/ "Up", /*tr*/ "D-pad", new[] { new PadBinding(PhysicalControl.DpadUp) }, "SNES Up", MaximumBindings: 1),
+        new(prefix + "down", /*tr*/ "Down", /*tr*/ "D-pad", new[] { new PadBinding(PhysicalControl.DpadDown) }, "SNES Down", MaximumBindings: 1),
+        new(prefix + "left", /*tr*/ "Left", /*tr*/ "D-pad", new[] { new PadBinding(PhysicalControl.DpadLeft) }, "SNES Left", MaximumBindings: 1),
+        new(prefix + "right", /*tr*/ "Right", /*tr*/ "D-pad", new[] { new PadBinding(PhysicalControl.DpadRight) }, "SNES Right", MaximumBindings: 1),
+        new(prefix + "select", "Select", /*tr*/ "Buttons", new[] { new PadBinding(PhysicalControl.Back) }, "SNES Select", MaximumBindings: 1),
+        new(prefix + "start", "Start", /*tr*/ "Buttons", new[] { new PadBinding(PhysicalControl.Start) }, "SNES Start", MaximumBindings: 1),
+        new(prefix + "a", "A", /*tr*/ "Buttons", new[] { new PadBinding(PhysicalControl.East) }, "SNES A", MaximumBindings: 1),
+        new(prefix + "b", "B", /*tr*/ "Buttons", new[] { new PadBinding(PhysicalControl.South) }, "SNES B", MaximumBindings: 1),
+        new(prefix + "x", "X", /*tr*/ "Buttons", new[] { new PadBinding(PhysicalControl.North) }, "SNES X", MaximumBindings: 1),
+        new(prefix + "y", "Y", /*tr*/ "Buttons", new[] { new PadBinding(PhysicalControl.West) }, "SNES Y", MaximumBindings: 1),
+        new(prefix + "l", "L", /*tr*/ "Buttons", new[] { new PadBinding(PhysicalControl.LeftShoulder) }, "SNES L", MaximumBindings: 1),
+        new(prefix + "r", "R", /*tr*/ "Buttons", new[] { new PadBinding(PhysicalControl.RightShoulder) }, "SNES R", MaximumBindings: 1),
     };
 
     public static IReadOnlyList<string> SnesActionIds(string prefix = "snes.") => SnesOrder.Select(name => prefix + name).ToArray();

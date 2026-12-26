@@ -17,8 +17,8 @@ public sealed partial class LauncherForm
             checks.Progressed += ShowCheck;
             checks.Finished += () =>
             {
-                if (checks.Error is { } error) Notify("The check did not finish: " + error, true);
-                else if (status.ForeColor != palette.Error) Notify("Check finished.");
+                if (checks.Error is { } error) Notify(TrF($"The check did not finish: {error}"), true);
+                else if (status.ForeColor != palette.Error) Notify(Tr("Check finished."));
                 if (currentPage is "play" or "setup") RebuildPage(); else { RefreshAvailability(); RefreshActions(); }
             };
             RefreshActions();

@@ -42,7 +42,7 @@ public sealed class BackgroundCheckRunner : IDisposable
     public event Action? Finished;
 
     /// <summary>"Checking your disc… 40%", or null when nothing runs.</summary>
-    public string? Words => Progress is not { } progress ? null : progress.Fraction is { } fraction ? $"{progress.Detail} {Math.Clamp((int)(fraction * 100), 0, 100)}%" : progress.Detail;
+    public string? Words => Progress is not { } progress ? null : progress.Fraction is { } fraction ? $"{UiText.GameText(progress.Detail)} {Math.Clamp((int)(fraction * 100), 0, 100)}%" : UiText.GameText(progress.Detail);
 
     /// <summary>Starts, restarts or stops the check so that it fits these settings.</summary>
     public void Update(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values)

@@ -51,7 +51,7 @@ public sealed class OptionAvailability
         return this;
     }
 
-    private static string Words(string reason) => string.IsNullOrWhiteSpace(reason) ? "Not available with your other settings." : reason.Trim();
+    private static string Words(string reason) => string.IsNullOrWhiteSpace(reason) ? Tr("Not available with your other settings.") : reason.Trim();
 
     public IReadOnlyDictionary<string, string> Options => options;
     public IReadOnlyDictionary<(string OptionId, string Value), string> Choices => choices;
@@ -69,7 +69,7 @@ public sealed class OptionAvailability
     }
 
     /// <summary>Why this value of a Choice option cannot be picked, or null.</summary>
-    public string? ReasonFor(OptionDefinition option, string value) => choices.TryGetValue((option.Id, value), out var reason) ? reason : null;
+    public string? ReasonFor(OptionDefinition option, string value) => choices.TryGetValue((option.Id, value), out var reason) ? GameText(reason) : null;
 
     /// <summary>
     /// The line shown under <paramref name="option"/>: why it is greyed out, or why its current value does not work

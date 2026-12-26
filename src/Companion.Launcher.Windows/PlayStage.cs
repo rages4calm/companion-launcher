@@ -33,7 +33,7 @@ internal sealed class PlayStage : Panel
         this.title = title;
         this.description = description;
         this.hero = hero;
-        kicker = string.IsNullOrWhiteSpace(theme.Kicker) ? "Companion" : theme.Kicker!;
+        kicker = string.IsNullOrWhiteSpace(theme.Kicker) ? "Companion" : GameText(theme.Kicker);
         logo = LoadImage(theme.Logo);
         Name = "play.stage";
         AccessibleName = title;

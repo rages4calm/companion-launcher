@@ -54,14 +54,14 @@ public static class PickedImports
             var count = 0;
             await foreach (var file in files.WithCancellation(cancellationToken))
             {
-                if (++count > MaximumFolderFiles) throw new PickedImportException($"That folder has more than {MaximumFolderFiles:N0} files. Choose the folder that holds only what you need.");
+                if (++count > MaximumFolderFiles) throw new PickedImportException(TrF($"That folder has more than {MaximumFolderFiles:N0} files. Choose the folder that holds only what you need."));
                 var parts = file.RelativePath.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries);
-                if (parts.Length == 0 || parts.Any(part => part is "." or "..")) throw new PickedImportException("That folder holds a file with an unusable name: " + file.RelativePath);
+                if (parts.Length == 0 || parts.Any(part => part is "." or "..")) throw new PickedImportException(TrF($"That folder holds a file with an unusable name: {file.RelativePath}"));
                 current = string.Join('/', parts);
                 var destination = Path.Combine(new[] { target }.Concat(parts.Select(part => SafeName(part, "file"))).ToArray());
                 await CopyAsync(file.Open, destination, current, maximumTotalBytes, total, cancellationToken);
             }
-            if (count == 0) throw new PickedImportException("That folder is empty, or this device would not list its files.");
+            if (count == 0) throw new PickedImportException(Tr("That folder is empty, or this device would not list its files."));
             Directory.Move(staging, final);
             return Path.Combine(final, safeFolder);
         }
@@ -129,14 +129,14 @@ public static class PickedImports
     static async Task CopyAsync(Func<CancellationToken, Task<Stream>> open, string destination, string label, long maximum, long[] total, CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-        await using var source = await open(cancellationToken) ?? throw new PickedImportException("This device would not open " + label + ".");
+        await using var source = await open(cancellationToken) ?? throw new PickedImportException(TrF($"This device would not open {label}."));
         await using var target = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true);
         var buffer = new byte[81920];
         int read;
         while ((read = await source.ReadAsync(buffer, cancellationToken)) > 0)
         {
             total[0] += read;
-            if (total[0] > maximum) throw new PickedImportException($"{label} is larger than {maximum / (1024 * 1024):N0} MB, so it was not copied.");
+            if (total[0] > maximum) throw new PickedImportException(TrF($"{label} is larger than {maximum / (1024 * 1024):N0} MB, so it was not copied."));
             await target.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
         }
     }
@@ -144,8 +144,8 @@ public static class PickedImports
     static Exception Explain(Exception error, string label) => error switch
     {
         PickedImportException or OperationCanceledException => error,
-        UnauthorizedAccessException => new PickedImportException("This device did not allow reading " + label + ". Choose it again, or copy it somewhere else first.", error),
-        IOException => new PickedImportException("Copying " + label + " failed: " + error.Message, error),
+        UnauthorizedAccessException => new PickedImportException(TrF($"This device did not allow reading {label}. Choose it again, or copy it somewhere else first."), error),
+        IOException => new PickedImportException(TrF($"Copying {label} failed: {error.Message}"), error),
         _ => error,
     };
 

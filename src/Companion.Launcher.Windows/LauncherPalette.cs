@@ -114,6 +114,13 @@ internal sealed class LauncherPalette
         return button;
     }
 
+    /// <summary>Gives a button new words (another language), as wide as they need and at least <paramref name="width"/>.</summary>
+    public void Relabel(Button button, string text, int width)
+    {
+        button.Text = text;
+        button.Width = Math.Max(Px(width), TextRenderer.MeasureText(text, button.Font, Size.Empty, TextFormatFlags.NoPrefix).Width + Px(16));
+    }
+
     /// <summary>Plays an interface sound (set by the form; buttons made here play Accept when pressed).</summary>
     public Action<UiSound>? Sound { get; set; }
 
@@ -184,7 +191,7 @@ internal sealed class RailButton : Button
     public bool Selected
     {
         get => selected;
-        set { if (selected == value) return; selected = value; AccessibleDescription = value ? "Current page" : null; Invalidate(); }
+        set { if (selected == value && AccessibleDescription == (value ? Tr("Current page") : null)) return; selected = value; AccessibleDescription = value ? Tr("Current page") : null; Invalidate(); }
     }
 
     protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }

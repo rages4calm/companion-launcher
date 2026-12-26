@@ -57,7 +57,7 @@ public sealed class TokenFileStore : IRaCredentialStore
     {
         if (!File.Exists(FilePath)) return null;
         var info = new FileInfo(FilePath);
-        if (info.Length > 4096) throw new InvalidDataException("The RetroAchievements token file is not valid.");
+        if (info.Length > 4096) throw new InvalidDataException(Tr("The RetroAchievements token file is not valid."));
         var lines = File.ReadAllLines(FilePath).Select(line => line.Trim()).Where(line => line.Length > 0).ToArray();
         if (lines.Length < 2 || !RetroAchievementsClient.IsSafeField(lines[0]) || !RetroAchievementsClient.IsSafeField(lines[1])) return null;
         return new(lines[0], lines[1]);
@@ -66,7 +66,7 @@ public sealed class TokenFileStore : IRaCredentialStore
     public void Save(RaCredentials credentials)
     {
         if (!RetroAchievementsClient.IsSafeField(credentials.User) || !RetroAchievementsClient.IsSafeField(credentials.Token))
-            throw new ArgumentException("The account details contain characters that cannot be stored.");
+            throw new ArgumentException(Tr("The account details contain characters that cannot be stored."));
         Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
         var temporary = FilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
@@ -114,7 +114,7 @@ public sealed class RetroAchievementsClient : IDisposable
 
     public async Task<RaAccount> LoginAsync(string user, string password, CancellationToken cancel = default)
     {
-        if (string.IsNullOrWhiteSpace(user) || string.IsNullOrEmpty(password)) throw new RetroAchievementsException("Enter your RetroAchievements user name and password.", credentials: true);
+        if (string.IsNullOrWhiteSpace(user) || string.IsNullOrEmpty(password)) throw new RetroAchievementsException(Tr("Enter your RetroAchievements user name and password."), credentials: true);
         return ParseLogin(await PostAsync(new() { ["r"] = "login2", ["u"] = user.Trim(), ["p"] = password }, cancel));
     }
 
@@ -161,22 +161,22 @@ public sealed class RetroAchievementsClient : IDisposable
         try { response = await http.PostAsync(endpoint, new FormUrlEncodedContent(form), cancel); }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested) { throw; }
         catch (Exception error) when (error is HttpRequestException or TaskCanceledException)
-        { throw new RetroAchievementsException("RetroAchievements could not be reached. Check your connection and try again.", offline: true, inner: error); }
+        { throw new RetroAchievementsException(Tr("RetroAchievements could not be reached. Check your connection and try again."), offline: true, inner: error); }
         using (response)
         {
             var body = await response.Content.ReadAsByteArrayAsync(cancel);
-            if (body.Length > 8 * 1024 * 1024) throw new RetroAchievementsException("RetroAchievements sent an unexpectedly large reply.");
+            if (body.Length > 8 * 1024 * 1024) throw new RetroAchievementsException(Tr("RetroAchievements sent an unexpectedly large reply."));
             JsonDocument document;
             try { document = JsonDocument.Parse(body); }
             catch (JsonException error)
             {
-                throw new RetroAchievementsException(response.IsSuccessStatusCode ? "RetroAchievements sent a reply this launcher does not understand."
-                    : $"RetroAchievements answered with HTTP {(int)response.StatusCode}.", offline: (int)response.StatusCode >= 500, inner: error);
+                throw new RetroAchievementsException(response.IsSuccessStatusCode ? Tr("RetroAchievements sent a reply this launcher does not understand.")
+                    : TrF($"RetroAchievements answered with HTTP {(int)response.StatusCode}."), offline: (int)response.StatusCode >= 500, inner: error);
             }
             if (document.RootElement.ValueKind != JsonValueKind.Object || !document.RootElement.TryGetProperty("Success", out var success) || success.ValueKind != JsonValueKind.True)
             {
                 var message = document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty("Error", out var error) && error.ValueKind == JsonValueKind.String
-                    ? error.GetString()! : $"RetroAchievements refused the request (HTTP {(int)response.StatusCode}).";
+                    ? error.GetString()! : TrF($"RetroAchievements refused the request (HTTP {(int)response.StatusCode}).");
                 var credentials = response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden ||
                     (document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty("Code", out var code) && code.GetString() is "invalid_credentials" or "expired_token" or "access_denied");
                 document.Dispose();
@@ -193,7 +193,7 @@ public sealed class RetroAchievementsClient : IDisposable
             var root = document.RootElement;
             var user = String(root, "User");
             var token = String(root, "Token");
-            if (!IsSafeField(user) || !IsSafeField(token)) throw new RetroAchievementsException("RetroAchievements did not return a usable sign-in token.");
+            if (!IsSafeField(user) || !IsSafeField(token)) throw new RetroAchievementsException(Tr("RetroAchievements did not return a usable sign-in token."));
             return new(user, token, Int(root, "Score"), Int(root, "SoftcoreScore"));
         }
     }
@@ -267,12 +267,12 @@ public sealed class RetroAchievementsService : IDisposable
     public async Task<RaGameProgress?> RefreshAsync(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values, CancellationToken cancel = default)
     {
         LastError = null;
-        var account = Account(profile) ?? throw new RetroAchievementsException("Sign in to see your progress.", credentials: true);
+        var account = Account(profile) ?? throw new RetroAchievementsException(Tr("Sign in to see your progress."), credentials: true);
         var reference = game.GameFor(profile, values);
         if (reference is null) { LastProgress = null; return null; }
         var id = reference.GameId ?? 0;
         if (id <= 0 && reference.Hash is { Length: > 0 } hash) id = await client.ResolveHashAsync(hash, cancel);
-        if (id <= 0) throw new RetroAchievementsException($"RetroAchievements does not recognise this copy of {reference.Title}. Use the supported, unmodified ROM.");
+        if (id <= 0) throw new RetroAchievementsException(TrF($"RetroAchievements does not recognise this copy of {reference.Title}. Use the supported, unmodified ROM."));
         try { LastProgress = await client.FetchProgressAsync(account, id, cancel); }
         catch (RetroAchievementsException error) { LastError = error.Message; throw; }
         return LastProgress;
@@ -287,12 +287,12 @@ public sealed class RetroAchievementsService : IDisposable
     /// <summary>One plain sentence about what the next session will do.</summary>
     public string SessionSummary(ProfileDescriptor profile, IReadOnlyDictionary<string, JsonElement> values)
     {
-        if (!IsEnabled(values)) return "RetroAchievements is off for this game.";
-        if (game.GameFor(profile, values) is null) return "This profile's content has no RetroAchievements set, so unlocks stay off.";
+        if (!IsEnabled(values)) return Tr("RetroAchievements is off for this game.");
+        if (game.GameFor(profile, values) is null) return Tr("This profile's content has no RetroAchievements set, so unlocks stay off.");
         if (game.BlockedReason(profile, values) is { } reason) return reason;
-        if (Account(profile) is null) return "RetroAchievements is on, but you are not signed in. The game will run without it.";
-        return IsHardcore(values) ? "Hardcore: unlocks count toward Hardcore points; save states and cheats are refused by the game."
-            : "Casual mode: unlocks count as softcore.";
+        if (Account(profile) is null) return Tr("RetroAchievements is on, but you are not signed in. The game will run without it.");
+        return IsHardcore(values) ? Tr("Hardcore: unlocks count toward Hardcore points; save states and cheats are refused by the game.")
+            : Tr("Casual mode: unlocks count as softcore.");
     }
 
     public void Dispose() => client.Dispose();

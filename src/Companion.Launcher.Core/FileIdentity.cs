@@ -23,7 +23,7 @@ public static class FileHasher
         if ((kinds & FileHashKinds.All) == 0 || (kinds & ~FileHashKinds.All) != 0) throw new ArgumentOutOfRangeException(nameof(kinds));
         await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, BlockSize, FileOptions.Asynchronous | FileOptions.SequentialScan);
         var total = length ?? file.Length - offset;
-        if (offset < 0 || total < 0 || offset + total > file.Length) throw new InvalidDataException("The file is shorter than it should be.");
+        if (offset < 0 || total < 0 || offset + total > file.Length) throw new InvalidDataException(Tr("The file is shorter than it should be."));
         file.Position = offset;
         using var md5 = kinds.HasFlag(FileHashKinds.Md5) ? IncrementalHash.CreateHash(HashAlgorithmName.MD5) : null;
         using var sha1 = kinds.HasFlag(FileHashKinds.Sha1) ? IncrementalHash.CreateHash(HashAlgorithmName.SHA1) : null;
@@ -32,7 +32,7 @@ public static class FileHasher
         for (long done = 0; done < total;)
         {
             var read = await file.ReadAsync(buffer.AsMemory(0, (int)Math.Min(BlockSize, total - done)), cancellationToken).ConfigureAwait(false);
-            if (read == 0) throw new InvalidDataException("The file is shorter than it should be.");
+            if (read == 0) throw new InvalidDataException(Tr("The file is shorter than it should be."));
             md5?.AppendData(buffer, 0, read);
             sha1?.AppendData(buffer, 0, read);
             if (kinds.HasFlag(FileHashKinds.Crc32)) crc = Update(crc, buffer.AsSpan(0, read));

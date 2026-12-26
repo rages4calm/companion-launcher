@@ -14,7 +14,7 @@ public sealed class DesktopLaunchService : IGameLaunchService
         using var game = ProcessGameRuntime.Start(plan);
         // Cancelling observation/closing a launcher must not terminate gameplay.
         await game.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
-        if (game.ExitCode != 0) throw new IOException($"The game exited with code {game.ExitCode}.");
+        if (game.ExitCode != 0) throw new IOException(TrF($"The game exited with code {game.ExitCode}."));
     }
 }
 
