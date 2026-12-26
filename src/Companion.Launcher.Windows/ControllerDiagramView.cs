@@ -204,7 +204,7 @@ internal sealed class ControllerDiagramView : Control
         }
         g.Restore(state);
         if (Session.Layout.FallbackNote is { } note)
-            TextRenderer.DrawText(g, note, LauncherPalette.Font(9), new Rectangle(8, ClientSize.Height - 24, ClientSize.Width - 16, 20), palette.Muted, TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+            TextRenderer.DrawText(g, note, LauncherPalette.Font(9), new Rectangle(Px(8), ClientSize.Height - Px(24), ClientSize.Width - Px(16), Px(20)), palette.Muted, TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
     }
 
     private static string Trim(string text, int length) => text.Length <= length ? text : text[..(length - 1)] + "…";

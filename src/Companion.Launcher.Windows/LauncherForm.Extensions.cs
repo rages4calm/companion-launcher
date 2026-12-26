@@ -75,6 +75,7 @@ public sealed partial class LauncherForm
     private void LeavingPage()
     {
         diagramView = null;
+        steamNote = null;
         stickReadout = null;
         inputTimer.Stop();
         // A re-render of the Controller page keeps an in-progress capture; leaving the page cancels it.
@@ -95,7 +96,7 @@ public sealed partial class LauncherForm
         if (retro is not null) page.Controls.Add(palette.Label("RetroAchievements: " + retro.SessionSummary(controller.Profile, controller.Snapshot.Values), 10, palette.Muted));
         var presets = controller.Presets;
         if (presets.Count == 0) return;
-        page.Controls.Add(new Panel { Height = 12, Margin = Padding.Empty });
+        page.Controls.Add(new Panel { Height = Px(12), Margin = Padding.Empty });
         page.Controls.Add(palette.Label("Quick setup", 14));
         var row = Actions();
         var matching = controller.MatchingPreset();
@@ -169,6 +170,7 @@ public sealed partial class LauncherForm
     {
         if (controllerSession is null || currentPage != "controller" || runningGames.Count > 0) return;
         try { controllerSession.Poll(); } catch (Exception error) { controllerNote = "Controller input stopped: " + error.Message; inputTimer.Stop(); return; }
+        ShowSteamNote();
         diagramView?.Invalidate();
         if (stickReadout is not null && controllerSession.State is not null)
         {
@@ -178,6 +180,20 @@ public sealed partial class LauncherForm
             stickReadout.Text = $"Live: left stick {lx:+0.00;-0.00;0.00}, {ly:+0.00;-0.00;0.00} · right stick {rx:+0.00;-0.00;0.00}, {ry:+0.00;-0.00;0.00}" +
                 (pressed.Length > 0 ? " · pressed: " + string.Join(", ", pressed) : "");
         }
+    }
+
+    /// <summary>Test hook: whether Steam runs. Null looks for its process.</summary>
+    public Func<bool>? SteamIsRunning { get; set; }
+    private Label? steamNote;
+    private DateTime? steamAsked;
+
+    /// <summary>Shows or hides the note about Steam using the same controller (0.20.6); looks at most every two seconds.</summary>
+    private void ShowSteamNote()
+    {
+        if (steamNote is not { IsDisposed: false } note || controllerSession is null) return;
+        if (steamAsked is { } last && DateTime.UtcNow - last < TimeSpan.FromSeconds(2)) return;
+        steamAsked = DateTime.UtcNow;
+        note.Visible = SteamOverlap.Applies(controllerSession.Devices, SteamIsRunning ?? SteamOverlap.SteamIsRunning);
     }
 
     private void BuildControllerPage()
@@ -191,6 +207,11 @@ public sealed partial class LauncherForm
         if (backend?.IsSimulated == true) page.Controls.Add(palette.Label("SIMULATED CONTROLLERS (test fixture, not hardware)", 9, palette.Accent));
         if (status is not null) page.Controls.Add(palette.Label(status, 10, palette.Muted));
         if (session.Problem is { } problem) page.Controls.Add(palette.Label(problem, 10, palette.Error));
+        steamNote = palette.Label(SteamOverlap.Note, 11, palette.Accent);
+        steamNote.Name = "controller.steam";
+        page.Controls.Add(steamNote);
+        steamAsked = null;
+        ShowSteamNote();
 
         var bar = Actions();
         bar.Controls.Add(Choice("Controller", "controller.device",
@@ -225,21 +246,21 @@ public sealed partial class LauncherForm
             : session.SelectedDevice is null ? "Editing the default profile, used by controllers without their own." : "This controller uses the default profile. Your first change creates its own profile.", 10, palette.Muted));
 
         var modes = Actions();
-        var test = new RadioButton { Name = "controller.mode.test", Text = "Test buttons", Checked = session.Mode == ControllerMode.Test, AutoSize = true, ForeColor = palette.Text, Margin = new Padding(0, 10, 18, 0) };
-        var remap = new RadioButton { Name = "controller.mode.remap", Text = "Remap", Checked = session.Mode == ControllerMode.Remap, AutoSize = true, ForeColor = palette.Text, Margin = new Padding(0, 10, 18, 0) };
+        var test = new RadioButton { Name = "controller.mode.test", Text = "Test buttons", Checked = session.Mode == ControllerMode.Test, AutoSize = true, ForeColor = palette.Text, Margin = Pad(0, 10, 18, 0) };
+        var remap = new RadioButton { Name = "controller.mode.remap", Text = "Remap", Checked = session.Mode == ControllerMode.Remap, AutoSize = true, ForeColor = palette.Text, Margin = Pad(0, 10, 18, 0) };
         test.CheckedChanged += (_, _) => { if (test.Checked) { session.Mode = ControllerMode.Test; session.CancelCapture(); ScheduleControllerRebuild(); } };
         remap.CheckedChanged += (_, _) => { if (remap.Checked) { session.Mode = ControllerMode.Remap; ScheduleControllerRebuild(); } };
         modes.Controls.Add(test);
         modes.Controls.Add(remap);
         modes.Controls.Add(LabeledSwitch("controller.show-actions", "Show actions on the diagram", diagramShowsActions,
-            on => { diagramShowsActions = on; if (diagramView is not null) { diagramView.ShowActions = on; diagramView.Invalidate(); } }, new Padding(0, 6, 0, 0)));
+            on => { diagramShowsActions = on; if (diagramView is not null) { diagramView.ShowActions = on; diagramView.Invalidate(); } }, Pad(0, 6, 0, 0)));
 
         if (session.Capturing is { } capture)
             page.Controls.Add(palette.Label($"Press the controller button for “{session.Actions.First(action => action.Id == capture.ActionId).Label}”. Esc cancels.", 12, palette.Accent));
         if (controllerNote is not null) page.Controls.Add(palette.Label(controllerNote, 10, controllerNoteError ? palette.Error : palette.Muted));
 
-        diagramView = new ControllerDiagramView(session, palette) { Name = "controller.diagram", Height = 420, Margin = new Padding(0, 6, 0, 8), ShowActions = diagramShowsActions };
-        diagramView.SizeChanged += (_, _) => { if (diagramView is { } view) { var height = Math.Clamp((int)(view.Width * 0.62), 300, 720); if (view.Height != height) view.Height = height; } };
+        diagramView = new ControllerDiagramView(session, palette) { Name = "controller.diagram", Height = Px(420), Margin = Pad(0, 6, 0, 8), ShowActions = diagramShowsActions };
+        diagramView.SizeChanged += (_, _) => { if (diagramView is { } view) { var height = Math.Clamp((int)(view.Width * 0.62), Px(300), Px(720)); if (view.Height != height) view.Height = height; } };
         diagramView.ControlActivated += control => { controllerNote = null; ScheduleControllerRebuild(); };
         page.Controls.Add(diagramView);
         stickReadout = palette.Label(session.State is null ? "" : "Live:", 10, palette.Muted);
@@ -262,7 +283,7 @@ public sealed partial class LauncherForm
 
     private void BuildControlEditor(ControllerSession session, PhysicalControl selected)
     {
-        var panel = new FlowLayoutPanel { Name = "controller.editor", FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, BackColor = palette.Surface, Padding = new Padding(16, 12, 16, 12), Margin = new Padding(0, 0, 0, 12) };
+        var panel = new FlowLayoutPanel { Name = "controller.editor", FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, BackColor = palette.Surface, Padding = Pad(16, 12, 16, 12), Margin = Pad(0, 0, 0, 12) };
         var label = session.Label(selected);
         var title = palette.Label($"{label}  ·  {session.PositionName(selected)}", 13);
         title.Font = LauncherPalette.Font(13, FontStyle.Bold);
@@ -287,8 +308,8 @@ public sealed partial class LauncherForm
             var assignable = session.Actions.Where(action => !on.Any(pair => pair.Action.Id == action.Id)).ToArray();
             if (assignable.Length > 0)
             {
-                var row = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0, 6, 0, 0) };
-                var pick = new ComboBox { Name = "controller.editor.action", Width = 260 };
+                var row = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = Pad(0, 6, 0, 0) };
+                var pick = new ComboBox { Name = "controller.editor.action", Width = Px(260) };
                 ConfigureChoice(pick);
                 foreach (var action in assignable) pick.Items.Add(new ActionItem(action));
                 pick.SelectedIndex = 0;
@@ -314,12 +335,12 @@ public sealed partial class LauncherForm
         var features = session.Features;
         var caps = session.Capabilities;
         var profile = session.Profile;
-        var panel = new FlowLayoutPanel { Name = "controller.analog", FlowDirection = FlowDirection.LeftToRight, WrapContents = true, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0, 0, 0, 10) };
+        var panel = new FlowLayoutPanel { Name = "controller.analog", FlowDirection = FlowDirection.LeftToRight, WrapContents = true, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Pad(0, 0, 0, 10) };
         void Slider(string name, string text, int min, int max, int value, Func<int, string> format, Action<int> set)
         {
-            var box = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 22, 6) };
+            var box = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, Margin = Pad(0, 0, 22, 6) };
             var caption = palette.Label(text + ": " + format(value), 10, palette.Muted);
-            var bar = new TrackBar { Name = name, Minimum = min, Maximum = max, Value = Math.Clamp(value, min, max), TickStyle = TickStyle.None, Width = 220, AccessibleName = text };
+            var bar = new TrackBar { Name = name, Minimum = min, Maximum = max, Value = Math.Clamp(value, min, max), TickStyle = TickStyle.None, Width = Px(220), AccessibleName = text };
             bar.ValueChanged += (_, _) =>
             {
                 caption.Text = text + ": " + format(bar.Value);
@@ -335,7 +356,7 @@ public sealed partial class LauncherForm
         }
         void Toggle(string name, string text, bool value, Action<bool> set)
         {
-            panel.Controls.Add(LabeledSwitch(name, text, value, on => { quietEdit = true; try { set(on); } finally { quietEdit = false; } RefreshActions(); }, new Padding(0, 10, 22, 6)));
+            panel.Controls.Add(LabeledSwitch(name, text, value, on => { quietEdit = true; try { set(on); } finally { quietEdit = false; } RefreshActions(); }, Pad(0, 10, 22, 6)));
         }
         string Percent(int value) => value + "%";
         if (features.StickShaping && caps.LeftStick)
@@ -390,18 +411,18 @@ public sealed partial class LauncherForm
         foreach (var group in session.Actions.GroupBy(action => action.Group))
         {
             var groupLabel = palette.Label(group.Key.ToUpperInvariant(), 9, palette.Muted);
-            groupLabel.Margin = new Padding(0, 8, 0, 4);
+            groupLabel.Margin = Pad(0, 8, 0, 4);
             page.Controls.Add(groupLabel);
             foreach (var action in group)
             {
-                var row = new TableLayoutPanel { Name = "binding:" + action.Id, Height = 52, ColumnCount = 5, BackColor = palette.Surface, Margin = new Padding(0, 0, 0, 6), Padding = new Padding(12, 6, 8, 6) };
+                var row = new TableLayoutPanel { Name = "binding:" + action.Id, Height = Px(52), ColumnCount = 5, BackColor = palette.Surface, Margin = Pad(0, 0, 0, 6), Padding = Pad(12, 6, 8, 6) };
                 row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 34));
                 row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 30));
-                row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 112));
-                row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 92));
-                row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 100));
+                row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Px(112)));
+                row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Px(92)));
+                row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Px(100)));
                 var name = palette.Label(action.Label + (action.OriginalButton is { } original ? "  ·  " + original : ""), 11);
-                name.Margin = new Padding(0, 8, 0, 0);
+                name.Margin = Pad(0, 8, 0, 0);
                 row.Controls.Add(name, 0, 0);
                 var bindings = session.Profile.BindingsFor(action.Id);
                 var choice = new ComboBox { Name = "binding-choice:" + action.Id, Dock = DockStyle.Fill, AccessibleName = action.Label + " controller binding" };
@@ -427,19 +448,25 @@ public sealed partial class LauncherForm
                 }, width: 104);
                 capture.Name = "binding-capture:" + action.Id;
                 capture.Enabled = session.Mode == ControllerMode.Remap;
-                capture.Margin = new Padding(6, 0, 0, 0);
+                capture.Margin = Pad(6, 0, 0, 0);
                 row.Controls.Add(capture, 2, 0);
                 var clear = palette.Button("Clear", () => session.ClearBinding(action.Id, 0), width: 84);
                 clear.Name = "binding-clear:" + action.Id;
                 clear.Enabled = session.Mode == ControllerMode.Remap && bindings.Count > 0;
-                clear.Margin = new Padding(6, 0, 0, 0);
+                clear.Margin = Pad(6, 0, 0, 0);
                 row.Controls.Add(clear, 3, 0);
                 var restore = palette.Button("Default", () => session.RestoreBinding(action.Id), width: 92);
                 restore.Name = "binding-default:" + action.Id;
                 restore.Enabled = session.Mode == ControllerMode.Remap;
-                restore.Margin = new Padding(6, 0, 0, 0);
+                restore.Margin = Pad(6, 0, 0, 0);
                 row.Controls.Add(restore, 4, 0);
-                foreach (Control child in row.Controls) child.Height = 38;
+                foreach (Control child in row.Controls) child.Height = Px(38);
+                row.SizeChanged += (_, _) =>
+                {
+                    var width = Math.Max(Px(60), row.GetColumnWidths()[0] - name.Margin.Horizontal);
+                    name.MaximumSize = new Size(width, 0);
+                    row.Height = Math.Max(Px(52), LauncherPalette.HeightOf(name, width) + name.Margin.Vertical + row.Padding.Vertical);
+                };
                 page.Controls.Add(row);
             }
         }
@@ -482,9 +509,9 @@ public sealed partial class LauncherForm
 
     private Control Choice(string caption, string name, IReadOnlyList<(string Value, string Text)> items, string selected, Action<string> changed, int width)
     {
-        var box = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 16, 6) };
+        var box = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, Margin = Pad(0, 0, 16, 6) };
         box.Controls.Add(palette.Label(caption.ToUpperInvariant(), 8, palette.Muted));
-        var combo = new ComboBox { Name = name, Width = width, AccessibleName = caption };
+        var combo = new ComboBox { Name = name, Width = Px(width), AccessibleName = caption };
         ConfigureChoice(combo);
         foreach (var item in items) combo.Items.Add(new ValueItem(item.Value, item.Text));
         combo.SelectedIndex = Math.Max(0, items.ToList().FindIndex(item => item.Value == selected));
@@ -518,7 +545,7 @@ public sealed partial class LauncherForm
         if (service.Game.BlockedReason(profile, controller.Snapshot.Values) is { } blocked) page.Controls.Add(palette.Label(blocked, 10, palette.Accent));
 
         var account = service.Account(profile);
-        page.Controls.Add(new Panel { Height = 8, Margin = Padding.Empty });
+        page.Controls.Add(new Panel { Height = Px(8), Margin = Padding.Empty });
         if (account is not null)
         {
             var who = palette.Label("Signed in as " + account.User, 14);
@@ -539,8 +566,8 @@ public sealed partial class LauncherForm
         else
         {
             page.Controls.Add(palette.Label("Sign in", 14));
-            var user = new TextBox { Name = "ra.user", Width = 280, BackColor = palette.Surface, ForeColor = palette.Text, BorderStyle = BorderStyle.FixedSingle, AccessibleName = "RetroAchievements user name", PlaceholderText = "User name" };
-            var password = new TextBox { Name = "ra.password", Width = 280, UseSystemPasswordChar = true, BackColor = palette.Surface, ForeColor = palette.Text, BorderStyle = BorderStyle.FixedSingle, AccessibleName = "RetroAchievements password", PlaceholderText = "Password" };
+            var user = new TextBox { Name = "ra.user", Width = Px(280), BackColor = palette.Surface, ForeColor = palette.Text, BorderStyle = BorderStyle.FixedSingle, AccessibleName = "RetroAchievements user name", PlaceholderText = "User name" };
+            var password = new TextBox { Name = "ra.password", Width = Px(280), UseSystemPasswordChar = true, BackColor = palette.Surface, ForeColor = palette.Text, BorderStyle = BorderStyle.FixedSingle, AccessibleName = "RetroAchievements password", PlaceholderText = "Password" };
             var fields = Actions();
             fields.Controls.Add(user);
             fields.Controls.Add(password);
@@ -548,7 +575,7 @@ public sealed partial class LauncherForm
             signIn.Name = "ra.sign-in";
             fields.Controls.Add(signIn);
             password.KeyDown += (_, args) => { if (args.KeyCode == Keys.Enter) { args.SuppressKeyPress = true; StartOnUi(() => SignInRetroAsync(user, password)); } };
-            var create = new LinkLabel { Text = "No account? Create one at retroachievements.org", AutoSize = true, LinkColor = palette.Accent, ActiveLinkColor = palette.Text, Margin = new Padding(0, 4, 0, 8) };
+            var create = new LinkLabel { Text = "No account? Create one at retroachievements.org", AutoSize = true, LinkColor = palette.Accent, ActiveLinkColor = palette.Text, Margin = Pad(0, 4, 0, 8) };
             create.LinkClicked += (_, _) => { try { Process.Start(new ProcessStartInfo { FileName = RetroAchievementsClient.SignUpPage.AbsoluteUri, UseShellExecute = true }); } catch (Exception) { } };
             page.Controls.Add(create);
             string where;
@@ -572,17 +599,17 @@ public sealed partial class LauncherForm
         foreach (var achievement in progress.Official.OrderByDescending(value => value.Unlocked || value.UnlockedHardcore).ThenBy(value => value.Id))
         {
             var earned = achievement.Unlocked || achievement.UnlockedHardcore;
-            var row = new TableLayoutPanel { Height = 82, ColumnCount = 2, BackColor = palette.Surface, Margin = new Padding(0, 0, 0, 8), Padding = new Padding(14, 10, 14, 10) };
-            row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 44));
+            var row = new TableLayoutPanel { Height = Px(82), ColumnCount = 2, BackColor = palette.Surface, Margin = Pad(0, 0, 0, 8), Padding = Pad(14, 10, 14, 10) };
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Px(44)));
             row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             row.Controls.Add(palette.Label(earned ? "★" : "○", 20, earned ? palette.Accent : palette.Muted), 0, 0);
             var words = palette.Label($"{achievement.Title} · {achievement.Points} pts{(achievement.UnlockedHardcore ? " · Hardcore" : earned ? " · earned" : "")}\n{achievement.Description}", 10, earned ? palette.Text : palette.Muted);
             row.Controls.Add(words, 1, 0);
             row.SizeChanged += (_, _) =>
             {
-                var width = Math.Max(100, row.Width - row.Padding.Horizontal - 56);
+                var width = Math.Max(Px(100), row.Width - row.Padding.Horizontal - Px(56));
                 words.MaximumSize = new Size(width, 0);
-                row.Height = Math.Max(70, TextRenderer.MeasureText(words.Text, words.Font, new Size(width, int.MaxValue), TextFormatFlags.WordBreak).Height + 26);
+                row.Height = Math.Max(Px(70), LauncherPalette.HeightOf(words, width) + Px(26));
             };
             page.Controls.Add(row);
         }
@@ -656,9 +683,9 @@ public sealed partial class LauncherForm
         if (list.Count == 0) page.Controls.Add(palette.Label("No backups yet.", 10, palette.Muted));
         foreach (var entry in list)
         {
-            var row = new TableLayoutPanel { Name = "backup:" + entry.Name, Height = 60, ColumnCount = 2, BackColor = palette.Surface, Margin = new Padding(0, 0, 0, 6), Padding = new Padding(14, 8, 10, 8) };
+            var row = new TableLayoutPanel { Name = "backup:" + entry.Name, Height = Px(60), ColumnCount = 2, BackColor = palette.Surface, Margin = Pad(0, 0, 0, 6), Padding = Pad(14, 8, 10, 8) };
             row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 130));
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Px(130)));
             row.Controls.Add(palette.Label($"{entry.Created.LocalDateTime:g} · {(entry.Automatic ? "before playing" : "manual")} · {entry.FileCount} file{(entry.FileCount == 1 ? "" : "s")} · {Megabytes(entry.Size)}", 10), 0, 0);
             var restore = palette.Button("Restore", () =>
             {
@@ -691,7 +718,7 @@ public sealed partial class LauncherForm
         var placed = LauncherToolLayout.AtTop(controller.Definition, tools, section);
         if (placed.Count == 0) return;
         foreach (var tool in placed) AddToolCard(tool);
-        page.Controls.Add(new Panel { Height = 8, Margin = Padding.Empty });   /* the page's tools come first, then its settings */
+        page.Controls.Add(new Panel { Height = Px(8), Margin = Padding.Empty });   /* the page's tools come first, then its settings */
     }
 
     /// <summary>The last result of each tool, shown on its card until the launcher closes (0.15.0).</summary>
@@ -700,19 +727,19 @@ public sealed partial class LauncherForm
     private void AddToolCard(LauncherTool tool)
     {
         // The card grows to fit its title, description and last result (0.15.0; it was a fixed 92 pixels).
-        var card = new TableLayoutPanel { Name = "tool:" + tool.Id, Height = 92, ColumnCount = 2, RowCount = 3, BackColor = palette.Surface, Margin = new Padding(0, 0, 0, 10), Padding = new Padding(16, 12, 12, 12) };
+        var card = new TableLayoutPanel { Name = "tool:" + tool.Id, Height = Px(92), ColumnCount = 2, RowCount = 3, BackColor = palette.Surface, Margin = Pad(0, 0, 0, 10), Padding = Pad(16, 12, 12, 12) };
         card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        card.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
+        card.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Px(150)));
         for (var i = 0; i < 3; i++) card.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         var title = palette.Label(tool.Title, 11);
         title.Font = LauncherPalette.Font(11, FontStyle.Bold);
-        title.Margin = new Padding(0, 0, 0, 4);
+        title.Margin = Pad(0, 0, 0, 4);
         var description = palette.Label(tool.Description, 10, palette.Muted);
         description.Margin = Padding.Empty;
         toolResults.TryGetValue(tool.Id, out var result);
         var outcome = palette.Label(result?.Message ?? "", 10, result is { Succeeded: false } ? palette.Error : palette.Success);
         outcome.Name = "tool-result:" + tool.Id;
-        outcome.Margin = new Padding(0, 8, 0, 0);
+        outcome.Margin = Pad(0, 8, 0, 0);
         outcome.Visible = result is not null;
         card.Controls.Add(title, 0, 0);
         card.Controls.Add(description, 0, 1);
@@ -726,12 +753,12 @@ public sealed partial class LauncherForm
         card.SetRowSpan(run, 3);
         void Fit()
         {
-            var width = Math.Max(100, card.ClientSize.Width - card.Padding.Horizontal - 150 - 8);
+            var width = Math.Max(Px(100), card.ClientSize.Width - card.Padding.Horizontal - Px(150 + 8));
             title.MaximumSize = description.MaximumSize = outcome.MaximumSize = new Size(width, 0);
             // The label's own wrapped size: it also breaks a long path that has no spaces, which a word-break measure misses.
-            int Measure(Label label) => label.GetPreferredSize(new Size(width, 0)).Height + label.Margin.Vertical;
+            int Measure(Label label) => LauncherPalette.HeightOf(label, width) + label.Margin.Vertical;
             var words = Measure(title) + Measure(description) + (outcome.Visible ? Measure(outcome) : 0);
-            card.Height = Math.Max(92, Math.Max(words, run.Height) + card.Padding.Vertical + 6);
+            card.Height = Math.Max(Px(92), Math.Max(words, run.Height) + card.Padding.Vertical + Px(6));
         }
         card.SizeChanged += (_, _) => Fit();
         Fit();

@@ -22,7 +22,7 @@ public sealed class KeyCaptureBox : Control
         Value = KeyNames.Normalize(value, chords) ?? value;
         SetStyle(ControlStyles.Selectable | ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         TabStop = true;
-        Height = 34;
+        Height = Px(34);
         Font = LauncherPalette.Font(11, FontStyle.Bold);
         Cursor = Cursors.Hand;
         AccessibleRole = AccessibleRole.PushButton;
@@ -130,7 +130,7 @@ public sealed class KeyCaptureBox : Control
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.Clear(Parent?.BackColor ?? palette.Surface);
         var box = new Rectangle(1, 1, Width - 3, Height - 3);
-        using (var path = LauncherPalette.Rounded(box, 6))
+        using (var path = LauncherPalette.Rounded(box, Px(6)))
         {
             using var fill = new SolidBrush(Capturing ? Mix(palette.Background, palette.Rule, .18f) : palette.Background);
             g.FillPath(fill, path);

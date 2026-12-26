@@ -196,6 +196,12 @@ public sealed partial class CompanionView
             Add(holder => Choice("Player", "controller.seat", Enumerable.Range(1, session.MaxPlayers).Select(seat => (seat.ToString(), "Player " + seat)).ToArray(), session.Seat.ToString(), value => { session.Seat = int.Parse(value); ScheduleControllerRebuild(); }, holder));
         page.Children.Add(wrap);
 
+        if (SteamOverlap.Applies(session.Devices, SteamIsRunning ?? SteamOverlap.SteamIsRunning))
+        {
+            var steam = Text(SteamOverlap.Note, 13, accent);
+            steam.Name = "controller.steam";
+            page.Children.Add(steam);
+        }
         if (session.SelectedDevice is { } device && session.Identification is { } identification)
         {
             page.Children.Add(Text($"{device.Name} · {device.Api} ({device.BackendType}) · {device.Connection} · USB ID {device.HardwareId}" + (device.Rumble ? " · vibration" : ""), 12, muted));

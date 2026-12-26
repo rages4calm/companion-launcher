@@ -287,16 +287,16 @@ public sealed partial class LauncherForm
         }
     }
 
-    private static Rectangle Inflate(Rectangle bounds) { bounds.Inflate(6, 6); return bounds; }
+    private static Rectangle Inflate(Rectangle bounds) { bounds.Inflate(Px(6), Px(6)); return bounds; }
 
     private void PaintRing(object? sender, PaintEventArgs e)
     {
         if (ringed is null || ringed.IsDisposed || ringed.Parent != sender || !ringed.Visible) return;
         var box = ringed.Bounds;
-        box.Inflate(3, 3);
+        box.Inflate(Px(3), Px(3));
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        using var pen = new Pen(palette.Rule, 2.5f);
-        using var path = LauncherPalette.Rounded(box, 6);
+        using var pen = new Pen(palette.Rule, Px(2.5f));
+        using var path = LauncherPalette.Rounded(box, Px(6));
         e.Graphics.DrawPath(pen, path);
     }
 
@@ -304,9 +304,9 @@ public sealed partial class LauncherForm
     private Control? BuildSoundSwitch()
     {
         if (!sounds.Available) return null;
-        var row = new FlowLayoutPanel { Name = "rail.sounds", FlowDirection = FlowDirection.LeftToRight, WrapContents = false, AutoSize = true, BackColor = palette.Rail, Margin = new Padding(0, 0, 0, 6) };
+        var row = new FlowLayoutPanel { Name = "rail.sounds", FlowDirection = FlowDirection.LeftToRight, WrapContents = false, AutoSize = true, BackColor = palette.Rail, Margin = Pad(0, 0, 0, 6) };
         var label = palette.Label("Sounds", 10, palette.Muted);
-        label.Margin = new Padding(0, 6, 10, 0);
+        label.Margin = Pad(0, 6, 10, 0);
         var toggle = new OnOffSwitch(palette) { Name = "rail.sounds-switch", Checked = preferences.Sounds, AccessibleName = "Interface sounds" };
         toggle.CheckedChanged += (_, _) =>
         {
@@ -382,39 +382,48 @@ internal sealed class PromptStrip : Control
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
         var x = 0f;
-        var key = Math.Min(22f, Height - 4f);
+        var key = Math.Min(Px(22f), Height - 4f);
         var top = (Height - key) / 2f;
         using var keyFill = new SolidBrush(palette.Surface);
         using var keyEdge = new Pen(palette.Line, 1f);
         using var actionBrush = new SolidBrush(palette.Muted);
         using var actionFont = LauncherPalette.Font(9.5f);
+        // On a narrow window the row is drawn a little smaller rather than cut at the end.
+        var total = prompts.Sum(prompt => (prompt.Round ? key + Px(4f) : prompt.Glyph.Split(' ', StringSplitOptions.RemoveEmptyEntries).Sum(label => Math.Max(key, g.MeasureString(label, Font).Width + Px(12f)) + Px(4f)))
+            + Px(3f) + g.MeasureString(prompt.Action, actionFont).Width + Px(18f)) - Px(18f);
+        if (total > Width && Width > 0)
+        {
+            var fit = Width / total;
+            g.TranslateTransform(0, Height * (1 - fit) / 2);
+            g.ScaleTransform(fit, fit);
+        }
         foreach (var prompt in prompts)
         {
             // "LB RB" (Pages) is two keys side by side.
             foreach (var label in prompt.Round ? new[] { prompt.Glyph } : prompt.Glyph.Split(' ', StringSplitOptions.RemoveEmptyEntries))
             {
                 var glyphSize = g.MeasureString(label, Font);
-                var width = prompt.Round ? key : Math.Max(key, glyphSize.Width + 12);
+                var width = prompt.Round ? key : Math.Max(key, glyphSize.Width + Px(12f));
                 var box = new RectangleF(x, top, width, key);
-                using (var path = prompt.Round ? Ellipse(box) : LauncherPalette.Rounded(Rectangle.Round(box), 6))
+                using (var path = prompt.Round ? Ellipse(box) : LauncherPalette.Rounded(Rectangle.Round(box), Px(6)))
                 {
                     g.FillPath(keyFill, path);
                     g.DrawPath(keyEdge, path);
                 }
                 if (hold > 0 && prompt.Control == PhysicalControl.East)
                 {
-                    using var arc = new Pen(palette.Rule, 2.5f);
+                    using var arc = new Pen(palette.Rule, Px(2.5f));
                     g.DrawArc(arc, box.X - 2, box.Y - 2, box.Width + 4, box.Height + 4, -90, (float)(360 * hold));
                 }
                 using (var glyph = new SolidBrush(prompt.Colour is { } colour ? ColorTranslator.FromHtml(colour) : palette.Text))
                 using (var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
                     g.DrawString(label, Font, glyph, new RectangleF(box.X, box.Y + 0.5f, box.Width, box.Height), format);
-                x += width + 4;
+                x += width + Px(4f);
             }
-            x += 3;
+            x += Px(3f);
             var actionSize = g.MeasureString(prompt.Action, actionFont);
             g.DrawString(prompt.Action, actionFont, actionBrush, x, (Height - actionSize.Height) / 2f);
-            x += actionSize.Width + 18;
+            x += actionSize.Width + Px(18f);
         }
     }
 

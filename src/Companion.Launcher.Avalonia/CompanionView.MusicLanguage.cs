@@ -16,6 +16,8 @@ public sealed partial class CompanionView
     /// <summary>Test hook: answers a file or folder prompt ("music-zip", "music-folder", "language-patch") with a path, or
     /// null for cancel. Null shows the platform picker.</summary>
     public Func<string, string?>? PickPath { get; set; }
+    /// <summary>Test hook: whether Steam runs. Null looks for its process.</summary>
+    public Func<bool>? SteamIsRunning { get; set; }
     /// <summary>Test hook: receives a web page the player asked to open. Null asks the platform to open it.</summary>
     public Action<Uri>? OpenWebPage { get; set; }
 

@@ -55,9 +55,9 @@ public sealed partial class LauncherForm
         {
             item.Reason = available.ReasonFor(option, item.Choice.Value);
             item.Shown = available.LabelFor(option, item.Choice);
-            if (item.Reason is not null) width = Math.Max(width, TextRenderer.MeasureText(item.Shown, choice.Font).Width + 30);
+            if (item.Reason is not null) width = Math.Max(width, TextRenderer.MeasureText(item.Shown, choice.Font).Width + Px(30));
         }
-        choice.DropDownWidth = Math.Clamp(width, 1, 900);   // the list is as wide as its longest reason needs
+        choice.DropDownWidth = Math.Clamp(width, 1, Px(900));   // the list is as wide as its longest reason needs
         choice.Invalidate();
     }
 
@@ -114,7 +114,7 @@ internal sealed class AvailabilityNote : Control
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
         Font = LauncherPalette.Font(10.5f);
         AccessibleRole = AccessibleRole.StaticText;
-        Margin = new Padding(3, 8, 3, 4);   // room for the controller's focus ring
+        Margin = Pad(3, 8, 3, 4);   // room for the controller's focus ring
         TabStop = false;
     }
 
@@ -128,7 +128,7 @@ internal sealed class AvailabilityNote : Control
     }
 
     /// <summary>The row height that shows every word at this width, margins included.</summary>
-    public int HeightFor(int width) => TextRenderer.MeasureText(Text, Font, new Size(Math.Max(100, width - Margin.Horizontal), int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height + 4 + Margin.Vertical;
+    public int HeightFor(int width) => TextRenderer.MeasureText(Text, Font, new Size(Math.Max(Px(100), width - Margin.Horizontal), int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height + Px(4) + Margin.Vertical;
 
     protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
     protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }

@@ -23,7 +23,8 @@ public static class CompanionApplication
         }
         try
         {
-            Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+            // One scale for the whole run, the main display's: sizes and fonts then always agree (UiScale).
+            Application.SetHighDpiMode(HighDpiMode.SystemAware);
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             var controller = new LauncherController(adapter);

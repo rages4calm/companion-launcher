@@ -87,12 +87,19 @@ public sealed partial class LauncherForm
         if (game.KnownPacks.Count == 0) page.Controls.Add(palette.Label("No music packs are known for this game yet. Any MSU-1 pack made for it can be imported above.", 10, palette.Muted));
         foreach (var pack in game.KnownPacks)
         {
-            var row = new TableLayoutPanel { Name = "music-pack:" + pack.Id, Height = 74, ColumnCount = 2, BackColor = palette.Surface, Margin = new Padding(0, 0, 0, 6), Padding = new Padding(14, 8, 10, 8) };
+            var row = new TableLayoutPanel { Name = "music-pack:" + pack.Id, Height = Px(74), ColumnCount = 2, BackColor = palette.Surface, Margin = Pad(0, 0, 0, 6), Padding = Pad(14, 8, 10, 8) };
             row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 190));
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Px(190)));
             var size = pack.Size is { } bytes ? $" · {Megabytes(bytes)}" : "";
             var mark = status.KnownPackId == pack.Id ? " · imported" : "";
-            row.Controls.Add(palette.Label($"{pack.Title} by {pack.Author}{size}{mark}\n{pack.Notes}", 10), 0, 0);
+            var words = palette.Label($"{pack.Title} by {pack.Author}{size}{mark}\n{pack.Notes}", 10);
+            row.Controls.Add(words, 0, 0);
+            row.SizeChanged += (_, _) =>
+            {
+                var width = Math.Max(Px(100), row.ClientSize.Width - row.Padding.Horizontal - (int)row.ColumnStyles[1].Width - words.Margin.Horizontal);
+                words.MaximumSize = new Size(width, 0);
+                row.Height = Math.Max(Px(74), LauncherPalette.HeightOf(words, width) + words.Margin.Vertical + row.Padding.Vertical);
+            };
             var open = palette.Button("Open download page", () => { OpenPage(pack.Page); Notify("Opened the download page in your browser. When the download finishes, use Import ZIP."); }, width: 180);
             open.Name = "music-pack-page:" + pack.Id;
             row.Controls.Add(open, 1, 0);
@@ -147,7 +154,7 @@ public sealed partial class LauncherForm
         string? Chosen() => controller.Snapshot.Values.TryGetValue(game.LanguageOptionId, out var value) && value.ValueKind == System.Text.Json.JsonValueKind.String ? value.GetString() : null;
         foreach (var language in game.Languages(profile))
         {
-            var row = new Panel { Name = "language:" + language.Code, Height = 58, BackColor = palette.Surface, Margin = new Padding(0, 0, 0, 6), Padding = new Padding(14, 8, 10, 8), Width = 640 };
+            var row = new Panel { Name = "language:" + language.Code, Height = Px(58), BackColor = palette.Surface, Margin = Pad(0, 0, 0, 6), Padding = Pad(14, 8, 10, 8), Width = Px(640) };
             var state = language.Ready ? "Ready" : "Needs its patch";
             var notes = new List<string>();
             if (language.Credit.Length > 0) notes.Add(language.Credit);
@@ -161,9 +168,9 @@ public sealed partial class LauncherForm
             // The notes (credit, state, achievements) can run past one line: wrap them and grow the row to fit.
             row.SizeChanged += (_, _) =>
             {
-                var width = Math.Max(100, row.Width - row.Padding.Horizontal);
+                var width = Math.Max(Px(100), row.Width - row.Padding.Horizontal);
                 label.MaximumSize = new Size(width, 0);
-                row.Height = Math.Max(58, TextRenderer.MeasureText(label.Text, label.Font, new Size(width, int.MaxValue), TextFormatFlags.WordBreak).Height + row.Padding.Vertical + 4);
+                row.Height = Math.Max(Px(58), LauncherPalette.HeightOf(label, width) + row.Padding.Vertical + Px(4));
             };
             page.Controls.Add(row);
         }

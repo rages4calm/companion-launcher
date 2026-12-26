@@ -8,7 +8,8 @@ namespace Companion.Launcher.Windows;
 /// </summary>
 public sealed partial class LauncherForm
 {
-    private const int RailLinkHeight = 42, RailLinkCompact = 32;
+    private static int RailLinkHeight => Px(42);
+    private static int RailLinkCompact => Px(32);
     private Panel? railViewport;
     private Panel? railThumb;
     private Panel? railEdge;
@@ -26,8 +27,8 @@ public sealed partial class LauncherForm
         navigation.AutoSizeMode = AutoSizeMode.GrowAndShrink;
         navigation.Location = Point.Empty;
         railViewport = new Panel { Name = "rail.pages", Dock = DockStyle.Fill, BackColor = palette.Rail, Margin = Padding.Empty, Padding = Padding.Empty };
-        railThumb = new Panel { Name = "rail.scroll", Width = 3, BackColor = Blend(palette.Rail, palette.Muted, .55f), Visible = false };
-        railEdge = new Panel { Name = "rail.edge", Height = 1, Dock = DockStyle.Bottom, BackColor = palette.Line, Visible = false };
+        railThumb = new Panel { Name = "rail.scroll", Width = Px(3), BackColor = Blend(palette.Rail, palette.Muted, .55f), Visible = false };
+        railEdge = new Panel { Name = "rail.edge", Height = Px(1), Dock = DockStyle.Bottom, BackColor = palette.Line, Visible = false };
         railViewport.Controls.Add(railThumb);
         railViewport.Controls.Add(railEdge);
         railViewport.Controls.Add(navigation);
@@ -76,15 +77,15 @@ public sealed partial class LauncherForm
         if (overflow > 0)
         {
             var view = railViewport.ClientSize.Height;
-            var length = Math.Max(24, view * view / navigation.Height);
-            railThumb.SetBounds(railViewport.ClientSize.Width - 5, (view - length) * railOffset / overflow, 3, length);
+            var length = Math.Max(Px(24), view * view / navigation.Height);
+            railThumb.SetBounds(railViewport.ClientSize.Width - Px(5), (view - length) * railOffset / overflow, Px(3), length);
         }
     }
 
     private void RailWheel(object? sender, MouseEventArgs args)
     {
         if (RailOverflow == 0) return;
-        railOffset -= args.Delta / 120 * 44;
+        railOffset -= args.Delta / 120 * Px(44);
         PlaceRail();
         if (args is HandledMouseEventArgs handled) handled.Handled = true;
     }
@@ -94,8 +95,8 @@ public sealed partial class LauncherForm
     {
         if (railViewport is null || RailOverflow == 0) return;
         var view = railViewport.ClientSize.Height;
-        if (link.Top - 8 < railOffset) railOffset = link.Top - 8;                    // link.Top is within the list
-        else if (link.Bottom + 8 > railOffset + view) railOffset = link.Bottom + 8 - view;
+        if (link.Top - Px(8) < railOffset) railOffset = link.Top - Px(8);                    // link.Top is within the list
+        else if (link.Bottom + Px(8) > railOffset + view) railOffset = link.Bottom + Px(8) - view;
         PlaceRail();
     }
 }
