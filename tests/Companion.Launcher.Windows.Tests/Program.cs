@@ -180,7 +180,7 @@ internal static class Program
     {
         // Windows keeps a window within the screen: on a small one (a build machine's 1024x768) the larger scales leave less room than any real display.
         var screen = Screen.PrimaryScreen!.WorkingArea;
-        if (screen.Width / scale < 800 || screen.Height / scale < 400) return new { name = "display-scaling-" + (int)(scale * 100), passed = true, skipped = $"the screen is only {screen.Width}x{screen.Height}" };
+        if (screen.Width / scale < 760 || screen.Height / scale < 400) return new { name = "display-scaling-" + (int)(scale * 100), passed = true, skipped = $"the screen is only {screen.Width}x{screen.Height}" };
         var engine = Path.Combine(AppContext.BaseDirectory, "Engine", "SampleEngine.exe");
         const string words = "A description with enough words in it to need a second line on a narrow window, as real games have for most of their settings and tools.";
         var options = new[]
