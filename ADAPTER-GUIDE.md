@@ -650,6 +650,9 @@ private async Task<LauncherToolResult> TestAsync(LauncherToolContext context) =>
   RetroAchievements, or a name with no options) stays on the Tools page, and the Tools page only appears when it has
   tools to show.
 - **Cards fit their text:** a long description or result makes the card taller; nothing is cut off.
+- **A window of your own (Windows):** the kit sizes its pages for Windows' display scaling, but not a form a tool opens. Set
+  `AutoScaleDimensions = new SizeF(96, 96)` and `AutoScaleMode = AutoScaleMode.Dpi` on it, in that order, after adding its
+  controls, or its text is cut off at 150% and more.
 - `LauncherToolLayout` (Core) decides all of this for both shells, so the Windows and Avalonia pages always agree.
 
 ## Existing projects: deliberate migration later
@@ -671,7 +674,7 @@ What they add on top of 0.2.0, and where it lands now:
 - **Settings.** Lagoon's native INI editor maps onto `IniDocument` plus `NativeFileStore`.
   Its edition chooser, X68000 setup and save-copy tools stay game code, exposed as tools.
 
-A migration should bump the pins to 0.20.5 in a branch of that game, build against copied
+A migration should bump the pins to 0.20.6 in a branch of that game, build against copied
 fixtures, prove that settings, save and token paths are unchanged, and replace the released
 launcher only when the owner asks.
 

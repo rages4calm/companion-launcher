@@ -104,7 +104,7 @@ public sealed partial class LauncherForm
             page.Controls.Add(palette.Label("Playing music here needs SDL3, which the game ships beside its executable. It was not found, or no sound device opened.", 11, palette.Muted));
             return;
         }
-        jukeboxDeck = new JukeboxDeck(palette) { Name = "jukebox.deck", Height = 150, Margin = new Padding(0, 0, 0, 12) };
+        jukeboxDeck = new JukeboxDeck(palette) { Name = "jukebox.deck", Height = Px(150), Margin = Pad(0, 0, 0, 12) };
         page.Controls.Add(jukeboxDeck);
 
         var actions = Actions();
@@ -114,20 +114,20 @@ public sealed partial class LauncherForm
         previous.Name = "jukebox.previous";
         var next = palette.Button("Next", () => Skip(game, 1), width: 110);
         next.Name = "jukebox.next";
-        var mode = new ComboBox { Name = "jukebox.mode", Width = 150, Margin = new Padding(6, 12, 12, 8), AccessibleName = "Play order" };
+        var mode = new ComboBox { Name = "jukebox.mode", Width = Px(150), Margin = Pad(6, 12, 12, 8), AccessibleName = "Play order" };
         ConfigureChoice(mode);
         string[] labels = ["Play one", "In order", "Repeat", "Shuffle"];
         foreach (var label in labels) mode.Items.Add(label);
         mode.SelectedIndex = (int)player.Mode;
         mode.SelectedIndexChanged += (_, _) => { player.Mode = (JukeboxMode)mode.SelectedIndex; SaveJukeboxChoices(); };
-        var volume = new TrackBar { Name = "jukebox.volume", Minimum = 0, Maximum = 100, TickStyle = TickStyle.None, Width = 170, Value = (int)Math.Round(player.Volume * 100), Margin = new Padding(6, 10, 0, 0), AccessibleName = "Music volume", BackColor = palette.Background };
+        var volume = new TrackBar { Name = "jukebox.volume", Minimum = 0, Maximum = 100, TickStyle = TickStyle.None, Width = Px(170), Value = (int)Math.Round(player.Volume * 100), Margin = Pad(6, 10, 0, 0), AccessibleName = "Music volume", BackColor = palette.Background };
         volume.ValueChanged += (_, _) => { player.Volume = volume.Value / 100.0; SaveJukeboxChoices(); };
         actions.Controls.Add(play);
         actions.Controls.Add(previous);
         actions.Controls.Add(next);
         actions.Controls.Add(mode);
         var volumeLabel = palette.Label("Volume", 10, palette.Muted);
-        volumeLabel.Margin = new Padding(6, 16, 0, 0);
+        volumeLabel.Margin = Pad(6, 16, 0, 0);
         actions.Controls.Add(volumeLabel);
         actions.Controls.Add(volume);
 
@@ -141,9 +141,9 @@ public sealed partial class LauncherForm
             row.Name = "jukebox.track:" + track.Number;
             row.Text = $"{track.Number,3}    {track.Title}" + (track.Scene.Length > 0 ? "   ·   " + track.Scene : "");
             row.TextAlign = ContentAlignment.MiddleLeft;
-            row.Padding = new Padding(18, 0, 12, 0);
-            row.Height = 38;
-            row.Margin = new Padding(0, 0, 0, 4);
+            row.Padding = Pad(18, 0, 12, 0);
+            row.Height = Px(38);
+            row.Margin = Pad(0, 0, 0, 4);
             row.AccessibleName = $"Play {track.Title}";
             page.Controls.Add(row);
         }
@@ -238,18 +238,18 @@ public sealed class JukeboxDeck : Control
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.Clear(Parent?.BackColor ?? palette.Background);
         var card = new Rectangle(0, 0, Width - 1, Height - 1);
-        using (var path = LauncherPalette.Rounded(card, 8))
+        using (var path = LauncherPalette.Rounded(card, Px(8)))
         using (var fill = new SolidBrush(palette.Surface))
             g.FillPath(fill, path);
-        var meterWidth = Math.Min(360, Width / 2);
-        var words = new Rectangle(22, 18, Width - meterWidth - 56, Height - 36);
+        var meterWidth = Width < Px(760) ? Width / 3 : Math.Min(Px(360), Width / 2);   // on a narrow window the title comes first
+        var words = new Rectangle(Px(22), Px(18), Width - meterWidth - Px(56), Height - Px(36));
         TextRenderer.DrawText(g, live ? "NOW PLAYING" : "JUKEBOX", LauncherPalette.Font(9, FontStyle.Bold), new Point(words.X, words.Y), palette.Rule, TextFormatFlags.NoPrefix);
         using (var display = palette.Display(22))
-            TextRenderer.DrawText(g, title, display, new Rectangle(words.X, words.Y + 22, words.Width, 44), palette.Title, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-        TextRenderer.DrawText(g, detail, LauncherPalette.Font(11), new Rectangle(words.X, words.Y + 72, words.Width, 40), palette.Muted, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak);
+            TextRenderer.DrawText(g, title, display, new Rectangle(words.X, words.Y + Px(22), words.Width, Px(44)), palette.Title, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        TextRenderer.DrawText(g, detail, LauncherPalette.Font(11), new Rectangle(words.X, words.Y + Px(72), words.Width, Px(40)), palette.Muted, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak);
 
         // The meter: one bar per 50 ms tick, newest on the right, mirrored about the middle like a waveform.
-        var meter = new Rectangle(Width - meterWidth - 22, 22, meterWidth, Height - 44);
+        var meter = new Rectangle(Width - meterWidth - Px(22), Px(22), meterWidth, Height - Px(44));
         var bars = history.Length;
         var step = meter.Width / (float)bars;
         var mid = meter.Top + meter.Height / 2f;

@@ -59,11 +59,11 @@ public sealed partial class LauncherForm
                 browse.AccessibleName = "Browse for " + option.Label;
                 browse.Dock = DockStyle.Right;
                 browse.Margin = Padding.Empty;
-                browse.Height = 34;
+                browse.Height = Px(34);
                 path.Dock = DockStyle.Fill;
-                var holder = new Panel { Height = 36, Padding = Padding.Empty };
+                var holder = new Panel { Height = Px(36), Padding = Padding.Empty };
                 holder.Controls.Add(path);
-                holder.Controls.Add(new Panel { Dock = DockStyle.Right, Width = 8 });
+                holder.Controls.Add(new Panel { Dock = DockStyle.Right, Width = Px(8) });
                 holder.Controls.Add(browse);
                 input = holder;
                 break;
@@ -170,10 +170,10 @@ public sealed partial class LauncherForm
         foreach (var option in wanted)
         {
             var value = controller.Snapshot.Values.TryGetValue(option.Id, out var saved) && saved.ValueKind == JsonValueKind.String ? saved.GetString() ?? "" : "";
-            var card = new TableLayoutPanel { Name = "play.choose:" + option.Id, ColumnCount = 2, RowCount = 2, Height = 78, Margin = new Padding(0, 0, 0, 10), Padding = new Padding(18, 12, 18, 12), BackColor = palette.Surface };
+            var card = new TableLayoutPanel { Name = "play.choose:" + option.Id, ColumnCount = 2, RowCount = 2, Height = Px(78), Margin = Pad(0, 0, 0, 10), Padding = Pad(18, 12, 18, 12), BackColor = palette.Surface };
             card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            card.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
-            card.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+            card.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Px(150)));
+            card.RowStyles.Add(new RowStyle(SizeType.Absolute, Px(26)));
             card.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             var name = palette.Label("Choose " + LowerFirst(option.Label), 12, palette.Accent);
             name.Font = LauncherPalette.Font(12, FontStyle.Bold);
@@ -204,8 +204,9 @@ public sealed partial class LauncherForm
                 action = palette.Button("Open " + option.Section, () => ShowPage("section:" + option.Section), width: 140);
                 action.Name = "play.open:" + option.Id;
             }
+            card.ColumnStyles[1].Width = Math.Max(Px(150), action.Width + Px(12));   // a long page name keeps its whole word
             action.Dock = DockStyle.Fill;
-            action.Margin = new Padding(12, 6, 0, 6);
+            action.Margin = Pad(12, 6, 0, 6);
             card.Controls.Add(action, 1, 0);
             card.SetRowSpan(action, 2);
             page.Controls.Add(card);
@@ -322,7 +323,7 @@ public sealed partial class LauncherForm
     {
         var box = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, WrapContents = false, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = margin };
         var caption = palette.Label(text, 10);
-        caption.Margin = new Padding(0, 8, 10, 0);
+        caption.Margin = Pad(0, 8, 10, 0);
         var toggle = new OnOffSwitch(palette) { Name = name, Checked = value, AccessibleName = text, Margin = Padding.Empty };
         toggle.CheckedChanged += (_, _) => changed(toggle.Checked);
         box.Controls.Add(caption);
@@ -347,11 +348,11 @@ public sealed partial class LauncherForm
         var footer = new FlowLayoutPanel
         {
             Name = "rail.footer", Dock = DockStyle.Bottom, FlowDirection = FlowDirection.TopDown, WrapContents = false,
-            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, BackColor = palette.Rail, Padding = new Padding(22, 8, 14, 16)
+            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, BackColor = palette.Rail, Padding = Pad(22, 8, 14, 16)
         };
         var version = palette.Label("Version " + LauncherVersion(controller.Adapter), 10, palette.Muted);
         version.Name = "launcher.version";
-        version.MaximumSize = new Size(172, 0);
+        version.MaximumSize = new Size(Px(172), 0);
         footer.Controls.Add(version);
         if (updates is not null)
         {
@@ -362,9 +363,9 @@ public sealed partial class LauncherForm
             }, width: 172);
             check.Name = "rail.check-updates";
             check.AccessibleName = "Check for updates";
-            check.Height = 40;
+            check.Height = Px(40);
             check.Font = LauncherPalette.Font(10, FontStyle.Bold);
-            check.Margin = new Padding(0, 2, 0, 0);
+            check.Margin = Pad(0, 2, 0, 0);
             footer.Controls.Add(check);
             railCheckButton = check;
         }
@@ -384,7 +385,7 @@ internal sealed class OnOffSwitch : CheckBox
         this.palette = palette;
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         AutoSize = false;
-        Size = new Size(120, 34);
+        Size = Px(120, 34);
         Cursor = Cursors.Hand;
         Font = LauncherPalette.Font(11, FontStyle.Bold);
         AccessibleRole = AccessibleRole.CheckButton;
@@ -401,16 +402,16 @@ internal sealed class OnOffSwitch : CheckBox
         var g = e.Graphics;
         g.Clear(Parent?.BackColor is { A: > 0 } back ? back : palette.Surface);
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        var track = new Rectangle(1, (Height - 26) / 2, 50, 26);
+        var track = new Rectangle(1, (Height - Px(26)) / 2, Px(50), Px(26));
         using (var path = Pill(track))
         using (var fill = new SolidBrush(!Enabled ? palette.Line : Checked ? palette.Accent : palette.Line))
             g.FillPath(fill, path);
-        var knob = new Rectangle(Checked ? track.Right - 23 : track.Left + 3, track.Top + 3, 20, 20);
+        var knob = new Rectangle(Checked ? track.Right - Px(23) : track.Left + Px(3), track.Top + Px(3), Px(20), Px(20));
         using (var brush = new SolidBrush(Checked ? palette.Rail : palette.Text)) g.FillEllipse(brush, knob);
         g.SmoothingMode = SmoothingMode.None;
-        TextRenderer.DrawText(g, Checked ? "On" : "Off", Font, new Rectangle(track.Right + 10, 0, Width - track.Right - 10, Height),
+        TextRenderer.DrawText(g, Checked ? "On" : "Off", Font, new Rectangle(track.Right + Px(10), 0, Width - track.Right - Px(10), Height),
             !Enabled ? palette.Muted : Checked ? palette.Text : palette.Muted, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-        if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g, new Rectangle(0, 0, Math.Min(Width, track.Right + 46), Height));
+        if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g, new Rectangle(0, 0, Math.Min(Width, track.Right + Px(46)), Height));
     }
 
     private static GraphicsPath Pill(Rectangle bounds)

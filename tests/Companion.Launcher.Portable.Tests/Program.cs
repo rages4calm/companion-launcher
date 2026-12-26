@@ -684,6 +684,14 @@ internal static class Program
         Check(new[] { "controller", "retroachievements", "saves" }.All(view.PageIds.Contains) && !view.PageIds.Contains("achievements"), "0.4.0 pages offered, retired page absent");
         view.Navigate("controller"); Pump();
         Check(Says("SIMULATED CONTROLLERS") && Says("No controller detected"), "empty state and simulated label");
+        // 0.20.6: a real Valve controller while Steam runs is explained, and nothing else is.
+        Check(!Has("controller.steam"), "no Steam note without a Valve controller");
+        view.SteamIsRunning = () => true;
+        backend.Connect(new ControllerDeviceInfo("sim-steam", "Synthetic Steam Controller", 0x28de, 0x1142, "03000000de2800004211000000000000", "Standard"));
+        Settle(() => session.Devices.Count == 1 && Has("controller.steam"));
+        backend.Disconnect("sim-steam");
+        Settle(() => session.Devices.Count == 0 && !Has("controller.steam"));
+        view.SteamIsRunning = () => false;
         var pad = backend.Connect(new ControllerDeviceInfo("sim-1", "Xbox 360 Controller", 0x045e, 0x028e, "0300fa675e0400008e02000014017801", "XBOX360", "usb", Rumble: true));
         Settle(() => session.SelectedDevice is not null && Says("Uncertain"));
         pad.Buttons[(int)PhysicalControl.South] = true;

@@ -19,8 +19,7 @@ public sealed partial class LauncherForm
             for (var i = 0; i < credits.Links.Count; i++)
             {
                 var link = credits.Links[i];
-                var width = TextRenderer.MeasureText(link.Label, LauncherPalette.Font(11, FontStyle.Bold)).Width + 48;
-                var open = palette.Button(link.Label, () => OpenPage(link.Address), primary: i == 0, width: Math.Max(170, width));
+                var open = palette.Button(link.Label, () => OpenPage(link.Address), primary: i == 0, width: 170);
                 open.Name = "credits.link:" + i;
                 open.AccessibleDescription = "Opens " + link.Address.AbsoluteUri + " in your browser";
                 actions.Controls.Add(open);
@@ -31,11 +30,11 @@ public sealed partial class LauncherForm
         {
             var closing = palette.Label(credits.Closing, 12, palette.Title);
             closing.Name = "credits.closing";
-            closing.Margin = new Padding(0, 8, 0, 8);
+            closing.Margin = Pad(0, 8, 0, 8);
             page.Controls.Add(closing);
         }
         // Windows Forms leaves the page's own padding (14 + 20) out of the scroll range, which cut off the last line.
-        page.Controls.Add(new Panel { Height = 34, Margin = Padding.Empty });
+        page.Controls.Add(new Panel { Height = Px(34), Margin = Padding.Empty });
     }
 
     /// <summary>Title, note, then the names read down each column. Heights come from the font, so any display scale fits.</summary>
@@ -51,7 +50,7 @@ public sealed partial class LauncherForm
         var card = new TableLayoutPanel
         {
             Name = "credits.group:" + group.Title, ColumnCount = columns, RowCount = rows + 2, BackColor = palette.Surface,
-            Padding = new Padding(18, 12, 18, 12), Margin = new Padding(0, 0, 0, 10), Height = titleHeight + noteHeight + rows * line + 26
+            Padding = Pad(18, 12, 18, 12), Margin = Pad(0, 0, 0, 10), Height = titleHeight + noteHeight + rows * line + Px(26)
         };
         for (var i = 0; i < columns; i++) card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / columns));
         card.RowStyles.Add(new RowStyle(SizeType.Absolute, titleHeight));
@@ -89,7 +88,7 @@ public sealed partial class LauncherForm
     {
         if (currentPage != "credits" || (!wholePage && ActiveControl is { } focus && IsRail(focus))) return false;
         var before = -page.AutoScrollPosition.Y;
-        var step = wholePage ? page.ClientSize.Height - 60 : page.ClientSize.Height / 4;
+        var step = wholePage ? page.ClientSize.Height - Px(60) : page.ClientSize.Height / 4;
         page.AutoScrollPosition = new Point(0, Math.Max(0, before + direction * step));
         return -page.AutoScrollPosition.Y != before;
     }

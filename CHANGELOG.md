@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.20.6
+
+Found by a player of the Breath of Fire III port.
+- **Fixed (Windows): text cut off at display scaling above 100%.** The text grew with Windows' scaling, but the boxes around it
+  did not, so at 175% or 225% nearly every label, list, button and page link lost half its height. Every size now follows the
+  scaling. The window never starts larger than the screen, and its saved size is converted when the scaling changes.
+- The launcher uses the main display's scaling for as long as it runs. On a second monitor with another scaling, Windows resizes
+  the whole window as a picture: a little less sharp, never cut off.
+- **Windows: the sidebar is as wide as its longest page name needs** (218 to 300 pixels at 100%), and buttons widen for a longer word.
+- **Fixed (Windows):** descriptions that wrapped one line later than expected, binding rows and music pack rows with long words,
+  and the controller prompts on a narrow window were cut at any scaling.
+- **A note on the Controller page when Steam uses the same controller.** With a Valve controller connected and Steam running,
+  Steam's desktop layout acts on it too, so buttons act twice. The note says what to do. It stays away when Steam started the launcher.
+
 ## 0.20.5
 
 Found by the Breath of Fire III port.

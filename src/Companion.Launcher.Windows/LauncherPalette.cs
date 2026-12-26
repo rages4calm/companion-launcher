@@ -63,7 +63,7 @@ internal sealed class LauncherPalette
         if (DisplayFamily is { } family)
         {
             foreach (var candidate in new[] { style, FontStyle.Regular, FontStyle.Bold })
-                if (family.IsStyleAvailable(candidate)) return new Font(family, size, candidate);
+                if (family.IsStyleAvailable(candidate)) return new Font(family, size * FontFactor, candidate);
         }
         return Font(size, style);
     }
@@ -74,7 +74,10 @@ internal sealed class LauncherPalette
         catch (ArgumentException) { return ColorTranslator.FromHtml(fallback); }
     }
 
-    public static Font Font(float size = 11, FontStyle style = FontStyle.Regular) => new("Segoe UI", size, style);
+    public static Font Font(float size = 11, FontStyle style = FontStyle.Regular) => new("Segoe UI", size * FontFactor, style);
+
+    /// <summary>How tall a label is when it wraps at this width: its own answer, since a plain text measure can come out a line short.</summary>
+    public static int HeightOf(Label label, int width) => label.GetPreferredSize(new Size(width, 0)).Height;
 
     public Label Label(string text, float size = 11, Color? color = null) => new()
     {
@@ -82,7 +85,7 @@ internal sealed class LauncherPalette
         AutoSize = true,
         Font = Font(size),
         ForeColor = color ?? Text,
-        Margin = new Padding(0, 0, 0, 8),
+        Margin = Pad(0, 0, 0, 8),
         UseMnemonic = false
     };
 
@@ -91,8 +94,8 @@ internal sealed class LauncherPalette
         var button = new CompanionButton
         {
             Text = text,
-            Size = new Size(width, 44),
-            Margin = new Padding(0, 4, 12, 8),
+            Size = new Size(Px(width), Px(44)),
+            Margin = Pad(0, 4, 12, 8),
             FlatStyle = FlatStyle.Flat,
             BackColor = primary ? Accent : Surface,
             ForeColor = primary ? Rail : Text,
@@ -106,6 +109,8 @@ internal sealed class LauncherPalette
         button.FlatAppearance.BorderColor = primary ? Accent : Line;
         button.FlatAppearance.MouseOverBackColor = Blend(button.BackColor, Text, .12f);
         button.Click += (_, _) => { Sound?.Invoke(UiSound.Accept); action(); };
+        // A longer word (a translation, another game's names) widens the button instead of ending in "…".
+        button.Width = Math.Max(button.Width, TextRenderer.MeasureText(text, button.Font, Size.Empty, TextFormatFlags.NoPrefix).Width + Px(16));
         return button;
     }
 
@@ -147,7 +152,7 @@ internal sealed class CompanionButton : Button
         TextRenderer.DrawText(e.Graphics, Text, Font, left ? area : ClientRectangle,
             Enabled ? ForeColor : DisabledText,
             (left ? TextFormatFlags.Left : TextFormatFlags.HorizontalCenter) | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-        if (Focused) ControlPaint.DrawFocusRectangle(e.Graphics, new Rectangle(4, 4, Width - 8, Height - 8), ForeColor, BackColor);
+        if (Focused) ControlPaint.DrawFocusRectangle(e.Graphics, new Rectangle(Px(4), Px(4), Width - Px(8), Height - Px(8)), ForeColor, BackColor);
     }
 }
 
@@ -157,6 +162,9 @@ internal sealed class CompanionButton : Button
 internal sealed class RailButton : Button
 {
     private readonly LauncherPalette palette;
+    /// <summary>The space beside the text, in design pixels.</summary>
+    public const int TextLeft = 18, TextRight = 6;
+    public static int WidthFor(Button link) => TextRenderer.MeasureText(link.Text, link.Font, Size.Empty, TextFormatFlags.NoPrefix).Width + Px(TextLeft + TextRight);
     private bool selected;
     private bool hover;
 
@@ -194,10 +202,10 @@ internal sealed class RailButton : Button
         if (selected)
         {
             using var bar = new SolidBrush(palette.Rule);
-            g.FillRectangle(bar, 0, 8, 3, Height - 16);
+            g.FillRectangle(bar, 0, Px(8), Px(3), Height - Px(16));
         }
         var colour = !Enabled ? Mix(palette.Rail, palette.Muted, .5f) : selected ? palette.Title : hover ? palette.Text : palette.Muted;
-        TextRenderer.DrawText(g, Text, Font, new Rectangle(18, 0, Width - 24, Height), colour,
+        TextRenderer.DrawText(g, Text, Font, new Rectangle(Px(TextLeft), 0, Width - Px(TextLeft + TextRight), Height), colour,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         if (PadFocus && Focused)
         {

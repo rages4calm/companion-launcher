@@ -468,6 +468,11 @@ static class KitTests
         Check(ControllerIdentifier.Identify(Device("5", "Pro Controller", 0x057e, 0x2009, "NINTENDO_SWITCH_PRO")).LayoutId == "switch-pro", "Switch Pro by ID");
         var steam = ControllerIdentifier.Identify(Device("6", "Steam Virtual Gamepad", 0x28de, 0x11ff, "XBOX360"));
         Check(steam.Confidence == IdentificationConfidence.Ambiguous && steam.Reason.Contains("Steam Input"), "Steam Input virtual pad flagged");
+        var valve = new[] { Device("7", "Steam Controller", 0x28de, 0x1142, "Standard") };
+        Check(SteamOverlap.Applies(valve, () => true, startedBySteam: false), "A Valve controller beside Steam is explained");
+        Check(!SteamOverlap.Applies(valve, () => false, startedBySteam: false) && !SteamOverlap.Applies(valve, () => true, startedBySteam: true), "No Steam note without Steam, or when Steam started the launcher");
+        Check(!SteamOverlap.Applies(new[] { Device("8", "Steam Virtual Gamepad", 0x28de, 0x11ff, "XBOX360"), Device("9", "Xbox", 0x045e, 0x028e, "XBOX360") },
+            () => throw new InvalidOperationException("Steam was looked for"), startedBySteam: false), "Other controllers never look for Steam");
         Check(ControllerIdentifier.Identify(Device("7", "Mystery Pad", 0x1234, 0x5678, "STANDARD")) is { LayoutId: "generic", Confidence: IdentificationConfidence.Unknown }, "unknown falls back to generic, labelled unknown");
         Check(ControllerIdentifier.Identify(Device("8", "Some PS4 pad", 0x1111, 0x2222, "PS4")).LayoutId == "playstation4", "SDL type used when ID and name are unknown");
         var switch2 = ControllerLayouts.Get("switch2-pro");

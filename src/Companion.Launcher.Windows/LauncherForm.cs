@@ -81,24 +81,23 @@ public sealed partial class LauncherForm : Form
         BackColor = palette.Background;
         ForeColor = palette.Text;
         Font = LauncherPalette.Font();
-        ClientSize = new Size(1120, 800);
-        MinimumSize = new Size(960, 720);
-        AutoScaleMode = AutoScaleMode.Dpi;
+        SetFirstSize();
+        AutoScaleMode = AutoScaleMode.None;   // every size already is in the display's pixels (UiScale)
         StartPosition = FormStartPosition.CenterScreen;
         InitializePlacement();
 
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3, Margin = Padding.Empty };
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 218));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Px(218)));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 98));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, Px(98)));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 82));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, Px(82)));
         Controls.Add(layout);
 
         navigation.FlowDirection = FlowDirection.TopDown;
         navigation.WrapContents = false;
         navigation.BackColor = palette.Rail;
-        navigation.Padding = new Padding(0, 28, 0, 20);   // page links run the full rail width; the brand keeps a gutter
+        navigation.Padding = Pad(0, 28, 0, 20);   // page links run the full rail width; the brand keeps a gutter
         // The rail: pages on top, the version and "Check for updates" pinned at the bottom on every page.
         var rail = new Panel { Dock = DockStyle.Fill, BackColor = palette.Rail, Margin = Padding.Empty, Padding = Padding.Empty };
         rail.Controls.Add(BuildRailViewport());   // scrolls within its own space if the links outgrow it (LauncherForm.Rail.cs)
@@ -108,13 +107,13 @@ public sealed partial class LauncherForm : Form
         var brand = palette.Label(controller.Definition.Title, 16, palette.Accent);
         brand.Font = LauncherPalette.Font(16, FontStyle.Bold);
         brand.Font = palette.Display(16);
-        brand.MaximumSize = new Size(174, 0);
-        brand.Margin = new Padding(22, 0, 0, 4);
+        brand.MaximumSize = new Size(Px(174), 0);
+        brand.Margin = Pad(22, 0, 0, 4);
         navigation.Controls.Add(brand);
         var companion = palette.Label("C O M P A N I O N", 8, palette.Muted);
-        companion.Margin = new Padding(23, 0, 0, 8);
+        companion.Margin = Pad(23, 0, 0, 8);
         navigation.Controls.Add(companion);
-        navigation.Controls.Add(new Panel { Width = 170, Height = 22, Margin = Padding.Empty });
+        navigation.Controls.Add(new Panel { Width = Px(170), Height = Px(22), Margin = Padding.Empty });
         AddNavigation("play", "Play");
         foreach (var section in sections) AddNavigation("section:" + section, section);
         if (controllerSession is not null) AddNavigation("controller", "Controller");
@@ -131,11 +130,16 @@ public sealed partial class LauncherForm : Form
         if (library.Count > 0) AddNavigation("library", "Manual & extras");
         if (updates is not null) AddNavigation("updates", "Updates");
         if (controller.Adapter is IGameCredits) AddNavigation("credits", "Credits");
+        // The sidebar is as wide as its longest page name needs, within reason (0.20.6).
+        var railWidth = Math.Clamp(navigationButtons.Values.Max(RailButton.WidthFor), Px(218), Px(300));
+        layout.ColumnStyles[0].Width = railWidth;
+        foreach (var link in navigationButtons.Values) link.Width = railWidth;
+        brand.MaximumSize = new Size(railWidth - Px(218 - 174), 0);
 
-        var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Padding = new Padding(32, 20, 28, 8), BackColor = palette.Background };
+        var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Padding = Pad(32, 20, 28, 8), BackColor = palette.Background };
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 60));
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40));
-        header.RowStyles.Add(new RowStyle(SizeType.Absolute, 23));
+        header.RowStyles.Add(new RowStyle(SizeType.Absolute, Px(23)));
         header.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.Controls.Add(header, 1, 0);
         var label = palette.Label("YOUR GAME", 9, palette.Muted);
@@ -150,11 +154,11 @@ public sealed partial class LauncherForm : Form
         gameTitle.AutoEllipsis = true;
         header.Controls.Add(gameTitle, 0, 1);
         var profileLabel = palette.Label("PROFILE", 9, palette.Muted);
-        profileLabel.Margin = new Padding(16, 0, 0, 0);
+        profileLabel.Margin = Pad(16, 0, 0, 0);
         header.Controls.Add(profileLabel, 1, 0);
         ConfigureChoice(profiles);
         profiles.Dock = DockStyle.Top;
-        profiles.Margin = new Padding(16, 0, 0, 0);
+        profiles.Margin = Pad(16, 0, 0, 0);
         profiles.AccessibleName = "Game profile";
         foreach (var profile in controller.Profiles) profiles.Items.Add(new ProfileItem(profile));
         SynchronizeProfile();
@@ -165,7 +169,7 @@ public sealed partial class LauncherForm : Form
         page.FlowDirection = FlowDirection.TopDown;
         page.WrapContents = false;
         page.AutoScroll = true;
-        page.Padding = new Padding(32, 14, 28, 20);
+        page.Padding = Pad(32, 14, 28, 20);
         page.SizeChanged += (_, _) => ResizePage();
         layout.Controls.Add(page, 1, 1);
         backdrop = LoadBackdrop(controller.Definition.Theme, palette.Background);
@@ -179,18 +183,18 @@ public sealed partial class LauncherForm : Form
             page.Resize += (_, _) => { backdropScaled?.Dispose(); backdropScaled = null; page.Invalidate(); };
         }
 
-        var footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, Padding = new Padding(32, 12, 28, 12), BackColor = palette.Rail };
+        var footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, Padding = Pad(32, 12, 28, 12), BackColor = palette.Rail };
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 206));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Px(206)));
         status.Dock = DockStyle.Fill;
         status.ForeColor = palette.Muted;
         status.Font = LauncherPalette.Font(10);
         status.TextAlign = ContentAlignment.MiddleLeft;
         status.AutoEllipsis = true;
         // The status line, with the controller prompts under it while a controller is connected (0.11.0).
-        var statusCell = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty, BackColor = palette.Rail, Height = 58 };
+        var statusCell = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty, BackColor = palette.Rail, Height = Px(58) };
         footer.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // the row is the footer's height, not the panel's default 100 px
-        promptStrip = new PromptStrip(palette) { Dock = DockStyle.Bottom, Height = 28, BackColor = palette.Rail, Visible = false };
+        promptStrip = new PromptStrip(palette) { Dock = DockStyle.Bottom, Height = Px(28), BackColor = palette.Rail, Visible = false };
         statusCell.Controls.Add(status);
         statusCell.Controls.Add(promptStrip);
         footer.Controls.Add(statusCell, 0, 0);
@@ -268,7 +272,7 @@ public sealed partial class LauncherForm : Form
 
     private void AddNavigation(string key, string title)
     {
-        var button = new RailButton(palette, title) { Size = new Size(218, 42), Margin = new Padding(0, 0, 0, 2) };
+        var button = new RailButton(palette, title) { Size = Px(218, 42), Margin = Pad(0, 0, 0, 2) };
         button.Click += (_, _) => { if (key != currentPage) sounds.Play(UiSound.Page); ShowPage(key); };
         navigationButtons.Add(key, button);
         navigation.Controls.Add(button);
@@ -323,16 +327,16 @@ public sealed partial class LauncherForm : Form
         }
         catch (Exception error) { ShowPageError(error); }
         // The panel does not count its bottom padding when it scrolls: without this the last row stays cut off by a few pixels.
-        if (key != "play" && key != "credits" && reader is null) page.Controls.Add(new Panel { Height = 24, Margin = Padding.Empty });
+        if (key != "play" && key != "credits" && reader is null) page.Controls.Add(new Panel { Height = Px(24), Margin = Padding.Empty });
         if (backdrop is not null) ClearBackdropBoxes(page);
         // The Play page's stage runs edge to edge; everything under it keeps the usual gutter.
-        page.Padding = key == "play" ? new Padding(0, 0, 0, 20) : new Padding(32, 14, 28, 20);
+        page.Padding = key == "play" ? Pad(0, 0, 0, 20) : Pad(32, 14, 28, 20);
         // The stage already says which game this is; other pages keep the name in the header.
         if (headerTitle is not null) headerTitle.Visible = key != "play";
         if (headerGame is not null) headerGame.Visible = key != "play";
         if (key == "play")
             foreach (Control control in page.Controls)
-                if (control is not PlayStage) control.Margin = new Padding(control.Margin.Left + 32, control.Margin.Top, control.Margin.Right + 28, control.Margin.Bottom);
+                if (control is not PlayStage) control.Margin = new Padding(control.Margin.Left + Px(32), control.Margin.Top, control.Margin.Right + Px(28), control.Margin.Bottom);
         ResizePage();
         page.ResumeLayout(true);
         if (reader is null) page.AutoScroll = true;
@@ -344,10 +348,10 @@ public sealed partial class LauncherForm : Form
     {
         var heading = palette.Label(title, 25, palette.Title);
         heading.Font = palette.Display(25);
-        heading.Margin = new Padding(0, 0, 0, 10);
+        heading.Margin = Pad(0, 0, 0, 10);
         page.Controls.Add(heading);
         if (!string.IsNullOrWhiteSpace(description)) page.Controls.Add(palette.Label(description, 11, palette.Muted));
-        page.Controls.Add(new Panel { Height = 14, Margin = Padding.Empty });
+        page.Controls.Add(new Panel { Height = Px(14), Margin = Padding.Empty });
     }
 
     private Label? headerTitle, headerGame;
@@ -375,11 +379,11 @@ public sealed partial class LauncherForm : Form
         var profileTitle = palette.Label(controller.Profile.Title, 13, palette.Accent);
         profileTitle.Font = LauncherPalette.Font(13, FontStyle.Bold);
         profileTitle.BackColor = Color.Transparent;
-        profileTitle.Margin = new Padding(0, 0, 0, 2);
+        profileTitle.Margin = Pad(0, 0, 0, 2);
         stage.Foot.Controls.Add(profileTitle);
         readinessLabel = palette.Label("", 11);
         readinessLabel.BackColor = Color.Transparent;
-        readinessLabel.Margin = new Padding(0, 0, 0, 12);
+        readinessLabel.Margin = Pad(0, 0, 0, 12);
         stage.Foot.Controls.Add(readinessLabel);
         var actions = new FlowLayoutPanel { WrapContents = true, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, BackColor = Color.Transparent, Margin = Padding.Empty };
         stage.Foot.Controls.Add(actions);
@@ -395,17 +399,17 @@ public sealed partial class LauncherForm : Form
                 if (IsHandleCreated) BeginInvoke(RebuildPage); else RebuildPage();
             }, primary: true, width: 240);
             choose.Name = "play.primary-choose";
-            choose.Height = 52;
+            choose.Height = Px(52);
             actions.Controls.Add(choose);
         }
         playButton = palette.Button("Play", () => Launch(false), primary: readiness is not { Ready: false } || first is null, width: 200);
-        playButton.Height = 52;
+        playButton.Height = Px(52);
         playButton.Font = palette.Display(13);
         actions.Controls.Add(playButton);
         if (controller.Definition.CanResume)
         {
             resumeButton = palette.Button("Resume quick save", () => Launch(true), width: 208);
-            resumeButton.Height = 52;
+            resumeButton.Height = Px(52);
             actions.Controls.Add(resumeButton);
         }
         if (readiness is not null) AddPlayChoices(readiness);
@@ -418,14 +422,14 @@ public sealed partial class LauncherForm : Form
         AddPlayExtras();
         if (sections.Count > 0)
         {
-            page.Controls.Add(new Panel { Height = 20, Margin = Padding.Empty });
+            page.Controls.Add(new Panel { Height = Px(20), Margin = Padding.Empty });
             var more = palette.Label("Make it yours", 15, palette.Title);
             more.Font = palette.Display(15);
             page.Controls.Add(more);
             foreach (var section in sections)
             {
                 var options = controller.Definition.Options.Where(option => option.Section == section).ToList();
-                var card = new Panel { Height = 84, Margin = new Padding(0, 0, 0, 10), BackColor = palette.Surface, Padding = new Padding(18, 12, 18, 12) };
+                var card = new Panel { Height = Px(84), Margin = Pad(0, 0, 0, 10), BackColor = palette.Surface, Padding = Pad(18, 12, 18, 12) };
                 var open = palette.Button("Open", () => ShowPage("section:" + section), width: 90);
                 open.Dock = DockStyle.Right;
                 var name = palette.Label(section, 12);
@@ -435,7 +439,7 @@ public sealed partial class LauncherForm : Form
                 summary.AutoSize = false;
                 summary.AutoEllipsis = true;
                 summary.Dock = DockStyle.Fill;
-                var words = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 0, 14, 0) };
+                var words = new Panel { Dock = DockStyle.Fill, Padding = Pad(0, 0, 14, 0) };
                 words.Controls.Add(summary);
                 words.Controls.Add(name);
                 card.Controls.Add(words);
@@ -451,7 +455,7 @@ public sealed partial class LauncherForm : Form
         if (controller.Definition.SectionIntro(section) is not { } intro) return;
         var words = palette.Label(intro, 11);
         words.Name = "section-intro";
-        words.Margin = new Padding(0, 0, 0, 16);
+        words.Margin = Pad(0, 0, 0, 16);
         page.Controls.Add(words);
     }
 
@@ -470,10 +474,10 @@ public sealed partial class LauncherForm : Form
 
     private void AddOptionRow(OptionDefinition option, Control input)
     {
-        var row = new TableLayoutPanel { Height = 100, ColumnCount = 2, RowCount = 2, Margin = new Padding(0, 0, 0, 10), Padding = new Padding(16, 12, 16, 12), BackColor = palette.Surface };
+        var row = new TableLayoutPanel { Height = Px(100), ColumnCount = 2, RowCount = 2, Margin = Pad(0, 0, 0, 10), Padding = Pad(16, 12, 16, 12), BackColor = palette.Surface };
         row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 60));
         row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40));
-        row.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+        row.RowStyles.Add(new RowStyle(SizeType.Absolute, Px(26)));
         row.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         var name = palette.Label(option.Label, 11);
         name.Name = "option-label:" + option.Id;
@@ -486,12 +490,12 @@ public sealed partial class LauncherForm : Form
         optionErrors.TryGetValue(option.Id, out var refused);
         var error = palette.Label(refused ?? "", 10, palette.Error);
         error.Name = "option-error:" + option.Id;
-        error.Margin = new Padding(0, 6, 0, 0);
+        error.Margin = Pad(0, 6, 0, 0);
         error.Visible = refused is not null;
         // Key options: "Also used by …" when another key option on this page has the same key (filled by RefreshKeyConflicts).
         var conflict = palette.Label("", 10, palette.Error);
         conflict.Name = "option-conflict:" + option.Id;
-        conflict.Margin = new Padding(0, 6, 0, 0);
+        conflict.Margin = Pad(0, 6, 0, 0);
         conflict.Visible = false;
         var words = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, Dock = DockStyle.Fill, Margin = Padding.Empty, AutoSize = false };
         words.Controls.Add(description);
@@ -504,14 +508,16 @@ public sealed partial class LauncherForm : Form
         if (wide)
         {
             row.RowCount = 3;
-            row.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
-            input.Margin = new Padding(0, 8, 0, 0);
+            row.RowStyles.Add(new RowStyle(SizeType.Absolute, Px(46)));
+            input.Margin = Pad(0, 8, 0, 0);
             row.Controls.Add(input, 0, 2);
             row.SetColumnSpan(input, 2);
+            row.SetColumnSpan(name, 2);
+            row.SetColumnSpan(words, 2);
         }
         else
         {
-            input.Margin = new Padding(18, 4, 0, 0);
+            input.Margin = Pad(18, 4, 0, 0);
             row.Controls.Add(input, 1, 0);
             row.SetRowSpan(input, 2);
         }
@@ -523,14 +529,14 @@ public sealed partial class LauncherForm : Form
         row.SetColumnSpan(note, 2);
         void Fit()
         {
-            var width = Math.Max(100, (int)((row.ClientSize.Width - row.Padding.Horizontal) * (wide ? 1 : .6)) - 16);
+            var width = Math.Max(Px(100), (int)((row.ClientSize.Width - row.Padding.Horizontal) * (wide ? 1 : .6)) - Px(16));
             name.MaximumSize = description.MaximumSize = error.MaximumSize = conflict.MaximumSize = new Size(width, 0);
-            var measured = TextRenderer.MeasureText(description.Text, description.Font, new Size(width, int.MaxValue), TextFormatFlags.WordBreak).Height;
-            if (error.Visible) measured += TextRenderer.MeasureText(error.Text, error.Font, new Size(width, int.MaxValue), TextFormatFlags.WordBreak).Height + 8;
-            if (conflict.Visible) measured += TextRenderer.MeasureText(conflict.Text, conflict.Font, new Size(width, int.MaxValue), TextFormatFlags.WordBreak).Height + 8;
+            var measured = LauncherPalette.HeightOf(description, width);
+            if (error.Visible) measured += LauncherPalette.HeightOf(error, width) + Px(8);
+            if (conflict.Visible) measured += LauncherPalette.HeightOf(conflict, width) + Px(8);
             var noteHeight = note.Text.Length > 0 ? note.HeightFor(row.ClientSize.Width - row.Padding.Horizontal) : 0;
             row.RowStyles[noteRow].Height = noteHeight;
-            row.Height = Math.Max(wide ? 130 : 100, measured + 58 + (wide ? 46 : 0) + noteHeight);
+            row.Height = Math.Max(Px(wide ? 130 : 100), measured + Px(wide ? 58 + 46 : 58) + noteHeight);
         }
         row.SizeChanged += (_, _) => Fit();
         error.VisibleChanged += (_, _) => Fit();
@@ -553,12 +559,12 @@ public sealed partial class LauncherForm : Form
         foreach (var entry in snapshot.Entries)
         {
             var earnedEntry = entry.UnlockedAt != 0;
-            var row = new TableLayoutPanel { Height = 106, ColumnCount = 2, RowCount = 3, BackColor = palette.Surface, Margin = new Padding(0, 0, 0, 10), Padding = new Padding(15, 12, 15, 12) };
-            row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 43));
+            var row = new TableLayoutPanel { Height = Px(106), ColumnCount = 2, RowCount = 3, BackColor = palette.Surface, Margin = Pad(0, 0, 0, 10), Padding = Pad(15, 12, 15, 12) };
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Px(43)));
             row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            row.RowStyles.Add(new RowStyle(SizeType.Absolute, 27));
+            row.RowStyles.Add(new RowStyle(SizeType.Absolute, Px(27)));
             row.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            row.RowStyles.Add(new RowStyle(SizeType.Absolute, 20));
+            row.RowStyles.Add(new RowStyle(SizeType.Absolute, Px(20)));
             var badge = palette.Label(earnedEntry ? "★" : "○", 23, earnedEntry ? palette.Accent : palette.Muted);
             badge.Margin = Padding.Empty;
             row.Controls.Add(badge, 0, 0);
@@ -576,10 +582,10 @@ public sealed partial class LauncherForm : Form
             row.Controls.Add(progress, 1, 2);
             row.SizeChanged += (_, _) =>
             {
-                var width = Math.Max(100, row.Width - row.Padding.Horizontal - 55);
+                var width = Math.Max(Px(100), row.Width - row.Padding.Horizontal - Px(55));
                 title.MaximumSize = description.MaximumSize = new Size(width, 0);
-                var measured = TextRenderer.MeasureText(description.Text, description.Font, new Size(width, int.MaxValue), TextFormatFlags.WordBreak);
-                row.Height = Math.Max(106, measured.Height + 72);
+                var measured = LauncherPalette.HeightOf(description, width);
+                row.Height = Math.Max(Px(106), measured + Px(72));
             };
             page.Controls.Add(row);
         }
@@ -605,7 +611,7 @@ public sealed partial class LauncherForm : Form
         var cancellation = setupCancellation;
         ShowPage("setup");
         var detail = palette.Label("Starting setup…", 11);
-        var progressBar = new ProgressBar { Height = 14, Style = ProgressBarStyle.Marquee, Margin = new Padding(0, 8, 0, 16) };
+        var progressBar = new ProgressBar { Height = Px(14), Style = ProgressBarStyle.Marquee, Margin = Pad(0, 8, 0, 16) };
         page.Controls.Add(detail);
         page.Controls.Add(progressBar);
         Actions().Controls.Add(palette.Button("Cancel setup", () => cancellation.Cancel()));
@@ -705,17 +711,17 @@ public sealed partial class LauncherForm : Form
             page.Controls.Add(palette.Label(latest.Title, 11, palette.Muted));
             var notes = new TextBox
             {
-                Name = "update.notes", Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, WordWrap = true, Height = 190,
+                Name = "update.notes", Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, WordWrap = true, Height = Px(190),
                 Text = latest.Notes.Length == 0 ? "This release has no notes." : latest.Notes.Replace("\n", Environment.NewLine),
                 BackColor = palette.Surface, ForeColor = palette.Text, BorderStyle = BorderStyle.None, Font = LauncherPalette.Font(10),
-                AccessibleName = "What's new in this release", Margin = new Padding(0, 0, 0, 10)
+                AccessibleName = "What's new in this release", Margin = Pad(0, 0, 0, 10)
             };
             page.Controls.Add(notes);
         }
         updateDetail = palette.Label(updateMessage == summary ? "" : updateMessage ?? "", 10, updateMessageError ? palette.Error : palette.Muted);
         updateDetail.Name = "update.detail";
         page.Controls.Add(updateDetail);
-        updateProgress = new ProgressBar { Height = 14, Visible = updateOperation is not null, Margin = new Padding(0, 4, 0, 10), AccessibleName = "Update progress" };
+        updateProgress = new ProgressBar { Height = Px(14), Visible = updateOperation is not null, Margin = Pad(0, 4, 0, 10), AccessibleName = "Update progress" };
         page.Controls.Add(updateProgress);
         var actions = Actions();
         if (updateInstalled is not null)
@@ -738,7 +744,7 @@ public sealed partial class LauncherForm : Form
         {
             try { service.SetCheckOnStart(on); Notify(on ? "The launcher will check for updates when it starts." : "The launcher will not check for updates on its own."); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Notify("Could not save that choice: " + error.Message, true); }
-        }, new Padding(0, 8, 0, 6)));
+        }, Pad(0, 8, 0, 6)));
         page.Controls.Add(palette.Label("Updates install beside this folder as a new version folder. Your settings and saves stay in your user data folder " +
             "and are never deleted, and this version stays in place as a fallback. Downloads are refused unless they match their published SHA-256 checksum.", 10, palette.Muted));
     }
@@ -821,7 +827,7 @@ public sealed partial class LauncherForm : Form
 
     private FlowLayoutPanel Actions()
     {
-        var actions = new FlowLayoutPanel { Height = 60, WrapContents = true, Margin = new Padding(0, 6, 0, 12), AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
+        var actions = new FlowLayoutPanel { Height = Px(60), WrapContents = true, Margin = Pad(0, 6, 0, 12), AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
         page.Controls.Add(actions);
         return actions;
     }
@@ -830,7 +836,7 @@ public sealed partial class LauncherForm : Form
     {
         choice.DropDownStyle = ComboBoxStyle.DropDownList;
         choice.DrawMode = DrawMode.OwnerDrawFixed;
-        choice.ItemHeight = 25;
+        choice.ItemHeight = Px(25);
         choice.BackColor = palette.Surface;
         choice.ForeColor = palette.Text;
         choice.FlatStyle = FlatStyle.Flat;
@@ -839,7 +845,7 @@ public sealed partial class LauncherForm : Form
             using var brush = new SolidBrush(palette.Surface);
             args.Graphics.FillRectangle(brush, args.Bounds);
             if (args.Index >= 0) TextRenderer.DrawText(args.Graphics, choice.Items[args.Index]!.ToString(), choice.Font,
-                new Rectangle(args.Bounds.X + 6, args.Bounds.Y, args.Bounds.Width - 12, args.Bounds.Height),
+                new Rectangle(args.Bounds.X + Px(6), args.Bounds.Y, args.Bounds.Width - Px(12), args.Bounds.Height),
                 !choice.Enabled || choice.Items[args.Index] is OptionItem { Reason: not null } ? palette.Muted
                     : (args.State & DrawItemState.Selected) != 0 ? palette.Accent : palette.Text,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
@@ -979,15 +985,15 @@ public sealed partial class LauncherForm : Form
 
     private void ResizePage()
     {
-        var width = Math.Max(300, page.ClientSize.Width - page.Padding.Horizontal - SystemInformation.VerticalScrollBarWidth - 2);
+        var width = Math.Max(Px(300), page.ClientSize.Width - page.Padding.Horizontal - SystemInformation.VerticalScrollBarWidth - 2);
         foreach (Control control in page.Controls)
         {
-            var inner = currentPage == "play" && control is not PlayStage ? width - 60 : width;
+            var inner = currentPage == "play" && control is not PlayStage ? width - Px(60) : width;
             if (control is PlayStage played) { played.Width = page.ClientSize.Width - SystemInformation.VerticalScrollBarWidth; played.Height = played.PreferredHeight(page.ClientSize.Height); }
             else if (control is Label label) label.MaximumSize = new Size(inner, 0);
             else control.Width = inner;
         }
-        if (reader is not null) reader.Height = Math.Max(240, page.ClientSize.Height - reader.Top - page.Padding.Bottom - 4);
+        if (reader is not null) reader.Height = Math.Max(Px(240), page.ClientSize.Height - reader.Top - page.Padding.Bottom - 4);
     }
 
     private void BuildLibraryPage()
@@ -996,7 +1002,7 @@ public sealed partial class LauncherForm : Form
         foreach (var document in library)
         {
             var pages = document.Pages.Count(File.Exists);
-            var card = new Panel { Height = 84, Margin = new Padding(0, 0, 0, 10), BackColor = palette.Surface, Padding = new Padding(18, 12, 18, 12) };
+            var card = new Panel { Height = Px(84), Margin = Pad(0, 0, 0, 10), BackColor = palette.Surface, Padding = Pad(18, 12, 18, 12) };
             var open = palette.Button("Read", () => ShowPage("document:" + document.Id + ":0"), width: 90);
             open.Dock = DockStyle.Right;
             open.AccessibleName = "Read " + document.Title;
@@ -1007,7 +1013,7 @@ public sealed partial class LauncherForm : Form
             summary.AutoSize = false;
             summary.AutoEllipsis = true;
             summary.Dock = DockStyle.Fill;
-            var words = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 0, 14, 0) };
+            var words = new Panel { Dock = DockStyle.Fill, Padding = Pad(0, 0, 14, 0) };
             words.Controls.Add(summary);
             words.Controls.Add(name);
             card.Controls.Add(words);
@@ -1038,12 +1044,12 @@ public sealed partial class LauncherForm : Form
         var path = pages[index];
         actions.Controls.Add(palette.Button("Open full size", () => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true }), width: 150));
         readerPosition = palette.Label($"Page {index + 1} of {pages.Count}", 11, palette.Muted);
-        readerPosition.Margin = new Padding(12, 14, 0, 0);
+        readerPosition.Margin = Pad(12, 14, 0, 0);
         actions.Controls.Add(readerPosition);
         using (var stream = File.OpenRead(path))
         using (var decoded = Image.FromStream(stream))
             readerImage = new Bitmap(decoded); // a copy, so the file is not held open
-        reader = new PictureBox { Image = readerImage, SizeMode = PictureBoxSizeMode.Zoom, BackColor = palette.Background, Height = 480, Margin = Padding.Empty,
+        reader = new PictureBox { Image = readerImage, SizeMode = PictureBoxSizeMode.Zoom, BackColor = palette.Background, Height = Px(480), Margin = Padding.Empty,
             AccessibleName = $"{document.Title}, page {index + 1} of {pages.Count}", AccessibleRole = AccessibleRole.Graphic };
         page.Controls.Add(reader);
         page.AutoScroll = false;

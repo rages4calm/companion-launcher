@@ -29,9 +29,17 @@ internal static class Program
             if (Directory.Exists(output) || File.Exists(output)) throw new IOException("Output must be a fresh directory.");
             Directory.CreateDirectory(output);
             Directory.CreateDirectory(data);
-            Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+            Application.SetHighDpiMode(HighDpiMode.SystemAware);   // as CompanionApplication
+            UiScale.FitScreen = false;
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            if (args.Contains("--scaling-only"))
+            {
+                foreach (var scale in new[] { 1f, 1.25f, 1.5f, 1.75f, 2f, 2.25f, 2.5f })
+                    try { Console.WriteLine(JsonSerializer.Serialize(DisplayScaling(Path.Combine(data, "scale-" + (int)(scale * 100)), output, scale))); }
+                    catch (InvalidOperationException error) { Console.WriteLine(error.Message); }
+                return 0;
+            }
             var adapter = new ProbeAdapter(data, Path.Combine(AppContext.BaseDirectory, "Engine", "SampleEngine.exe"));
             var controller = new LauncherController(adapter);
             using var form = new LauncherForm(controller)
@@ -134,6 +142,7 @@ internal static class Program
             results.Add(new { name = "library-page-lists-and-reads-documents", passed = true, pages = 3 });
 
             form.Hide();
+            foreach (var scale in new[] { 1f, 1.25f, 1.5f, 1.75f, 2f, 2.25f, 2.5f }) results.Add(DisplayScaling(Path.Combine(data, "scale-" + (int)(scale * 100)), output, scale));
             results.Add(PathsAndSwitches(Path.Combine(data, "paths"), output));
             results.Add(NoReleasesYet(Path.Combine(data, "no-releases"), output));
             results.Add(QuietWhilePlaying(Path.Combine(data, "playing")));
@@ -163,6 +172,111 @@ internal static class Program
     }
 
     /// <summary>Browse buttons pick a file or folder; a typed path saves on leaving the page; an On/Off choice is a switch.</summary>
+    /// <summary>
+    /// 0.20.6: every page at a display scale this computer need not run at. Fonts and sizes are laid out as Windows would have them, and
+    /// no word may be cut: not by its own box, and not by a box around it.
+    /// </summary>
+    private static object DisplayScaling(string root, string output, float scale)
+    {
+        // Windows keeps a window within the screen: on a small one (a build machine's 1024x768) the larger scales leave less room than any real display.
+        var screen = Screen.PrimaryScreen!.WorkingArea;
+        if (screen.Width / scale < 800 || screen.Height / scale < 400) return new { name = "display-scaling-" + (int)(scale * 100), passed = true, skipped = $"the screen is only {screen.Width}x{screen.Height}" };
+        var engine = Path.Combine(AppContext.BaseDirectory, "Engine", "SampleEngine.exe");
+        const string words = "A description with enough words in it to need a second line on a narrow window, as real games have for most of their settings and tools.";
+        var options = new[]
+        {
+            OptionDefinition.FilePath("files.rom", "Files", "Game ROM", "", PathPicker.File("SNES ROMs", "sfc"), words),
+            new OptionDefinition("files.language", "Files", "Picture shape", OptionKind.Choice, OptionValue.From("en"), words, Choices: [new ChoiceItem("en", "English"), new ChoiceItem("fr", "French")]),
+            new OptionDefinition("files.hp", "Files", "Hit points", OptionKind.Integer, OptionValue.From(100), words, Minimum: 0, Maximum: 999),
+            new OptionDefinition("files.name", "Files", "Hero name", OptionKind.Text, OptionValue.From("Synthetic"), words),
+            new OptionDefinition("files.key", "Files", "Attack", OptionKind.Key, OptionValue.From("Z"), "Short."),
+            new OptionDefinition("files.key2", "Files", "Defend", OptionKind.Key, OptionValue.From("Z"), words),
+            new OptionDefinition("far.a", "Improvements and extra options", "Smooth motion", OptionKind.Boolean, OptionValue.From(true), words),
+        };
+        Func<string, IGameAdapter>[] games =
+        [
+            folder => new KitProbeAdapter(folder, engine, new SyntheticRa()),
+            folder => new ChoosingProbeAdapter(folder, engine, options),
+            folder => new CreditsProbeAdapter(folder, engine),
+            folder => new JukeboxProbeAdapter(folder, engine),
+            folder => new SectionToolsAdapter(folder),
+            folder => new UpdatableProbeAdapter(folder, engine, new UpdateSource("owner", "probe", new Dictionary<string, string> { ["linux-x64"] = "probe-{version}.zip" }, "Probe.Companion.exe"), Path.Combine(folder, "updates"), Path.Combine(folder, "install")),
+        ];
+        var cut = new List<string>();
+        var pages = 0;
+        using var simulated = UiScale.Simulate(scale);
+        for (var game = 0; game < games.Length; game++)
+        {
+            var folder = Path.Combine(root, game.ToString());
+            Directory.CreateDirectory(folder);
+            var backend = new SimulatedControllerBackend();
+            backend.Connect(new ControllerDeviceInfo("sim-1", "Synthetic Controller", 0x28de, 0x1142, "0300fa675e0400008e02000014017801", "XBOX360", "usb", Rumble: true));
+            using var form = new LauncherForm(new LauncherController(games[game](folder)), null, backend)
+            { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-32000, -32000), SteamIsRunning = () => true };
+            form.UseMusicOutput(new TestPcmOutput());
+            form.Show();
+            foreach (var size in new[] { form.Size, form.MinimumSize })
+            {
+                form.Size = size;
+                form.PollPad(TimeSpan.FromSeconds(1));   // the footer then shares its room with the controller prompts
+                foreach (var link in Descendants(form).OfType<RailButton>().ToList())
+                {
+                    link.PerformClick();
+                    form.PerformLayout();
+                    Application.DoEvents();
+                    pages++;
+                    foreach (var problem in CutText(form)) cut.Add($"{(int)(scale * 100)}% {form.Text} / {link.Text} at {size.Width}x{size.Height}: {problem}");
+                    if (scale == 2.25f && size == form.MinimumSize) Capture(form, Path.Combine(output, $"scale-225-{game}-{string.Concat(link.Text.Where(char.IsLetterOrDigit))}.png"));
+                }
+            }
+            form.Hide();
+        }
+        Require(cut.Count == 0, $"{cut.Count} texts are cut at {(int)(scale * 100)}% display scaling:\n" + string.Join("\n", cut.Take(60)));
+        return new { name = "display-scaling-" + (int)(scale * 100), passed = true, pages, simulated = true };
+    }
+
+    /// <summary>Every visible text that its own box, or a box around it, does not show whole.</summary>
+    private static IEnumerable<string> CutText(Form form)
+    {
+        foreach (var control in Descendants(form).Where(control => control.Visible && control.Name != "rail.scroll").ToList())
+        {
+            var line = control.Font.Height;
+            Size needed;
+            switch (control)
+            {
+                case Label { Text.Length: > 0 } label:
+                    // One that may end in "…" needs its height; the others every word, and no word broken in the middle.
+                    var longest = label.AutoEllipsis ? 0 : label.Text.Split(' ', '\n').Where(word => !word.Contains('\\')).Select(word => TextRenderer.MeasureText(word, label.Font, Size.Empty, TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding).Width).DefaultIfEmpty().Max();
+                    needed = new Size(longest, label.AutoEllipsis ? line : label.Text.Contains('\\') ? line : TextRenderer.MeasureText(label.Text.TrimEnd(), label.Font, new Size(label.Width, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height - 2);
+                    break;
+                case RailButton link: needed = new Size(RailButton.WidthFor(link), line); break;
+                case Button { TextAlign: ContentAlignment.MiddleLeft } row: needed = new Size(0, line); break;
+                case Button button: needed = TextRenderer.MeasureText(button.Text, button.Font, Size.Empty, TextFormatFlags.NoPrefix); break;
+                case OnOffSwitch toggle: needed = new Size(UiScale.Px(60) + TextRenderer.MeasureText("Off", toggle.Font).Width, line); break;
+                case ComboBox choice: needed = new Size(0, line + 2); if (choice.ItemHeight < line) yield return $"the list of {choice.Name} has rows of {choice.ItemHeight} for text of {line}"; break;
+                case TextBox or NumericUpDown or RadioButton or KeyCaptureBox or PromptStrip or AvailabilityNote: needed = new Size(0, Math.Min(control.Height, line)); if (control.Height < line) yield return $"{control.Name} is {control.Height} high for text of {line}"; break;
+                default: continue;
+            }
+            // What the boxes around it leave of it. A page or the page list scrolls, so there only its width counts.
+            var shown = control.ClientRectangle;
+            if (control is ComboBox) shown = new Rectangle(Point.Empty, control.Size);
+            for (Control child = control; child.Parent is { } parent && child is not Form; child = parent)
+            {
+                shown.Offset(child.Left, child.Top);
+                var room = parent.ClientRectangle;
+                var scrolls = parent is ScrollableControl { AutoScroll: true } || parent.Name == "rail.pages";
+                if (scrolls) { room.Y = shown.Y; room.Height = shown.Height; }
+                shown.Intersect(room);
+                if (scrolls) break;   // further out, it is only scrolled away
+            }
+            if (shown.Width < needed.Width || shown.Height < needed.Height)
+                yield return $"{control.GetType().Name} \"{(control.Text.Length > 0 ? control.Text[..Math.Min(40, control.Text.Length)] : control.Name)}\" needs {needed.Width}x{needed.Height}, shows {shown.Width}x{shown.Height} (its own size {control.Width}x{control.Height}, in {control.Parent!.Parent!.Name} {control.Parent.Width}x{control.Parent.Height})";
+        }
+        // Two texts in one place: the status line and the controller prompts under it.
+        if (Descendants(form).OfType<PromptStrip>().SingleOrDefault() is { Visible: true } strip && strip.Parent!.Controls.OfType<Label>().Single() is { } status && status.Bottom > strip.Top)
+            yield return "the controller prompts cover the status line";
+    }
+
     private static object PathsAndSwitches(string root, string output)
     {
         Directory.CreateDirectory(root);
@@ -903,6 +1017,19 @@ internal static class Program
         // Keyboard-only first: no device, default profile, still editable.
         Navigation(form, "Controller").PerformClick();
         Require(VisibleStatus(form, "No controller detected") && VisibleStatus(form, "SIMULATED CONTROLLERS"), "The empty state or the simulated-backend label is missing.");
+
+        // A real Valve controller while Steam runs: say so, and only then (0.20.6).
+        var steamRuns = true;
+        form.SteamIsRunning = () => steamRuns;
+        bool SteamNote() => Descendants(form).Single(control => control.Name == "controller.steam").Visible;
+        Require(!SteamNote(), "The Steam note shows without a Valve controller.");
+        backend.Connect(new ControllerDeviceInfo("sim-steam", "Synthetic Steam Controller", 0x28de, 0x1142, "03000000de2800004211000000000000", "Standard"));
+        PumpUntil(() => session.Devices.Count == 1 && SteamNote(), "A Valve controller beside Steam is not explained.");
+        steamRuns = false;
+        PumpUntil(() => !SteamNote(), "The Steam note stayed after Steam closed.");
+        backend.Disconnect("sim-steam");
+        PumpUntil(() => session.Devices.Count == 0, "The unplugged Valve controller stayed listed.");
+        results.Add(new { name = "controller-steam-note", passed = true, simulated = true });
 
         // Hot-plug an SN30 Pro USB, which reports Microsoft's shared Xbox 360 ID.
         var pad = backend.Connect(new ControllerDeviceInfo("sim-1", "Xbox 360 Controller", 0x045e, 0x028e, "0300fa675e0400008e02000014017801", "XBOX360", "usb", Rumble: true));

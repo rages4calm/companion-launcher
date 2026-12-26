@@ -21,6 +21,16 @@ public sealed partial class LauncherForm
         controller.Adapter is JsonGameAdapterBase json ? json.DataRoot : Path.Combine(CompanionDataPaths.DesktopRoot(), controller.Definition.Id),
         "launcher-window.json");
 
+    /// <summary>The first start's size, and the smallest one; neither is larger than the screen, which at 150% and more is not much.</summary>
+    private void SetFirstSize()
+    {
+        var area = FitScreen ? (Screen.PrimaryScreen ?? Screen.AllScreens[0]).WorkingArea.Size : new Size(int.MaxValue, int.MaxValue);
+        Size Fit(Size wanted) => new(Math.Min(wanted.Width, area.Width), Math.Min(wanted.Height, area.Height));
+        MinimumSize = Fit(Px(960, 720));
+        ClientSize = Px(1120, 800);
+        Size = Fit(Size);
+    }
+
     private void InitializePlacement()
     {
         // Saved when the player finishes moving or sizing it, maximizes or restores it, and on close: a self-update
@@ -39,15 +49,13 @@ public sealed partial class LauncherForm
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or NotSupportedException) { saved = null; }
         if (saved is null || saved.Width <= 0 || saved.Height <= 0) return;
         StartPosition = FormStartPosition.Manual;
-        // Applied once the handle exists (after WinForms' own DPI scaling of the form), in device pixels. On the
-        // same monitor that is an exact restore; moved onto a monitor at another scale, Windows' WM_DPICHANGED
-        // resizes it to the same logical size, as for any per-monitor-aware program.
+        // Applied once the handle exists, in this run's pixels. Saved at another display scale, it comes back at the same size to the eye.
         Load += (_, _) => { if (rememberPlacement) RestorePlacement(saved); };
     }
 
     private void RestorePlacement(WindowPlacement saved)
     {
-        var bounds = new Rectangle(saved.X, saved.Y, saved.Width, saved.Height);
+        var bounds = new Rectangle(saved.X, saved.Y, Rescaled(saved.Width, saved.Dpi), Rescaled(saved.Height, saved.Dpi));
         // The monitor it was on, or (unplugged, resolution changed) the nearest one; never off-screen.
         var screen = Screen.AllScreens.FirstOrDefault(s => Overlap(s.WorkingArea, bounds) >= 0.25) ?? Screen.FromRectangle(bounds);
         var area = screen.WorkingArea;
@@ -58,6 +66,8 @@ public sealed partial class LauncherForm
         Bounds = bounds;
         if (saved.Maximized) WindowState = FormWindowState.Maximized;
     }
+
+    private static int Rescaled(int pixels, int dpi) => dpi <= 0 ? pixels : (int)Math.Round(pixels * Factor * 96 / dpi);
 
     private static double Overlap(Rectangle area, Rectangle bounds)
     {
@@ -70,7 +80,7 @@ public sealed partial class LauncherForm
         // RestoreBounds is the normal-state rectangle even while maximized or minimized.
         var normal = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
         if (normal.Width <= 0 || normal.Height <= 0) return;
-        var placement = new WindowPlacement(normal.X, normal.Y, normal.Width, normal.Height, WindowState == FormWindowState.Maximized, DeviceDpi);
+        var placement = new WindowPlacement(normal.X, normal.Y, normal.Width, normal.Height, WindowState == FormWindowState.Maximized, (int)Math.Round(Factor * 96));
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(PlacementFile)!);
