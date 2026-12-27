@@ -123,6 +123,7 @@ public static class ControllerLayouts
 
     /// <summary>The layout of a plain joystick (0.16.0): labels are the raw button and axis numbers the game reads.</summary>
     public const string RawJoystick = "raw-joystick";
+    internal const string RawButtonLabel = "Button ";
 
     /// <summary>The AYN Odin 3's built-in controls (0.20.0).</summary>
     public const string Odin3 = "ayn-odin3";
@@ -130,7 +131,7 @@ public static class ControllerLayouts
     private static Dictionary<PhysicalControl, string> RawLabels()
     {
         var labels = new Dictionary<PhysicalControl, string>();
-        for (var index = 0; index < Sdl3ControllerBackend.RawButtonsRead; index++) labels[(PhysicalControl)index] = "Button " + index;
+        for (var index = 0; index < Sdl3ControllerBackend.RawButtonsRead; index++) labels[(PhysicalControl)index] = RawButtonLabel + index;
         labels[PhysicalControl.LeftStickLeft] = "Axis 0−"; labels[PhysicalControl.LeftStickRight] = "Axis 0+";
         labels[PhysicalControl.LeftStickUp] = "Axis 1−"; labels[PhysicalControl.LeftStickDown] = "Axis 1+";
         labels[PhysicalControl.RightStickLeft] = "Axis 2−"; labels[PhysicalControl.RightStickRight] = "Axis 2+";

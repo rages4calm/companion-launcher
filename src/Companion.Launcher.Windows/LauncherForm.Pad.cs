@@ -399,7 +399,7 @@ internal sealed class PromptStrip : Control
         using var actionBrush = new SolidBrush(palette.Muted);
         using var actionFont = LauncherPalette.Font(9.5f);
         // On a narrow window the row is drawn a little smaller rather than cut at the end.
-        var total = prompts.Sum(prompt => (prompt.Round ? key + Px(4f) : prompt.Glyph.Split(' ', StringSplitOptions.RemoveEmptyEntries).Sum(label => Math.Max(key, g.MeasureString(label, Font).Width + Px(12f)) + Px(4f)))
+        var total = prompts.Sum(prompt => (prompt.Round ? key + Px(4f) : prompt.Keys.Sum(label => Math.Max(key, g.MeasureString(label, Font).Width + Px(12f)) + Px(4f)))
             + Px(3f) + g.MeasureString(prompt.Action, actionFont).Width + Px(18f)) - Px(18f);
         if (total > Width && Width > 0)
         {
@@ -409,8 +409,8 @@ internal sealed class PromptStrip : Control
         }
         foreach (var prompt in prompts)
         {
-            // "LB RB" (Pages) is two keys side by side.
-            foreach (var label in prompt.Round ? new[] { prompt.Glyph } : prompt.Glyph.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            // "Pages" is two keys side by side.
+            foreach (var label in prompt.Keys)
             {
                 var glyphSize = g.MeasureString(label, Font);
                 var width = prompt.Round ? key : Math.Max(key, glyphSize.Width + Px(12f));

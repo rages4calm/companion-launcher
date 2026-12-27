@@ -444,6 +444,15 @@ internal static class Program
 
         Tick();
         Require(form.ControllerPrompts.Count == 0, "Prompts showed with no controller connected.");
+        // 0.24.1: a plain joystick's keys show their numbers ("Button 9" was cut in two).
+        var plain = new ControllerDeviceInfo("sim-plain", "Synthetic Plain Joystick", 0x1209, 0x7000, "03000000091200000070000000000000", Sdl3ControllerBackend.RawJoystickType);
+        backend.Connect(plain);
+        Tick();
+        Require(form.ControllerPrompts.Any(prompt => prompt.Keys.SequenceEqual(new[] { "9", "10" })), "A plain joystick's page buttons are not two numbered keys.");
+        Capture(form, Path.Combine(output, "controller-prompts-plain.png"));
+        backend.Disconnect(plain.InstanceId);
+        Tick();
+        PagesAppearWhole(form);
         var pad = backend.Connect(new ControllerDeviceInfo("sim-ds", "DualSense Wireless Controller", 0x054c, 0x0ce6, "030000004c050000e60c000000016800", "PS5", "usb"));
         Tick();
         var prompts = form.ControllerPrompts;
@@ -1422,6 +1431,27 @@ internal static class Program
             foreach (var descendant in Descendants(child)) yield return descendant;
         }
     }
+
+    /// <summary>0.24.1: nothing of a page is on view while it is built (a control added to a visible page is drawn at once, at its default place).</summary>
+    private static void PagesAppearWhole(LauncherForm form)
+    {
+        var page = (Panel)typeof(LauncherForm).GetField("page", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(form)!;
+        var start = form.CurrentPage;
+        int added = 0, onView = 0;
+        void Added(object? sender, ControlEventArgs args) { added++; if (IsWindowVisible(page.Handle)) onView++; }
+        Require(IsWindowVisible(page.Handle), "The page is not on view before the check.");
+        page.ControlAdded += Added;
+        foreach (var key in new[] { "controller", "library", "credits", "play", start })
+        {
+            form.Navigate(key);
+            Require(IsWindowVisible(page.Handle), "The finished page stayed hidden: " + key);
+        }
+        page.ControlAdded -= Added;
+        Require(added > 10 && onView == 0, $"A page was on view while it was built ({onView} of {added} controls).");
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(nint window);
 
     [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessageW")]
     private static extern nint SendMessage(nint window, uint message, nint wParam, nint lParam);

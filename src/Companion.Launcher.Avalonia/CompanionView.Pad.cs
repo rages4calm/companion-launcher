@@ -115,8 +115,8 @@ public sealed partial class CompanionView
         foreach (var prompt in prompts)
         {
             var item = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, Margin = new Thickness(0, 0, 18, 0) };
-            // "LB RB" (Pages) is two keys side by side.
-            foreach (var label in prompt.Round ? new[] { prompt.Glyph } : prompt.Glyph.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            // "Pages" is two keys side by side.
+            foreach (var label in prompt.Keys)
                 item.Children.Add(PromptKey(prompt, label));
             item.Children.Add(new TextBlock { Text = prompt.Action, FontSize = 13, Foreground = muted, VerticalAlignment = VerticalAlignment.Center });
             promptBar.Children.Add(item);

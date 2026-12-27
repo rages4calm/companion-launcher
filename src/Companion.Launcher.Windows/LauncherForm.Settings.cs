@@ -269,8 +269,11 @@ public sealed partial class LauncherForm
     {
         if (IsDisposed) return;
         var scroll = page.VerticalScroll.Value;
-        ShowPage(currentPage);
-        page.AutoScrollPosition = new Point(0, scroll);
+        HoldPage(() =>
+        {
+            ShowPage(currentPage);
+            page.AutoScrollPosition = new Point(0, scroll);
+        });
     }
 
     /// <summary>Saves extension drafts (controller bindings, sticks, vibration) as soon as an edit lands.</summary>

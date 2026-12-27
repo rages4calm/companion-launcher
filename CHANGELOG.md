@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.25.1
+
+- The fixes of 0.24.1 (below): Windows pages appear finished, and button hints are not cut up.
+
+## 0.24.1
+
+- **Fixed: the Windows launcher flickered at every page change.** Each page was built on view, piece by piece. The old page
+  now stays until the new one is finished, also when a page is rebuilt after a change. (Reported by a player of the Breath of
+  Fire III port; found and first fixed there.)
+- **Fixed: button hints with a space in them were cut up.** A plain joystick's "Button 9" was drawn as two keys, "Button" and
+  "9", and a round one read "Bu/tt". Its keys now show their numbers. A shell of your own should draw `ControllerPrompt.Keys`
+  and not split `Glyph`.
+
 ## 0.25.0
 
 - 0.24.0 (below) for the PlayStation line: the guided controller setup, "Press…" that no longer waits for ever, and choices

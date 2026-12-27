@@ -144,8 +144,17 @@ public sealed record ControllerPrompt(PhysicalControl Control, string Glyph, str
         _ => null,
     };
 
-    /// <summary>True for round face buttons; shoulders and Start/Select are drawn as wider keys.</summary>
-    public bool Round => PhysicalControls.FaceButtons.Contains(Control);
+    /// <summary>What is written on each key, one line per key, where that is not simply <see cref="Glyph"/>.</summary>
+    internal string? KeyText { get; init; }
+
+    /// <summary>
+    /// The keys to draw, one label each: two for "Pages". A label may hold a space, so a shell draws these and never
+    /// splits <see cref="Glyph"/> (0.24.1). A plain joystick's "Button 9" is the key "9".
+    /// </summary>
+    public IReadOnlyList<string> Keys => (KeyText ?? Glyph).Split('\n');
+
+    /// <summary>True for round face buttons with a label that fits the circle; everything else is drawn as a wider key.</summary>
+    public bool Round => PhysicalControls.FaceButtons.Contains(Control) && Keys.All(key => key.Length <= 2);
 }
 
 /// <summary>What the footer shows for a controller, in the labels printed on it.</summary>
@@ -176,11 +185,17 @@ public static class ControllerPrompts
     {
         var style = StyleFor(device, savedLayoutId, environment);
         var layout = device is null ? ControllerLayouts.Get("xbox") : ControllerIdentifier.Identify(device, savedLayoutId).Layout;
-        ControllerPrompt P(PhysicalControl control, string action) => new(control, Glyph(layout, style, control), action, style);
+        string Key(PhysicalControl control)
+        {
+            var label = Glyph(layout, style, control);
+            return layout.Id == ControllerLayouts.RawJoystick && label.StartsWith(ControllerLayouts.RawButtonLabel, StringComparison.Ordinal) ? label[ControllerLayouts.RawButtonLabel.Length..] : label;
+        }
+        ControllerPrompt P(PhysicalControl control, string action) => new(control, Glyph(layout, style, control), action, style) { KeyText = Key(control) };
         if (buttonsInUse) return new[] { P(PhysicalControl.East, Tr("Hold to leave")) };
         var prompts = new List<ControllerPrompt> { P(PhysicalControl.South, Tr("Select", "action")) };
         if (!onFirstPage) prompts.Add(P(PhysicalControl.East, Tr("Back", "action")));
-        prompts.Add(new(PhysicalControl.LeftShoulder, Glyph(layout, style, PhysicalControl.LeftShoulder) + " " + Glyph(layout, style, PhysicalControl.RightShoulder), Tr("Pages"), style));
+        prompts.Add(new(PhysicalControl.LeftShoulder, Glyph(layout, style, PhysicalControl.LeftShoulder) + " " + Glyph(layout, style, PhysicalControl.RightShoulder), Tr("Pages"), style)
+            { KeyText = Key(PhysicalControl.LeftShoulder) + "\n" + Key(PhysicalControl.RightShoulder) });
         if (canPlay) prompts.Add(P(PhysicalControl.Start, Tr("Play")));
         return prompts;
     }

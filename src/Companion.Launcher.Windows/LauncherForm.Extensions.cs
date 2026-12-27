@@ -165,8 +165,7 @@ public sealed partial class LauncherForm
             var scroll = page.VerticalScroll.Value;
             var hadFocus = diagramView?.Focused == true;
             rebuilding = true;
-            try { ShowPage("controller"); } finally { rebuilding = false; }
-            page.AutoScrollPosition = new Point(0, scroll);
+            try { HoldPage(() => { ShowPage("controller"); page.AutoScrollPosition = new Point(0, scroll); }); } finally { rebuilding = false; }
             if (hadFocus) diagramView?.Focus();
             if (controllerSession?.Setup is not null) page.Controls.Find("setup.skip", true).FirstOrDefault()?.Focus();
         });
