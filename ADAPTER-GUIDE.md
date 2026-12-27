@@ -406,6 +406,18 @@ writes into every folder it installs. A folder the player unzipped by hand has n
 stay behind. A file the new package ships is never replaced unless the hook asks (`replacePackaged: true`). A game
 that keeps large throwaway files in its install folder can set `CarryPlayerFiles => false` and carry by name.
 
+**Large folders (0.26.0).** Files are copied, which takes time and space for a folder of tens of thousands. Name such
+a folder and its files are hard-linked instead, in seconds and without extra space:
+
+```csharp
+public IReadOnlyList<string> LinkedFolders => new[] { "hd-pictures" };
+```
+
+Both versions then share each file. Deleting either version leaves the other complete, but a file changed in place
+changes in both, so name only folders whose files are never edited: the game may delete them, or write a new file and
+move it over the old one. Where the disk cannot link (exFAT), and for read-only files, the updater copies.
+The updater that runs is the installed version's, so this helps from the update after the one that brings it.
+
 **The new folder's name (0.13.0)** follows the current one (`UpdateInstaller.FolderNameFor`). A `v1.4.0` folder
 becomes `v1.5.0`, `my-game-1.4.0-windows-x64` becomes `my-game-1.5.0-windows-x64`, and a name the player chose
 gets the version added (`My Game Playtest` becomes `My Game Playtest v1.5.0`). Shortcuts into the old folder are
@@ -723,7 +735,7 @@ What they add on top of 0.2.0, and where it lands now:
 - **Settings.** Lagoon's native INI editor maps onto `IniDocument` plus `NativeFileStore`.
   Its edition chooser, X68000 setup and save-copy tools stay game code, exposed as tools.
 
-A migration should bump the pins to 0.25.1 in a branch of that game, build against copied
+A migration should bump the pins to 0.27.0 in a branch of that game, build against copied
 fixtures, prove that settings, save and token paths are unchanged, and replace the released
 launcher only when the owner asks.
 

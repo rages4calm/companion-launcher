@@ -596,7 +596,8 @@ public sealed partial class CompanionView : UserControl
                 if (updateOperation is null || updateProgress is null || updateDetail is null) return;   // a late report must not overwrite the result
                 updateProgress.IsIndeterminate = value.Fraction is null;
                 if (value.Fraction is { } fraction) updateProgress.Value = fraction * 100;
-                updateDetail.Text = value.Phase == "Downloading" ? TrF($"Downloading · {value.Done / 1048576.0:0.0} of {value.Total / 1048576.0:0.0} MB") : Tr(value.Phase) + "…";
+                updateDetail.Text = value.Phase == "Downloading" ? TrF($"Downloading · {value.Done / 1048576.0:0.0} of {value.Total / 1048576.0:0.0} MB")
+                    : value is { Phase: "Carrying your files", Total: > 1 } ? TrF($"Carrying your files · {value.Done:N0} of {value.Total:N0}") : Tr(value.Phase) + "…";
             }));
             updateInstalled = await updates!.DownloadAndInstallAsync(release, progress, token);
             updateMessage = TrF($"Installed and verified {release.Version} in {updateInstalled.NewDirectory}. {string.Join(" ", updateInstalled.Warnings)}").Trim();

@@ -816,7 +816,8 @@ public sealed partial class LauncherForm : Form
                 if (IsDisposed || updateOperation is null || updateProgress is null || updateDetail is null) return;   // a late report must not overwrite the result
                 updateProgress.Style = value.Fraction is null ? ProgressBarStyle.Marquee : ProgressBarStyle.Continuous;
                 if (value.Fraction is { } fraction) updateProgress.Value = (int)(fraction * 100);
-                updateDetail.Text = value.Phase == "Downloading" ? TrF($"Downloading · {Megabytes(value.Done)} of {Megabytes(value.Total)}") : Tr(value.Phase) + "…";
+                updateDetail.Text = value.Phase == "Downloading" ? TrF($"Downloading · {Megabytes(value.Done)} of {Megabytes(value.Total)}")
+                    : value is { Phase: "Carrying your files", Total: > 1 } ? TrF($"Carrying your files · {value.Done:N0} of {value.Total:N0}") : Tr(value.Phase) + "…";
             });
             updateInstalled = await updates!.DownloadAndInstallAsync(release, progress, token);
             var shortcuts = updateInstalled.Shortcuts.Count == 0 ? "" : updateInstalled.Shortcuts.Count == 1 ? Tr(" Updated 1 shortcut.") : TrF($" Updated {updateInstalled.Shortcuts.Count} shortcuts.");

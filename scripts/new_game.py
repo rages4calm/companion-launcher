@@ -8,7 +8,7 @@ import json
 import re
 from pathlib import Path
 
-VERSION = "0.25.1"
+VERSION = "0.27.0"
 ROOT = Path(__file__).resolve().parents[1]
 
 

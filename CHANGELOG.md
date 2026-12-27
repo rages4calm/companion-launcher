@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.27.0
+
+- 0.26.0 (below) for the PlayStation line: an update links the large folders a game names, and shows how many files it carried.
+
+## 0.26.0
+
+(0.27 is the PlayStation line.)
+- **An update no longer copies large folders the game names** (`IUpdatableGame.LinkedFolders`). Their files are hard-linked
+  into the new version: seconds instead of minutes, and no extra space. Copied as before where the disk cannot link.
+- Carrying many files no longer slows down with every file carried.
+- **"Carrying your files" shows how many of how many**, and Cancel works during it.
+
 ## 0.25.1
 
 - The fixes of 0.24.1 (below): Windows pages appear finished, and button hints are not cut up.

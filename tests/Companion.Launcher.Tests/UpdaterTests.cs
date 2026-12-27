@@ -37,6 +37,7 @@ internal static class UpdaterTests
         await RefusalsBeforeInstall(root);
         await SuccessfulInstallKeepsPlayerData(root);
         await PlayerFilesFollowTheUpdate(root);
+        await LargeFoldersAreLinked(root);
         await RollbackOnFailure(root);
         await SkipAndOptOut(root);
         await FileFeedOverride(root);
@@ -293,6 +294,91 @@ internal static class UpdaterTests
         Check(result4.Carried.Count == 0 && !File.Exists(Path.Combine(result4.NewDirectory, "keybinds.txt")), "CarryPlayerFiles off carries nothing by itself");
     }
 
+    // ---------- 0.26.0: large folders are linked, not copied ----------
+
+    private static async Task LargeFoldersAreLinked(string root)
+    {
+        // COMPANION_TEST_CARRY_FILES=60000 measures a folder of that size.
+        var many = int.TryParse(Environment.GetEnvironmentVariable("COMPANION_TEST_CARRY_FILES"), out var wanted) ? wanted : 300;
+        Env Pictures(string name, int files)
+        {
+            var made = Scenario(root, name);
+            for (var index = 0; index < files; index++)
+            {
+                var folder = Path.Combine(made.Install, "hd-pictures", "replacements", (index / 1000).ToString());
+                if (index % 1000 == 0) Directory.CreateDirectory(folder);
+                File.WriteAllBytes(Path.Combine(folder, index + ".png"), new byte[4096]);
+            }
+            File.WriteAllText(Path.Combine(made.Install, "hd-pictures", "set.txt"), "original");
+            File.WriteAllText(Path.Combine(made.Install, "hd-pictures", "locked.txt"), "original");
+            File.SetAttributes(Path.Combine(made.Install, "hd-pictures", "locked.txt"), FileAttributes.ReadOnly);
+            Directory.CreateDirectory(Path.Combine(made.Install, "hd-pictures-old"));
+            File.WriteAllText(Path.Combine(made.Install, "hd-pictures-old", "x.txt"), "original");
+            return made;
+        }
+        static void Unlock(string install) { var file = Path.Combine(install, "hd-pictures", "locked.txt"); if (File.Exists(file)) File.SetAttributes(file, FileAttributes.Normal); }
+        // One file under two names: a byte written through one is read through the other.
+        static bool Shared(string old, string next, string relative)
+        {
+            File.AppendAllText(Path.Combine(old, relative), "!");
+            return File.ReadAllText(Path.Combine(next, relative)).EndsWith('!');
+        }
+
+        var env = Pictures("linked", many);
+        var zip = Zip(Path.Combine(env.Root, "pkg.zip"), "game-1.2.0", ("Game.exe", "new launcher"));
+        var progress = new List<UpdateProgress>();
+        var links = 0;
+        bool Count(string link, string existing) { var made = HardLinks.TryCreate(link, existing); if (made) links++; return made; }
+        var run = Install(env, zip, digest: Sha(zip), linkedFolders: new[] { "hd-pictures/" }, link: Count, migrate: context =>
+        {
+            Check(context.CarryFile("hd-pictures/set.txt") && context.CarryDirectory("hd-pictures/replacements") == many, "carrying a linked file again is no error");
+            context.WriteFile("hd-pictures/replacements/0/1.png", Encoding.UTF8.GetBytes("rewritten"));
+        });
+        var free = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(root))!).AvailableFreeSpace;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var result = await run.Service.DownloadAndInstallAsync(run.Release, new SyncProgress<UpdateProgress>(progress.Add));
+        if (many > 300) Console.WriteLine($"Carried {many:N0} files in {clock.Elapsed.TotalSeconds:0.0} s; free space went down by {(free - new DriveInfo(Path.GetPathRoot(Path.GetFullPath(root))!).AvailableFreeSpace) / 1048576.0:0.0} MB of {many * 4096 / 1048576.0:0} MB.");
+        var (old, next) = (env.Install, result.NewDirectory);
+        Check(links == many + 1, $"every file of the named folder is linked, none copied ({links} of {many + 1})");
+        Check(Directory.GetFiles(Path.Combine(next, "hd-pictures", "replacements"), "*", SearchOption.AllDirectories).Length == many && result.Carried.Count == result.Carried.Distinct().Count(), "every file is in the new version, listed once");
+        Check(new FileInfo(Path.Combine(old, "hd-pictures", "replacements", "0", "1.png")).Length == 4096 && File.ReadAllText(Path.Combine(next, "hd-pictures", "replacements", "0", "1.png")) == "rewritten",
+            "a file the game writes during the update does not change the old version's");
+        var carrying = progress.Where(value => value.Phase == "Carrying your files").ToList();
+        Check(carrying[^1].Done == carrying[^1].Total && carrying[^1].Total >= many && carrying.Zip(carrying.Skip(1)).All(pair => pair.Second.Done >= pair.First.Done), "carrying reports how many of how many");
+        Check((File.GetAttributes(Path.Combine(next, "hd-pictures", "locked.txt")) & FileAttributes.ReadOnly) != 0, "a read-only file follows too");
+        Unlock(old);
+        Check((File.GetAttributes(Path.Combine(next, "hd-pictures", "locked.txt")) & FileAttributes.ReadOnly) != 0, "a read-only file is a copy: its mark is not shared");
+        Check(Shared(old, next, "hd-pictures/set.txt"), "a file in a named folder is linked");
+        Check(!Shared(old, next, "hd-pictures-old/x.txt") && !Shared(old, next, "portable.ini"), "files outside the named folder are copied, also in a folder whose name only starts the same");
+        Directory.Delete(old, true);
+        Check(File.ReadAllText(Path.Combine(next, "hd-pictures", "set.txt")) == "original!" && File.ReadAllBytes(Path.Combine(next, "hd-pictures", "replacements", "0", "2.png")).Length == 4096, "with the old version deleted, the new one still has its files");
+        Unlock(next);
+
+        // A disk that cannot link: copied, as before.
+        var plain = Pictures("linked-copy", 3);
+        var asked = 0;
+        var copyRun = Install(plain, zip, digest: Sha(zip), linkedFolders: new[] { "hd-pictures" }, link: (_, _) => { asked++; return false; });
+        var copied = await copyRun.Service.DownloadAndInstallAsync(copyRun.Release);
+        Check(asked == 4 && File.ReadAllText(Path.Combine(copied.NewDirectory, "hd-pictures", "set.txt")) == "original" && !Shared(plain.Install, copied.NewDirectory, "hd-pictures/set.txt"), "where the disk cannot link, files are copied");
+        Unlock(plain.Install); Unlock(copied.NewDirectory);
+
+        // Cancelled half-way, and failed: the old version keeps its files and their marks.
+        var stopped = Pictures("linked-cancel", 50);
+        var before = Snapshot(stopped.Install);
+        using var cancellation = new CancellationTokenSource();
+        var cancelRun = Install(stopped, zip, digest: Sha(zip), linkedFolders: new[] { "hd-pictures" }, step: name => { if (name.EndsWith("/20.png", StringComparison.Ordinal)) cancellation.Cancel(); });
+        try { await cancelRun.Service.DownloadAndInstallAsync(cancelRun.Release, cancel: cancellation.Token); throw new Exception("FAIL: cancel while carrying"); }
+        catch (OperationCanceledException) { checks++; }
+        Check(!Directory.Exists(Path.Combine(stopped.Games, "v1.2.0")) && SameTree(before, Snapshot(stopped.Install)), "cancelling while files are carried removes only the new folder");
+        var failing = Install(stopped, zip, digest: Sha(zip), linkedFolders: new[] { "hd-pictures" }, migrate: _ => throw new InvalidOperationException("Synthetic"));
+        await Refused(() => failing.Service.DownloadAndInstallAsync(failing.Release), "failure after linking reported", "left exactly as it was");
+        Check(SameTree(before, Snapshot(stopped.Install)) && (File.GetAttributes(Path.Combine(stopped.Install, "hd-pictures", "locked.txt")) & FileAttributes.ReadOnly) != 0, "a rollback leaves the old files and their read-only mark");
+        Unlock(stopped.Install);
+
+        try { Install(stopped, zip, digest: Sha(zip), linkedFolders: new[] { "../elsewhere" }); throw new Exception("FAIL: folder outside the install"); }
+        catch (ArgumentException) { checks++; }
+    }
+
     // ---------- rollback ----------
 
     private static async Task RollbackOnFailure(string root)
@@ -457,7 +543,8 @@ internal static class UpdaterTests
 
     private static Run Install(Env env, string zip, string? digest, string? sidecar = null, Uri? assetUrl = null, Uri? redirectTo = null,
         long? maxBytes = null, long? declaredSize = null, string current = "1.0.0", Action<string>? step = null,
-        Action<UpdateMigrationContext>? migrate = null, IReadOnlyList<string>? shortcutDirectories = null, string version = "1.2.0", bool carryPlayerFiles = true)
+        Action<UpdateMigrationContext>? migrate = null, IReadOnlyList<string>? shortcutDirectories = null, string version = "1.2.0", bool carryPlayerFiles = true,
+        IReadOnlyList<string>? linkedFolders = null, Func<string, string, bool>? link = null)
     {
         var source = new UpdateSource("owner", "repo", new Dictionary<string, string> { [Platform] = "game-{version}-windows-x64.zip" }, "Game.exe")
         { MaxDownloadBytes = maxBytes ?? (64L << 20) };
@@ -471,8 +558,8 @@ internal static class UpdaterTests
         if (redirectTo is not null) handler.Redirect(url, redirectTo, File.ReadAllBytes(zip));
         else handler.Add(url, File.ReadAllBytes(zip));
         if (sidecar is not null) handler.Add(sidecarUrl, sidecar);
-        var game = new FakeGame(env.Install, env.UserDataUpdates, current, source) { Migrate = migrate, CarryPlayerFiles = carryPlayerFiles };
-        var service = new UpdateService(game, handler, Platform) { InstallOptions = new() { Step = step, ShortcutDirectories = shortcutDirectories ?? Array.Empty<string>() } };
+        var game = new FakeGame(env.Install, env.UserDataUpdates, current, source) { Migrate = migrate, CarryPlayerFiles = carryPlayerFiles, LinkedFolders = linkedFolders ?? Array.Empty<string>() };
+        var service = new UpdateService(game, handler, Platform) { InstallOptions = new() { Step = step, Link = link, ShortcutDirectories = shortcutDirectories ?? Array.Empty<string>() } };
         var release = UpdateFeed.PickLatest(handler.Text(source.FeedUri), source, Platform) ?? throw new Exception("FAIL: fixture release");
         return new(service, release, handler, game);
     }
@@ -481,6 +568,7 @@ internal static class UpdaterTests
     {
         public Action<UpdateMigrationContext>? Migrate { get; init; }
         public bool CarryPlayerFiles { get; init; } = true;
+        public IReadOnlyList<string> LinkedFolders { get; init; } = Array.Empty<string>();
         public UpdateSource UpdateSource => source;
         public string UpdateDataDirectory => data;
         public string? CurrentVersion => version;

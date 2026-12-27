@@ -71,6 +71,7 @@
     "Checking for a newer version…": "Procurando uma versão mais nova…",
     "Read what's new, then choose Download and install.": "Leia as novidades e escolha Baixar e instalar.",
     "Downloading · {0:0.0} of {1:0.0} MB": "Baixando · {0:0.0} de {1:0.0} MB",
+    "Carrying your files · {0:N0} of {1:N0}": "Levando seus arquivos · {0:N0} de {1:N0}",
     "Installed and verified {0} in {1}. {2}": "{0} instalada e verificada em {1}. {2}",
     "Version {0} will not be announced at start-up. A later version will be.": "A versão {0} não será mais anunciada ao abrir. Uma versão posterior será.",
     "Could not start the new version: {0} Start it from {1}.": "Não foi possível abrir a nova versão: {0} Abra-a em {1}.",
