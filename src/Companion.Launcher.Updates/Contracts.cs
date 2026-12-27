@@ -39,6 +39,14 @@ public interface IUpdatableGame
     /// throwaway files in its install folder can turn it off and carry by name instead.
     /// </summary>
     bool CarryPlayerFiles => true;
+
+    /// <summary>
+    /// Folders in the install whose carried files may be hard-linked instead of copied (0.26.0), for example
+    /// <c>["hd-pictures"]</c>: tens of thousands of files then follow an update in seconds and take no extra space. Where
+    /// the disk cannot link, they are copied. Both versions then share each file, so name only folders whose files the
+    /// game never changes in place: it may delete them, or write a new file and move it over the old one.
+    /// </summary>
+    IReadOnlyList<string> LinkedFolders => Array.Empty<string>();
 }
 
 /// <summary>A GitHub repository whose releases carry one zip per platform.</summary>

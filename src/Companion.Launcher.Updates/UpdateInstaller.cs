@@ -8,15 +8,24 @@ namespace Companion.Launcher.Updates;
 public sealed class UpdateMigrationContext
 {
     private readonly HashSet<string> package;
+    private static readonly StringComparer Names = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
     private readonly List<string> carried = new();
+    private readonly HashSet<string> carriedNames = new(Names);
+    private readonly HashSet<string> linked = new(Names);   // one file with a name in both installs: never write into it
     private readonly Action<string>? step;
+
+    /// <summary>Folders ('/'-separated) whose files may be hard-linked (<see cref="IUpdatableGame.LinkedFolders"/>).</summary>
+    internal IReadOnlyList<string> LinkedFolders { get; init; } = Array.Empty<string>();
+    internal Func<string, string, bool> Link { get; init; } = HardLinks.TryCreate;
+    internal Action<long, long>? Progress { get; init; }
+    internal CancellationToken Cancel { get; init; }
 
     internal UpdateMigrationContext(string previous, string next, SemanticVersion? previousVersion, SemanticVersion version,
         string userData, IReadOnlyList<string> packageFiles, Action<string>? step)
     {
         PreviousInstall = previous; NewInstall = next; PreviousVersion = previousVersion; NewVersion = version;
         UserDataDirectory = userData; PackageFiles = packageFiles; this.step = step;
-        package = new HashSet<string>(packageFiles, OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        package = new HashSet<string>(packageFiles, Names);
     }
 
     public string PreviousInstall { get; }
@@ -30,12 +39,14 @@ public sealed class UpdateMigrationContext
     public IReadOnlyList<string> Carried => carried;
 
     /// <summary>
-    /// Copies one file from the old install into the new one. A file the new package ships is kept unless
+    /// Copies one file from the old install into the new one, or hard-links it in a folder the game named in
+    /// <see cref="IUpdatableGame.LinkedFolders"/>. A file the new package ships is kept unless
     /// <paramref name="replacePackaged"/> is true. Returns false when the source does not exist or was kept.
     /// The old install is never modified, so a rollback only has to remove the new folder.
     /// </summary>
     public bool CarryFile(string relative, bool replacePackaged = false)
     {
+        Cancel.ThrowIfCancellationRequested();
         relative = UpdatePaths.NormaliseRelative(relative, nameof(relative));
         var source = UpdatePaths.Combine(PreviousInstall, relative);
         var destination = UpdatePaths.Combine(NewInstall, relative);
@@ -44,10 +55,22 @@ public sealed class UpdateMigrationContext
         if (package.Contains(relative) && !replacePackaged) return false;
         step?.Invoke("carry:" + relative);
         Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+        if (linked.Contains(relative)) return true;   // already the same file
+        if (MayLink(relative, info))
+        {
+            File.Delete(destination);
+            if (Link(destination, source)) { linked.Add(relative); Note(relative); return true; }
+        }
         File.Copy(source, destination, overwrite: true);   // the new folder holds only the package and what was carried
-        if (!carried.Contains(relative, StringComparer.OrdinalIgnoreCase)) carried.Add(relative);
+        Note(relative);
         return true;
     }
+
+    // Both names share the read-only mark, and a rollback clears it to delete the new name: such a file is copied.
+    private bool MayLink(string relative, FileInfo file) => (file.Attributes & FileAttributes.ReadOnly) == 0
+        && LinkedFolders.Any(folder => relative.Length > folder.Length && relative[folder.Length] == '/' && Names.Equals(relative[..folder.Length], folder));
+
+    private void Note(string relative) { if (carriedNames.Add(relative)) carried.Add(relative); }
 
     /// <summary>
     /// Carries every file of the old install that its package did not ship: the player's own files and folders (a
@@ -59,9 +82,10 @@ public sealed class UpdateMigrationContext
     public int CarryPlayerFiles()
     {
         var shipped = ReadPackageList(PreviousInstall);
-        var count = 0;
+        var files = new List<string>();
         void Visit(DirectoryInfo directory, string path)
         {
+            Cancel.ThrowIfCancellationRequested();
             foreach (var entry in directory.EnumerateFileSystemInfos())
             {
                 if ((entry.Attributes & FileAttributes.ReparsePoint) != 0) continue;
@@ -70,10 +94,19 @@ public sealed class UpdateMigrationContext
                 if (path.Length == 0 && (entry.Name.StartsWith(".companion-", StringComparison.OrdinalIgnoreCase) || entry.Name == UpdateInstaller.PointerName)) continue;
                 if (package.Contains(child)) continue;
                 if (shipped is not null ? shipped.Contains(child) : LooksLikeProgramFile(entry.Name)) continue;
-                if (CarryFile(child)) count++;
+                files.Add(child);
             }
         }
         Visit(new DirectoryInfo(PreviousInstall), "");
+        var count = 0;
+        var shown = System.Diagnostics.Stopwatch.StartNew();
+        for (var index = 0; index < files.Count; index++)
+        {
+            if (CarryFile(files[index])) count++;
+            if (shown.ElapsedMilliseconds < 100 && index + 1 < files.Count) continue;   // ten reports a second are enough
+            Progress?.Invoke(index + 1, files.Count);
+            shown.Restart();
+        }
         return count;
     }
 
@@ -121,8 +154,9 @@ public sealed class UpdateMigrationContext
         var destination = UpdatePaths.Combine(NewInstall, relative);
         step?.Invoke("write:" + relative);
         Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+        if (linked.Remove(relative)) File.Delete(destination);   // written in place, it would change the old install too
         File.WriteAllBytes(destination, contents);
-        if (!carried.Contains(relative)) carried.Add(relative);
+        Note(relative);
     }
 }
 
@@ -133,6 +167,8 @@ public sealed class UpdateInstallOptions
     public IReadOnlyList<string>? ShortcutDirectories { get; init; }
     /// <summary>Test hook called before each install step ("unpack", "switch-folder", "carry:&lt;path&gt;", "marker", "pointer", "switched"); throwing simulates a failure there.</summary>
     public Action<string>? Step { get; init; }
+    /// <summary>Tests: makes a hard link (new name, existing file), or says that the disk cannot.</summary>
+    internal Func<string, string, bool>? Link { get; init; }
 }
 
 /// <summary>Side-by-side installation with rollback.</summary>
@@ -151,6 +187,9 @@ public static class UpdateInstaller
     internal sealed record PackageManifest(string Version, List<string> Files);
     internal sealed record Marker(string From, string FromVersion, string Version);
     internal sealed record Pointer(string Version, string Directory, string Launcher);
+
+    internal static IReadOnlyList<string> LinkedFolders(IUpdatableGame game) =>
+        game.LinkedFolders.Select(folder => UpdatePaths.NormaliseRelative(folder?.TrimEnd('/', '\\'), nameof(game.LinkedFolders))).ToList();
 
     /// <summary>Why this launcher cannot update itself, or null when it can.</summary>
     public static string? CannotSelfUpdateReason(IUpdatableGame game, string? platform)
@@ -256,6 +295,8 @@ public static class UpdateInstaller
         if (!UpdatePaths.IsInside(workDirectory, parent)) throw new UpdateException("Internal error: the update work folder must sit beside the install.");
         if (UpdatePaths.IsInside(game.UpdateDataDirectory, oldDir)) throw new UpdateException(Tr("Updates need a user data folder outside the install."));
 
+        var linkedFolders = LinkedFolders(game);
+
         progress?.Report(new(/*tr*/ "Unpacking", 0, 1));
         options.Step?.Invoke("unpack");
         var (staged, files) = ExtractVerified(verifiedZip, Path.Combine(workDirectory, "extract"), source.LauncherPath, source.MaxDownloadBytes);
@@ -273,7 +314,11 @@ public static class UpdateInstaller
             Directory.Move(staged, target);   // same volume: the whole folder appears at once
             created = true;
             progress?.Report(new(/*tr*/ "Carrying your files", 0, 1));
-            context = new UpdateMigrationContext(oldDir, target, previousVersion, release.Version, Path.GetFullPath(game.UpdateDataDirectory), files, options.Step);
+            context = new UpdateMigrationContext(oldDir, target, previousVersion, release.Version, Path.GetFullPath(game.UpdateDataDirectory), files, options.Step)
+            {
+                LinkedFolders = linkedFolders, Link = options.Link ?? HardLinks.TryCreate, Cancel = cancel,
+                Progress = (done, total) => progress?.Report(new("Carrying your files", done, total)),
+            };
             if (game.CarryPlayerFiles) context.CarryPlayerFiles();
             game.MigrateInstall(context);
             cancel.ThrowIfCancellationRequested();
@@ -376,7 +421,11 @@ public static class UpdateInstaller
             {
                 if ((sub.Attributes & FileAttributes.ReparsePoint) != 0) sub.Delete(false); else DeleteTree(sub.FullName);
             }
-            else { entry.Attributes &= ~FileAttributes.ReadOnly; entry.Delete(); }
+            else
+            {
+                if ((entry.Attributes & FileAttributes.ReadOnly) != 0) entry.Attributes &= ~FileAttributes.ReadOnly;
+                entry.Delete();
+            }
         }
         root.Delete(false);
     }

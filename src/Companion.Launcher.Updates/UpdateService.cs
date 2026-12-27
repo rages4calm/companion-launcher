@@ -53,6 +53,7 @@ public sealed class UpdateService : IDisposable
     {
         Game = game ?? throw new ArgumentNullException(nameof(game));
         Source = game.UpdateSource ?? throw new ArgumentException("The game did not declare an update source.", nameof(game));
+        UpdateInstaller.LinkedFolders(game);   // a bad name shows when the launcher is first started, not at a player's update
         Platform = platform;
         CurrentVersion = SemanticVersion.TryParse(game.CurrentVersion, out var version) ? version : null;
         client = new UpdateClient(Source, handler);

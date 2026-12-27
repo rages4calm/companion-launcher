@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.26.0
+
+(0.27 is the PlayStation line.)
+- **An update no longer copies large folders the game names** (`IUpdatableGame.LinkedFolders`). Their files are hard-linked
+  into the new version: seconds instead of minutes, and no extra space. Copied as before where the disk cannot link.
+- Carrying many files no longer slows down with every file carried.
+- **"Carrying your files" shows how many of how many**, and Cancel works during it.
+
 ## 0.24.1
 
 - **Fixed: the Windows launcher flickered at every page change.** Each page was built on view, piece by piece. The old page
