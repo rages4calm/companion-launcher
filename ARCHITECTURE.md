@@ -3,7 +3,7 @@
 ```
 Each game's small adapter + branding + optional capabilities
                               |
-      Companion.Launcher.Windows / .Avalonia 0.26.0 (declared pages)
+      Companion.Launcher.Windows / .Avalonia 0.28.0 (declared pages)
                               |
    Core (contracts, drafts, INI/JSON, ROM identity, save backups, processes)
    Input (controller model, identification, diagrams, profiles, runtime export)
@@ -74,6 +74,8 @@ The updater reads the GitHub releases API, picks the highest semver release with
 platform's zip, and downloads only over HTTPS from GitHub hosts (re-checked after redirects).
 The zip must match the asset's `digest` or a `.sha256` sidecar (both must agree when both exist).
 
+On Android the check is the same, but the player's browser downloads the .apk and Android installs it over the app.
+
 Installation is side by side: the verified zip is unpacked in a work folder beside the install,
 checked (no absolute/`..` paths, no duplicates, bounded size, launcher present), renamed into
 place under a name that follows the current folder's (`v1.4.0` → `v1.5.0`, `My Game` → `My Game v1.5.0`).
@@ -88,7 +90,7 @@ it. The new version's first start consumes the marker and reports the result. Pr
 
 ## Versions
 
-Shared packages are pinned to 0.26.0. Consumers include exact-version
+Shared packages are pinned to 0.28.0. Consumers include exact-version
 NuGet references and a restore lock file. Fixes are implemented here, tested with consumers,
 packed as a new version and deliberately adopted. Do not silently overwrite an installed
 game's launcher merely because a shared package changed.

@@ -709,9 +709,47 @@ internal static class Program
         Check(File.ReadAllText(Path.Combine(install, "probe-launcher")) == "old launcher" && Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(save))) == saveHash, "previous version and player data untouched");
         using (var image = window.CaptureRenderedFrame()!) image.Save(Path.Combine(output, "desktop-updates.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
         window.Close();
+        PhoneUpdates();
         var plain = new CompanionView(new LauncherController(new ProbeAdapter(Path.Combine(root, "plain"))), new DesktopLaunchService());
         Check(!plain.PageIds.Contains("updates") && plain.Updates is null, "a game that does not opt in sees no Updates page");
         return count;
+
+        // 0.28.0: the same page as an Android phone gets it. The platform is passed in; no phone is involved.
+        void PhoneUpdates()
+        {
+            var phoneFeed = Path.Combine(root, "phone.json");
+            File.WriteAllText(phoneFeed, JsonSerializer.Serialize(new[] { new Dictionary<string, object> {
+                ["tag_name"] = "v1.1.0", ["name"] = "Probe 1.1.0", ["body"] = "Synthetic phone notes", ["html_url"] = "https://github.com/owner/probe/releases/tag/v1.1.0",
+                ["assets"] = new[] { new Dictionary<string, object> { ["name"] = "probe-1.1.0-android-arm64.apk", ["size"] = 1, ["browser_download_url"] = "https://github.com/owner/probe/releases/download/v1.1.0/probe-1.1.0-android-arm64.apk" } } } }));
+            foreach (var declared in new[] { true, false })
+            {
+                var phoneSource = new UpdateSource("owner", "probe", declared ? new Dictionary<string, string> { ["android-arm64"] = "probe-{version}-android-arm64.apk" }
+                    : new Dictionary<string, string> { ["windows-x64"] = "probe-{version}-windows-x64.zip" }, "probe-launcher") { FeedOverride = new Uri(phoneFeed) };
+                var data = Path.Combine(root, "phone-" + declared);
+                using var phone = new UpdateService(new UpdatableProbe(Path.Combine(data, "settings"), phoneSource, data, install), null, "android-arm64");
+                var opened = new List<Uri>();
+                view = new CompanionView(new LauncherController((UpdatableProbe)phone.Game), new DesktopLaunchService(), phone) { OpenWebPage = opened.Add };
+                window = new Window { Width = 412, Height = 1100, Content = view };
+                window.Show(); Pump();
+                bool Says(string words) => window.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text?.Contains(words, StringComparison.Ordinal) == true);
+                if (declared) Until(() => Says("Version 1.1.0 is available"));
+                view.Navigate("updates"); Pump();
+                if (!declared) { Click("update-check"); Until(() => Has("update-page")); }
+                Check(!Has("update-install") && !Says("beside this folder") && Says("installs it over this app"), "a phone is not told about version folders");
+                if (declared)
+                {
+                    Check(Control<TextBlock>("update-notes").Text == "Synthetic phone notes", "release notes shown on the phone");
+                    Click("update-download");
+                    Check(opened.Single().AbsolutePath.EndsWith("/probe-1.1.0-android-arm64.apk", StringComparison.Ordinal), "the browser downloads the .apk");
+                    using var image = window.CaptureRenderedFrame()!;
+                    image.Save(Path.Combine(output, "android-updates.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+                }
+                else Check(!Has("update-download") && Says("does not know which download is for Android") && !Says("No release for this computer"), "a game without an .apk name says where new versions are");
+                Click("update-page");
+                Check(opened[^1].AbsoluteUri == "https://github.com/owner/probe/releases" + (declared ? "/tag/v1.1.0" : ""), "the release page opens in the browser");
+                window.Close();
+            }
+        }
     }
 
     /// <summary>

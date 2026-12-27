@@ -8,7 +8,7 @@ import json
 import re
 from pathlib import Path
 
-VERSION = "0.26.0"
+VERSION = "0.28.0"
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -271,7 +271,7 @@ RecompLauncher, never the built-in updater.
     if platform != "windows":
         package_refs = '\n'.join(f'    <PackageReference Include="{name}" Version="[{VERSION}]" />' for name in required)
         external = "Avalonia.Android" if platform == "android" else "Avalonia.Desktop"
-        android_properties = f'<SupportedOSPlatformVersion>26.0</SupportedOSPlatformVersion><ApplicationId>org.companion.game_{re.sub("[^a-z0-9]", "_", game_id)}</ApplicationId><ApplicationTitle>{html.escape(title)}</ApplicationTitle><AndroidPackageFormats>apk</AndroidPackageFormats><PublishTrimmed>false</PublishTrimmed><RunAOTCompilation>false</RunAOTCompilation><AndroidEnableMarshalMethods>false</AndroidEnableMarshalMethods><RuntimeIdentifier Condition="\'$(RuntimeIdentifier)\'==\'\'">android-arm64</RuntimeIdentifier>' if platform == "android" else ""
+        android_properties = f'<SupportedOSPlatformVersion>26.0</SupportedOSPlatformVersion><ApplicationId>org.companion.game_{re.sub("[^a-z0-9]", "_", game_id)}</ApplicationId><ApplicationTitle>{html.escape(title)}</ApplicationTitle><Version>0.1.0</Version><ApplicationDisplayVersion>$(Version)</ApplicationDisplayVersion><ApplicationVersion>1</ApplicationVersion><AndroidPackageFormats>apk</AndroidPackageFormats><PublishTrimmed>false</PublishTrimmed><RunAOTCompilation>false</RunAOTCompilation><AndroidEnableMarshalMethods>false</AndroidEnableMarshalMethods><RuntimeIdentifier Condition="\'$(RuntimeIdentifier)\'==\'\'">android-arm64</RuntimeIdentifier>' if platform == "android" else ""
         files["Game.Companion.csproj"] = f'''<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>{"Exe" if platform == "android" else "WinExe"}</OutputType><TargetFramework>{"net10.0-android" if platform == "android" else "net8.0"}</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><RestorePackagesWithLockFile>true</RestorePackagesWithLockFile><AssemblyName>{game_id}.Companion</AssemblyName>{android_properties}</PropertyGroup>
   <ItemGroup>
@@ -368,7 +368,7 @@ public sealed class GameActivity : Activity
 }
 '''
             files["Resources/values/styles.xml"] = '<?xml version="1.0" encoding="utf-8"?><resources><style name="CompanionTheme" parent="Theme.AppCompat.NoActionBar" /></resources>\n'
-            files["Properties/AndroidManifest.xml"] = '<?xml version="1.0" encoding="utf-8"?><manifest xmlns:android="http://schemas.android.com/apk/res/android"><application android:allowBackup="false" /></manifest>\n'
+            files["Properties/AndroidManifest.xml"] = '<?xml version="1.0" encoding="utf-8"?><manifest xmlns:android="http://schemas.android.com/apk/res/android"><uses-permission android:name="android.permission.INTERNET" /><application android:allowBackup="false" /></manifest>\n'
             files["README.md"] += '\nRequires .NET 10 Android workload, Android SDK and JDK 21. Build with `dotnet build -c Release`. Readiness stays disabled until you integrate the native Android engine/activity and validated game assets. Paths are app-private; use an Android document picker for user ROM imports rather than requesting broad storage access.\n'
     if platform != "windows":
         files["README.md"] = f"""# {title} Companion

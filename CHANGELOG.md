@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.28.0
+
+(0.29 is the PlayStation line.)
+- **Fixed: on Android no update was ever found.** The updater stopped before asking, for every game, and then said that no
+  release for this computer had been published. (Reported by a player of the Breath of Fire III port.)
+  A game names its .apk (`["android-arm64"] = "my-game-{version}-android-arm64.apk"`, or `android-x64`). The check, the
+  notice at start and the release notes then work as elsewhere, with **Download in the browser** and **Open the release page**
+  in place of "Download and install", so the app needs no permission to install others.
+- A game that names no .apk now says so on Android, and links its release page.
+- **The installed version is known on Android.** .NET has no entry assembly there, so every release would have looked new.
+  `AndroidActivityLaunchService` reads it from the app itself (`UpdateEnvironment.InstalledVersion`).
+- The Android starter asks for internet access and carries a version.
+
 ## 0.26.0
 
 (0.27 is the PlayStation line.)

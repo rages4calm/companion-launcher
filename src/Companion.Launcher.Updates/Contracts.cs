@@ -19,7 +19,8 @@ public interface IUpdatableGame
     /// </summary>
     string UpdateDataDirectory { get; }
 
-    /// <summary>The running launcher's version. Defaults to the entry assembly's informational version.</summary>
+    /// <summary>The running launcher's version. Defaults to the installed app's version on Android
+    /// (<see cref="UpdateEnvironment.InstalledVersion"/>), else the entry assembly's informational version.</summary>
     string? CurrentVersion => UpdateEnvironment.EntryAssemblyVersion();
 
     /// <summary>The folder of the running install. Defaults to the application's base directory.</summary>
@@ -60,7 +61,8 @@ public sealed class UpdateSource
     /// <param name="repository">GitHub repository name.</param>
     /// <param name="assetPatterns">
     /// Platform ID (see <see cref="UpdatePlatform"/>, e.g. <c>windows-x64</c>) to zip asset name containing
-    /// <c>{version}</c>, e.g. <c>my-game-{version}-windows-x64.zip</c>.
+    /// <c>{version}</c>, e.g. <c>my-game-{version}-windows-x64.zip</c>. Android names an .apk (0.28.0), e.g.
+    /// <c>["android-arm64"] = "my-game-{version}-android-arm64.apk"</c>.
     /// </param>
     /// <param name="launcherPath">The launcher executable's path inside an unpacked release, e.g. <c>MyGame.Companion.exe</c>.</param>
     public UpdateSource(string owner, string repository, IReadOnlyDictionary<string, string> assetPatterns, string launcherPath)
@@ -71,9 +73,10 @@ public sealed class UpdateSource
         foreach (var (platform, pattern) in assetPatterns)
         {
             if (!UpdatePlatform.IsValid(platform)) throw new ArgumentException("Unknown platform ID: " + platform, nameof(assetPatterns));
-            if (pattern is null || !pattern.Contains(VersionPlaceholder, StringComparison.Ordinal) || !pattern.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
+            var extension = UpdatePlatform.IsAndroid(platform) ? ".apk" : ".zip";
+            if (pattern is null || !pattern.Contains(VersionPlaceholder, StringComparison.Ordinal) || !pattern.EndsWith(extension, StringComparison.OrdinalIgnoreCase)
                 || pattern.IndexOfAny(new[] { '/', '\\', ':', '\0' }) >= 0 || pattern.Length > 200)
-                throw new ArgumentException($"Asset pattern for {platform} must be a .zip file name containing {VersionPlaceholder}.", nameof(assetPatterns));
+                throw new ArgumentException($"Asset pattern for {platform} must be a {extension} file name containing {VersionPlaceholder}.", nameof(assetPatterns));
         }
         Owner = owner!;
         Repository = repository!;
@@ -103,7 +106,10 @@ public sealed class UpdateSource
 
     public Uri FeedUri => FeedOverride ?? new Uri($"https://api.github.com/repos/{Owner}/{Repository}/releases?per_page=50");
 
-    /// <summary>The zip asset name for a platform and version, or null when the platform is not published.</summary>
+    /// <summary>The repository's release page, for the player's browser.</summary>
+    public Uri ReleasesPage => new($"https://github.com/{Owner}/{Repository}/releases");
+
+    /// <summary>The asset name for a platform and version, or null when the platform is not published.</summary>
     public string? AssetNameFor(string platform, SemanticVersion version) =>
         AssetPatterns.TryGetValue(platform, out var pattern) ? pattern.Replace(VersionPlaceholder, version.ToString(), StringComparison.Ordinal) : null;
 }
@@ -113,26 +119,31 @@ public static class UpdatePlatform
 {
     public static readonly IReadOnlyList<string> Known = new[]
     {
-        "windows-x64", "windows-arm64", "windows-x86", "linux-x64", "linux-arm64", "macos-x64", "macos-arm64"
+        "windows-x64", "windows-arm64", "windows-x86", "linux-x64", "linux-arm64", "macos-x64", "macos-arm64",
+        "android-arm64", "android-x64"
     };
+
+    /// <summary>Android (0.28.0): the updater checks and announces, and the player's browser downloads the .apk.</summary>
+    public static bool IsAndroid(string? platform) => platform?.StartsWith("android-", StringComparison.Ordinal) == true;
 
     public static bool IsValid(string? platform) => platform is not null && Known.Contains(platform, StringComparer.Ordinal);
 
-    /// <summary>The running platform, or null where zip self-update does not apply (Android, unknown OS).</summary>
+    /// <summary>The running platform, or null on an unknown one.</summary>
     public static string? Current
     {
         get
         {
             var os = OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos"
-                : OperatingSystem.IsLinux() && !OperatingSystem.IsAndroid() ? "linux" : null;
-            var arch = RuntimeInformation.OSArchitecture switch
+                : OperatingSystem.IsAndroid() ? "android" : OperatingSystem.IsLinux() ? "linux" : null;
+            // On Android the app's own kind counts: it is what the next .apk has to match.
+            var arch = (os == "android" ? RuntimeInformation.ProcessArchitecture : RuntimeInformation.OSArchitecture) switch
             {
                 Architecture.X64 => "x64",
                 Architecture.Arm64 => "arm64",
                 Architecture.X86 => "x86",
                 _ => null
             };
-            return os is null || arch is null ? null : os + "-" + arch;
+            return os is null || arch is null || !IsValid(os + "-" + arch) ? null : os + "-" + arch;
         }
     }
 }
@@ -141,8 +152,14 @@ public static class UpdateEnvironment
 {
     public static string ApplicationDirectory => Path.GetFullPath(AppContext.BaseDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 
+    /// <summary>
+    /// The version of the installed app, where the system knows it. <c>AndroidActivityLaunchService</c> sets it from the
+    /// package's version name, because .NET has no entry assembly on Android. Null on desktop.
+    /// </summary>
+    public static string? InstalledVersion { get; set; }
+
     public static string? EntryAssemblyVersion() =>
-        Assembly.GetEntryAssembly()?.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+        InstalledVersion ?? Assembly.GetEntryAssembly()?.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
         ?? Assembly.GetEntryAssembly()?.GetName().Version?.ToString(3);
 
     /// <summary>

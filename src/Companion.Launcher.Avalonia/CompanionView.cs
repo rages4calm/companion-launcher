@@ -531,8 +531,15 @@ public sealed partial class CompanionView : UserControl
         else
         {
             var newer = updateCheck?.IsNewer == true;
-            var reason = InstallBlockedReason();
-            if (newer)
+            var reason = service.OpensInBrowser ? null : InstallBlockedReason();
+            if (newer && service.OpensInBrowser)
+            {
+                var download = Button(Tr("Download in the browser"), "update-download", () => _ = OpenUpdateAsync(() => service.DownloadAddress(latest!),
+                    Tr("Opened the download in your browser. When it finishes, open the file to install it over this app.")));
+                download.Background = accent; download.Foreground = background;
+                actions.Children.Add(download);
+            }
+            else if (newer)
             {
                 var install = Button(Tr("Download and install"), "update-install", () => _ = InstallUpdateAsync());
                 install.Background = accent; install.Foreground = background; install.IsEnabled = reason is null;
@@ -540,6 +547,8 @@ public sealed partial class CompanionView : UserControl
             }
             actions.Children.Add(Button(updateCheck is null ? Tr("Check for updates") : Tr("Check again"), "update-check", () => _ = CheckUpdatesAsync()));
             if (newer && !skipped) actions.Children.Add(Button(Tr("Skip this version"), "update-skip", SkipUpdate));
+            if (service.OpensInBrowser && updateCheck?.PublishedReleases > 0)
+                actions.Children.Add(Button(Tr("Open the release page"), "update-page", () => _ = OpenUpdateAsync(() => service.ReleasePage(latest), Tr("Opened the release page in your browser."))));
             if (newer && reason is not null) page.Children.Add(Text(reason, 13, muted));
         }
         page.Children.Add(actions);
@@ -548,7 +557,16 @@ public sealed partial class CompanionView : UserControl
             try { service.SetCheckOnStart(on); Notify(on ? Tr("The launcher will check for updates when it starts.") : Tr("The launcher will not check for updates on its own.")); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Notify(TrF($"Could not save that choice: {error.Message}"), true); }
         }));
-        page.Children.Add(Text(Tr("Updates install beside this folder as a new version folder. Your settings and saves stay in your user data folder and are never deleted, and this version stays in place as a fallback. Downloads are refused unless they match their published SHA-256 checksum."), 13, muted));
+        page.Children.Add(Text(service.OpensInBrowser
+            ? Tr("Your browser downloads the new version, and Android installs it over this app. Do not remove this app first: your settings and saves stay only if the new version is installed over it.")
+            : Tr("Updates install beside this folder as a new version folder. Your settings and saves stay in your user data folder and are never deleted, and this version stays in place as a fallback. Downloads are refused unless they match their published SHA-256 checksum."), 13, muted));
+    }
+
+    /// <summary>Android: the browser downloads, Android installs. Nothing to wait for here.</summary>
+    async Task OpenUpdateAsync(Func<Uri> address, string opened)
+    {
+        try { if (await OpenPageAsync(address())) Notify(opened); }
+        catch (UpdateException error) { Notify(error.Message, true); }
     }
 
     async Task RunUpdateOperationAsync(Func<CancellationToken, Task> work)
@@ -579,7 +597,8 @@ public sealed partial class CompanionView : UserControl
     {
         if (updateDetail is not null) updateDetail.Text = Tr("Checking for a newer version…");
         updateCheck = await updates!.CheckAsync(token);
-        updateMessage = updateCheck.IsNewer ? Tr("Read what's new, then choose Download and install.") : UpdateSummary(updateCheck);
+        updateMessage = !updateCheck.IsNewer ? UpdateSummary(updateCheck)
+            : updates.OpensInBrowser ? Tr("Read what's new, then choose Download in the browser.") : Tr("Read what's new, then choose Download and install.");
     });
 
     async Task InstallUpdateAsync()

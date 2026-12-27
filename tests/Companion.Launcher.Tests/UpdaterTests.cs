@@ -42,6 +42,7 @@ internal static class UpdaterTests
         await SkipAndOptOut(root);
         await FileFeedOverride(root);
         await NoReleasesYet(root);
+        await AndroidOpensTheBrowser(root);
         return checks;
     }
 
@@ -446,7 +447,7 @@ internal static class UpdaterTests
         using var quiet = new UpdateService(new FakeGame(env.Install, Path.Combine(env.Root, "fresh-prefs"), "1.0.0", run.Game.UpdateSource), offline, Platform);
         Check(await quiet.QuietCheckAsync() is null, "offline start-up check is silent");
         using var android = new UpdateService(run.Game, new FakeHandler(), null);
-        Check(!android.PlatformPublished && android.CannotInstallReason is not null && (await android.CheckAsync()).Latest is null, "no zip self-update where no platform applies");
+        Check(!android.PlatformPublished && android.CannotInstallReason is not null && (await android.CheckAsync()).Latest is null, "no self-update on an unknown platform");
         var dev = new FakeGame(Path.Combine(env.Root, "bin-debug"), env.UserDataUpdates, "1.0.0", run.Game.UpdateSource);
         Directory.CreateDirectory(dev.InstallDirectory);
         using var devService = new UpdateService(dev, new FakeHandler(), Platform);
@@ -497,6 +498,49 @@ internal static class UpdaterTests
         var broken = new FakeHandler { Offline = true };
         using (var service = new UpdateService(new FakeGame(env.Install, env.UserDataUpdates, "1.0.0", source), broken, Platform))
             await Refused(() => service.CheckAsync(), "offline is still an error, not \"no releases\"");
+    }
+
+    /// <summary>0.28.0: Android checks and announces like the others; the browser downloads the .apk.</summary>
+    private static async Task AndroidOpensTheBrowser(string root)
+    {
+        const string Phone = "android-arm64";
+        var env = Scenario(root, "android");
+        var source = new UpdateSource("owner", "repo", new Dictionary<string, string> { [Platform] = "game-{version}-windows-x64.zip", [Phone] = "game-{version}-android-arm64.apk" }, "Game.exe");
+        foreach (var (platform, pattern) in new[] { (Phone, "game-{version}.zip"), (Platform, "game-{version}.apk") })
+            try { _ = new UpdateSource("owner", "repo", new Dictionary<string, string> { [platform] = pattern }, "Game.exe"); throw new Exception("FAIL: " + pattern + " for " + platform); } catch (ArgumentException) { checks++; }
+        var handler = new FakeHandler();
+        handler.Add(source.FeedUri, Feed(Release("v1.3.0", Asset("game-1.3.0-windows-x64.zip", new string('a', 64))),
+            Release("v1.2.0", Asset("game-1.2.0-android-arm64.apk", new string('b', 64)), Asset("game-1.2.0-android-arm64.apk.sha256", null))));
+        using (var service = new UpdateService(new FakeGame(env.Install, env.UserDataUpdates, "1.0.0", source), handler, Phone))
+        {
+            var quiet = await service.QuietCheckAsync();
+            Check(service.OpensInBrowser && quiet?.Latest is { Version: { Minor: 2 } } && quiet.Latest.Notes.Contains("Fixes", StringComparison.Ordinal), "Android announces the newest release that has an .apk, with its notes");
+            Check(service.DownloadAddress(quiet!.Latest!).AbsoluteUri.EndsWith("/game-1.2.0-android-arm64.apk", StringComparison.Ordinal)
+                && service.ReleasePage(quiet.Latest).AbsoluteUri == "https://github.com/owner/repo/releases/tag/v1.2.0" && service.ReleasePage(null) == source.ReleasesPage, "the browser gets the .apk or the release page");
+            await Refused(() => service.DownloadAndInstallAsync(quiet.Latest!), "nothing is unpacked beside an Android app");
+            try { service.DownloadAddress(quiet.Latest! with { Package = quiet.Latest!.Package with { Url = new Uri("https://example.com/x.apk") } }); throw new Exception("FAIL: address elsewhere"); } catch (UpdateException) { checks++; }
+        }
+        using (var same = new UpdateService(new FakeGame(env.Install, env.UserDataUpdates, "1.2.0", source), handler, Phone))
+            Check(await same.QuietCheckAsync() is null && !(await same.CheckAsync()).IsNewer, "the version already installed is not offered again");
+        using (var unknown = new UpdateService(new FakeGame(env.Install, env.UserDataUpdates, "", source), handler, Phone))
+            Check(unknown.CurrentVersion is null && await unknown.QuietCheckAsync() is null, "an app that cannot tell its version announces nothing at start");
+        using (var shown = new UpdateService(new VersionedGame(env.Install, env.UserDataUpdates, source), handler, Phone))
+            Check(shown.CurrentVersion?.ToString() == "1.2.0", "the version the game shows stands in for a missing one");
+        try
+        {
+            UpdateEnvironment.InstalledVersion = "1.4.2";
+            Check(UpdateEnvironment.EntryAssemblyVersion() == "1.4.2", "the installed app's version is the default on Android");
+        }
+        finally { UpdateEnvironment.InstalledVersion = null; }
+    }
+
+    private sealed class VersionedGame(string install, string data, UpdateSource source) : IUpdatableGame, Companion.Launcher.Core.IGameVersion
+    {
+        public UpdateSource UpdateSource => source;
+        public string UpdateDataDirectory => data;
+        public string? CurrentVersion => null;
+        public string InstallDirectory => install;
+        public string DisplayVersion => "1.2.0";
     }
 
     private static async Task FileFeedOverride(string root)

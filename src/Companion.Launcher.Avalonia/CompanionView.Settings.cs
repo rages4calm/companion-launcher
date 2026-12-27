@@ -358,5 +358,7 @@ public sealed partial class CompanionView
         check.IsNewer ? TrF($"Version {check.Latest!.Version} is available")
         : check.Latest is not null ? TrF($"You have the latest version ({check.Current?.ToString() ?? LauncherVersion()}).")
         : check.PublishedReleases == 0 ? Tr("No releases published yet.")
-        : Tr("No release for this computer has been published yet.");
+        : updates?.OpensInBrowser != true ? Tr("No release for this computer has been published yet.")
+        : updates.PlatformPublished ? Tr("No Android version has been published yet.")
+        : Tr("This app does not know which download is for Android. New versions are on its release page.");
 }

@@ -48,14 +48,15 @@ public sealed class UpdateService : IDisposable
 
     /// <param name="game">The opted-in game adapter.</param>
     /// <param name="handler">Optional HTTP transport (tests pass a fake).</param>
-    /// <param name="platform">Platform ID to update, or null where zip self-update does not apply.</param>
+    /// <param name="platform">Platform ID to update, or null on an unknown platform.</param>
     public UpdateService(IUpdatableGame game, HttpMessageHandler? handler, string? platform)
     {
         Game = game ?? throw new ArgumentNullException(nameof(game));
         Source = game.UpdateSource ?? throw new ArgumentException("The game did not declare an update source.", nameof(game));
         UpdateInstaller.LinkedFolders(game);   // a bad name shows when the launcher is first started, not at a player's update
         Platform = platform;
-        CurrentVersion = SemanticVersion.TryParse(game.CurrentVersion, out var version) ? version : null;
+        CurrentVersion = SemanticVersion.TryParse(game.CurrentVersion, out var version)
+            || SemanticVersion.TryParse((game as Companion.Launcher.Core.IGameVersion)?.DisplayVersion, out version) ? version : null;
         client = new UpdateClient(Source, handler);
         Preferences = UpdatePreferences.Load(game.UpdateDataDirectory, Source.CheckOnStartByDefault);
     }
@@ -84,6 +85,23 @@ public sealed class UpdateService : IDisposable
     /// its Check button are always shown (0.9.0), answering "No releases published yet" before the first release.</summary>
     public bool PlatformPublished => Platform is not null && Source.AssetPatterns.ContainsKey(Platform);
 
+    /// <summary>
+    /// True on Android (0.28.0): the check and the notice work as elsewhere, but the player's browser downloads the .apk
+    /// (<see cref="DownloadAddress"/>) and Android installs it over this app, so the app needs no permission to install.
+    /// </summary>
+    public bool OpensInBrowser => UpdatePlatform.IsAndroid(Platform);
+
+    /// <summary>The package's address, for the browser. Refused unless it is on GitHub over HTTPS.</summary>
+    public Uri DownloadAddress(UpdateRelease release) { client.RequireAllowed(release.Package.Url); return release.Package.Url; }
+
+    /// <summary>The release's own page, or the list of releases.</summary>
+    public Uri ReleasePage(UpdateRelease? release)
+    {
+        if (release?.Page is not { } page) return Source.ReleasesPage;
+        client.RequireAllowed(page);
+        return page;
+    }
+
     /// <summary>Null when this install can update itself; otherwise the reason to show.</summary>
     public string? CannotInstallReason => ManagedByRecompLauncher
         ? "RecompLauncher manages this install. Update the game from RecompLauncher instead."
@@ -104,6 +122,8 @@ public sealed class UpdateService : IDisposable
     public async Task<UpdateCheck?> QuietCheckAsync(CancellationToken cancel = default)
     {
         if (!Preferences.CheckOnStart || !PlatformPublished || ManagedByRecompLauncher) return null;
+        // An app that does not know its own version would announce the one it already is at every start.
+        if (OpensInBrowser && CurrentVersion is null) return null;
         try
         {
             var check = await CheckAsync(cancel).ConfigureAwait(false);
@@ -135,7 +155,7 @@ public sealed class UpdateService : IDisposable
     }
 
     /// <summary>The first-start report of a freshly installed version, or null.</summary>
-    public UpdateFinish? FinishPending() => UpdateInstaller.FinishPending(Game.InstallDirectory);
+    public UpdateFinish? FinishPending() => OpensInBrowser ? null : UpdateInstaller.FinishPending(Game.InstallDirectory);
 
     /// <summary>Starts the newly installed launcher. The caller then closes the current one.</summary>
     public static Process? StartInstalledLauncher(UpdateInstallResult result) =>
