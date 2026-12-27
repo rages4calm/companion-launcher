@@ -325,6 +325,9 @@ public sealed partial class LauncherForm : Form
             if (entry.Value is RailButton link) link.Selected = entry.Key == selected;
         }
         if (navigationButtons.TryGetValue(selected, out var current)) ShowRailLink(current);
+        // Drawn before the page is built: a sidebar that scrolled would show a link twice until then.
+        navigation.Update();
+        foreach (var link in navigationButtons.Values) link.Update();
         try
         {
             if (key == "play") BuildPlayPage();
