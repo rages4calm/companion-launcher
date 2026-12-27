@@ -182,7 +182,8 @@ public sealed partial class LauncherForm : Form
         page.AutoScroll = true;
         page.Padding = Pad(32, 14, 28, 20);
         page.SizeChanged += (_, _) => ResizePage();
-        layout.Controls.Add(page, 1, 1);
+        pageHost.Controls.Add(page);
+        layout.Controls.Add(pageHost, 1, 1);
         backdrop = LoadBackdrop(controller.Definition.Theme, palette.Background);
         if (backdrop is not null)
         {
@@ -292,7 +293,9 @@ public sealed partial class LauncherForm : Form
         navigation.Controls.Add(button);
     }
 
-    private void ShowPage(string key)
+    private void ShowPage(string key) => HoldPage(() => BuildPage(key));
+
+    private void BuildPage(string key)
     {
         FlushPendingEdit();   // a typed value is saved before its box goes away
         if (key != currentPage) optionErrors.Clear();

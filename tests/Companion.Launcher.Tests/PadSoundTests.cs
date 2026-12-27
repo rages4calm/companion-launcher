@@ -133,6 +133,11 @@ static class PadSoundTests
         var footer = ControllerPrompts.Footer(device, canPlay: true, buttonsInUse: false, onFirstPage: false);
         Check(footer.Select(prompt => prompt.Action).SequenceEqual(new[] { "Select", "Back", "Pages", "Play" }) && footer[0].Colour == "#6CC04A", "the footer lists Select, Back, Pages, Play with Xbox colours");
         Check(ControllerPrompts.Footer(device, true, buttonsInUse: true, false).Single().Action == "Hold to leave", "the Controller page shows only how to leave");
+        Check(footer[2].Glyph == "LB RB" && footer[2].Keys.SequenceEqual(new[] { "LB", "RB" }) && footer[0].Round && !footer[2].Round, "Pages is two keys, Select one round key");
+        // 0.24.1: a label with a space ("Button 9") was split into two keys, or squeezed into a circle.
+        var plain = ControllerPrompts.Footer(new ControllerDeviceInfo("5", "Synthetic Joystick", 0x1209, 0x7000, "x", Sdl3ControllerBackend.RawJoystickType), true, false, false);
+        Check(plain[0].Glyph == "Button 0" && plain.Select(prompt => string.Join("|", prompt.Keys)).SequenceEqual(new[] { "0", "1", "9|10", "6" }), "a plain joystick's keys show their numbers, one key per button: " + string.Join(" ", plain.Select(prompt => string.Join("|", prompt.Keys))));
+        Check(!new ControllerPrompt(PhysicalControl.South, "Left thumb", "Select", PromptStyle.Generic).Round && new ControllerPrompt(PhysicalControl.South, "Left thumb", "Select", PromptStyle.Generic).Keys.Count == 1, "a long label is one wide key");
 
         // ---- RecompLauncher's environment.
         Func<string, string?> Env(params (string, string)[] values) => name => values.FirstOrDefault(pair => pair.Item1 == name).Item2;
