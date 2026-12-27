@@ -9,7 +9,7 @@ public static class UpdateFeed
     private static readonly Regex Hex64 = new("^[0-9a-fA-F]{64}$", RegexOptions.CultureInvariant);
 
     /// <summary>
-    /// The highest-precedence non-draft release that carries <paramref name="platform"/>'s zip.
+    /// The highest-precedence non-draft release that carries <paramref name="platform"/>'s package.
     /// Pre-releases (GitHub's flag or a version suffix) count only when the source opts in.
     /// Tags that are not semantic versions are ignored.
     /// </summary>

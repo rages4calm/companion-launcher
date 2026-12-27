@@ -424,6 +424,22 @@ gets the version added (`My Game Playtest` becomes `My Game Playtest v1.5.0`). S
 repointed on the player's Desktop and Start menu, the shared Desktop and Start menu where Windows allows it, and
 taskbar pins.
 
+**Android (0.28.0).** Name the .apk beside the zips:
+
+```csharp
+["android-arm64"] = "my-game-{version}-android-arm64.apk",   // or android-x64
+```
+
+The check, the start-up notice and the release notes are the same as on desktop. The player's browser downloads the .apk
+and Android installs it over the app, so `launcherPath`, `MigrateInstall` and `LinkedFolders` do not apply. Three things to get right:
+
+- The app needs `<uses-permission android:name="android.permission.INTERNET" />`.
+- The version compared is the installed app's `ApplicationDisplayVersion`, which must be the release's version, such as
+  `1.4.0`; `AndroidActivityLaunchService` reads it. `1.0` is not one. An app without a usable version announces nothing at start.
+- Android installs over the old app only when both are signed with the same key and `ApplicationVersion` has risen.
+
+The updater that runs is the installed version's: players get this from the release after the one that brings it.
+
 Shells construct `UpdateService` automatically. Tests or integrations can pass their own
 (`new LauncherForm(controller, service)` / `new CompanionView(controller, launches, service)`),
 for example with a fake `HttpMessageHandler` or `InstallOptions` for shortcut folders.
@@ -735,7 +751,7 @@ What they add on top of 0.2.0, and where it lands now:
 - **Settings.** Lagoon's native INI editor maps onto `IniDocument` plus `NativeFileStore`.
   Its edition chooser, X68000 setup and save-copy tools stay game code, exposed as tools.
 
-A migration should bump the pins to 0.27.0 in a branch of that game, build against copied
+A migration should bump the pins to 0.29.0 in a branch of that game, build against copied
 fixtures, prove that settings, save and token paths are unchanged, and replace the released
 launcher only when the owner asks.
 

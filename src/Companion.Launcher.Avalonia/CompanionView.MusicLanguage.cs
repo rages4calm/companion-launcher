@@ -60,11 +60,13 @@ public sealed partial class CompanionView
         finally { item.Dispose(); }
     }
 
-    async Task OpenPageAsync(Uri page)
+    async Task<bool> OpenPageAsync(Uri page)
     {
-        if (OpenWebPage is not null) { OpenWebPage(page); return; }
+        if (OpenWebPage is not null) { OpenWebPage(page); return true; }
         var launcher = TopLevel.GetTopLevel(this)?.Launcher;
-        if (launcher is null || !await launcher.LaunchUriAsync(page)) Notify(TrF($"Could not open the browser. The page is {page.AbsoluteUri}"));
+        if (launcher is not null && await launcher.LaunchUriAsync(page)) return true;
+        Notify(TrF($"Could not open the browser. The page is {page.AbsoluteUri}"));
+        return false;
     }
 
     // ---------- music ----------

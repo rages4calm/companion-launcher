@@ -17,6 +17,19 @@ public sealed class AndroidActivityLaunchService : IGameLaunchService
     {
         if (!typeof(Activity).IsAssignableFrom(gameActivity) || gameActivity == owner.GetType()) throw new ArgumentException("Choose a separate game Activity type.");
         this.owner = owner; this.gameActivity = gameActivity; this.route = route;
+        Companion.Launcher.Updates.UpdateEnvironment.InstalledVersion ??= InstalledVersion(owner);
+    }
+
+    /// <summary>The version name of the installed app (<c>ApplicationDisplayVersion</c>), which the updater compares.</summary>
+    static string? InstalledVersion(Activity owner)
+    {
+        try
+        {
+#pragma warning disable CA1422 // The newer overload needs Android 13.
+            return owner.PackageName is { } name ? owner.PackageManager?.GetPackageInfo(name, (global::Android.Content.PM.PackageInfoFlags)0)?.VersionName : null;
+#pragma warning restore CA1422
+        }
+        catch (global::Android.Content.PM.PackageManager.NameNotFoundException) { return null; }
     }
 
     public Task RunAsync(LaunchPlan plan, CancellationToken cancellationToken = default)

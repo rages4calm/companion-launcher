@@ -194,7 +194,7 @@ public static class UpdateInstaller
     /// <summary>Why this launcher cannot update itself, or null when it can.</summary>
     public static string? CannotSelfUpdateReason(IUpdatableGame game, string? platform)
     {
-        if (platform is null) return Tr("Self-update is not available on this platform.");
+        if (platform is null || UpdatePlatform.IsAndroid(platform)) return Tr("Self-update is not available on this platform.");
         if (!game.UpdateSource.AssetPatterns.ContainsKey(platform)) return TrF($"No {platform} builds are published for this game.");
         string install;
         try { install = Path.GetFullPath(game.InstallDirectory); }
