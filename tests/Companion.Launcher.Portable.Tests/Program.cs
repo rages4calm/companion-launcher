@@ -87,6 +87,7 @@ internal static class Program
         CompanionView.ReduceMotion = true;   // headless time does not run transitions; capture the settled stage
         Directory.CreateDirectory(output);
         if (args.Contains("--only-check")) { Console.WriteLine("Background checks passed: " + CheckProbe(output)); return 0; }
+        if (args.Contains("--tools-only")) { Console.WriteLine($"Tool checks passed: {SectionToolsProbe(output) + LongToolProbe(output)}"); return 0; }
         var languageChecks = LanguageTests(output);
         if (args.Contains("--language-only")) { Console.WriteLine($"Language checks passed: {languageChecks}"); return 0; }
         var adapter = new ProbeAdapter(Path.Combine(output, "data"));
@@ -155,6 +156,7 @@ internal static class Program
         checks += PadProbe(output);
         checks += AndroidInputProbe(output);
         checks += SectionToolsProbe(output);
+        checks += LongToolProbe(output);
         checks += CreditsProbe(output);
         checks += ConflictsProbe(output);
         checks += ShortScreenProbe(output);
@@ -598,6 +600,51 @@ internal static class Program
         return count;
     }
 
+    /// <summary>0.30.0: a page opens at its top and one built again stays where it was; a tool that reports its progress can be stopped.</summary>
+    static int LongToolProbe(string output)
+    {
+        var count = 0;
+        void Check(bool condition, string name) { if (!condition) throw new Exception("FAIL: " + name); count++; }
+        var adapter = new SectionToolsAdapter(Path.Combine(output, "long-tool"));
+        var view = new CompanionView(new LauncherController(adapter), new DesktopLaunchService(), null, new SimulatedControllerBackend());
+        var window = new Window { Width = 412, Height = 360, Content = view };   // a phone, and short: both pages have to scroll
+        window.Show(); Pump();
+        T Find<T>(string name) where T : Control => view.GetVisualDescendants().OfType<T>().Single(control => control.Name == name);
+        void Press(string name) { Find<Button>(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump(); }
+        void Wait(Func<bool> done, string name) { for (var i = 0; i < 1000 && !done(); i++) { Thread.Sleep(10); Pump(); } Check(done(), name); }
+        bool Says(string text) => view.GetVisualDescendants().OfType<TextBlock>().Any(block => block.Text == text);
+
+        view.Navigate("section:Multiworld"); Pump();
+        var scroll = Find<Control>("tool:long").GetVisualAncestors().OfType<ScrollViewer>().First();
+        scroll.Offset = new Vector(0, 240); Pump();
+        Check(scroll.Offset.Y == 240, "the page scrolls");
+        view.Navigate("section:Multiworld"); Pump();
+        Check(scroll.Offset.Y == 240, "a page that is built again stays where it was");
+        view.Navigate("tools"); Pump();
+        Check(scroll.Extent.Height > scroll.Viewport.Height + 40, "the other page is long enough to be scrolled too");
+        Check(scroll.Offset.Y == 0, "another page opens at its top");
+
+        Check(!Find<Button>("tool-stop:make").IsVisible, "no Stop button while nothing runs");
+        window.Height = 760; Find<Button>("tool-run:make").Focus(); Pump();
+        Press("tool-run:make");
+        Check(!Find<Button>("tool-stop:make").IsVisible && !Find<Button>("tool-run:loose").IsEnabled, "one tool at a time, and no Stop button for one that says nothing about its progress");
+        adapter.Report.SetResult();
+        Wait(() => Find<Button>("tool-stop:make").IsVisible, "a tool that reports its progress can be stopped");
+        Check(!Find<Button>("tool-run:make").IsEnabled && !Find<Button>("tool-stop:loose").IsVisible, "only the tool at work has the button");
+        Check(Find<Button>("tool-stop:make").IsFocused, "a controller that was on Open is on Stop now");
+        using (var image = window.CaptureRenderedFrame()!) image.Save(Path.Combine(output, "tool-stop.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+        view.Navigate("section:Multiworld"); Pump(); view.Navigate("tools"); Pump();
+        Check(Find<Button>("tool-stop:make") is { IsVisible: true, IsEnabled: true }, "the button is still there after looking at another page");
+        Press("tool-stop:make");
+        Check(adapter.Stopped && !Find<Button>("tool-stop:make").IsEnabled && (string?)Find<Button>("tool-stop:make").Content == "Stopping…", "it is asked to stop once, and the button says so");
+        adapter.End.SetResult();
+        Wait(() => Says("Make the pictures was cancelled."), "the launcher says that it was stopped");
+        Check(!Find<Button>("tool-stop:make").IsVisible && Find<Button>("tool-run:make").IsEnabled && Find<Button>("tool-run:loose").IsEnabled, "it can be started again");
+        window.Close();
+        view.Shutdown();
+        return count;
+    }
+
     /// <summary>0.15.0 fixture: a "Multiworld" section with an intro and placed tools that report results. Synthetic only.</summary>
     sealed class SectionToolsAdapter(string dataRoot) : JsonGameAdapterBase(
         new GameDefinition("section-tools", "Section Tools Probe", "Synthetic.", new[]
@@ -617,7 +664,20 @@ internal static class Program
             new LauncherTool("test", "Test the connection", "Tries the room now.", async _ => { await Task.Yield(); return LauncherToolResult.Failure("Could not connect: wrong password"); },
                 RequiresCleanDraft: false, Section: "Multiworld") { After = "mw.host" },
             new LauncherTool("loose", "Loose tool", "No section, no result.", _ => Task.CompletedTask),
+            new LauncherTool("make", "Make the pictures", "Takes long.", Make),
         };
+        public TaskCompletionSource Report { get; } = new();
+        public TaskCompletionSource End { get; } = new();
+        public bool Stopped { get; private set; }
+        async Task<LauncherToolResult> Make(LauncherToolContext context)
+        {
+            using var stop = context.CancellationToken.Register(() => Stopped = true);
+            await Report.Task;
+            context.Progress?.Report(new OperationProgress("1 of 9", 0.1));
+            await End.Task;
+            context.CancellationToken.ThrowIfCancellationRequested();
+            return LauncherToolResult.Success("Made.");
+        }
         async Task<LauncherToolResult> Install(LauncherToolContext context)
         {
             await Task.Run(() => { Directory.CreateDirectory(InstallTarget); File.WriteAllText(Path.Combine(InstallTarget, "synthetic.world"), "synthetic"); }, context.CancellationToken);

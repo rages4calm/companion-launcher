@@ -69,6 +69,7 @@ public sealed partial class CompanionView
     {
         inputTimer.Stop();
         diagram = null; liveReadout = null;
+        toolCards.Clear();
         // A redraw of the same page keeps a pending "press again to confirm"; going elsewhere drops it.
         if (next != current) { confirmRestore = null; confirmMusicRemove = false; }
         // A re-render of the Controller page keeps an in-progress capture; leaving the page cancels it.
@@ -633,6 +634,12 @@ public sealed partial class CompanionView
     /// <summary>The last result of each tool, shown on its card until the launcher closes (0.15.0).</summary>
     readonly Dictionary<string, LauncherToolResult> toolResults = new(StringComparer.Ordinal);
 
+    /// <summary>The tool at work, and the same once it has reported progress: then it takes long, and its card gets a Stop button (0.30.0).</summary>
+    string? toolRunning, toolStops;
+    /// <summary>Brings the buttons of each card on view up to date with the tool at work.</summary>
+    readonly List<Action> toolCards = new();
+    void RefreshTools() { foreach (var show in toolCards.ToArray()) show(); }
+
     void AddToolCard(LauncherTool tool)
     {
         var words = new StackPanel { Spacing = 6 };
@@ -645,9 +652,22 @@ public sealed partial class CompanionView
             words.Children.Add(outcome);
         }
         var run = Button(Tr("Open"), "tool-run:" + tool.Id, () => _ = RunToolAsync(tool));
-        run.IsEnabled = toolOperation is null && !busy && !(tool.RequiresCleanDraft && controller.HasChanges);
         global::Avalonia.Automation.AutomationProperties.SetName(run, GameText(tool.Title));
-        words.Children.Add(run);
+        var stop = Button(Tr("Stop"), "tool-stop:" + tool.Id, () => { toolOperation?.Cancel(); RefreshTools(); });
+        void Show()
+        {
+            var stops = toolStops == tool.Id && toolOperation is not null;
+            var held = stops && !stop.IsVisible && run.IsFocused;   // the controller goes on to the new button
+            stop.IsVisible = stops;
+            stop.IsEnabled = toolOperation is not { IsCancellationRequested: true };
+            stop.Content = stop.IsEnabled ? Tr("Stop") : Tr("Stopping…");
+            if (held) stop.Focus(NavigationMethod.Directional);
+            run.IsEnabled = !stops && (toolOperation is null || toolRunning == tool.Id) && !busy && !(tool.RequiresCleanDraft && controller.HasChanges);
+        }
+        toolCards.Add(Show); Show();
+        var actions = new WrapPanel();
+        actions.Children.Add(run); actions.Children.Add(stop);
+        words.Children.Add(actions);
         var card = Card(words);
         card.Name = "tool:" + tool.Id;
         page.Children.Add(card);
@@ -657,7 +677,13 @@ public sealed partial class CompanionView
     {
         if (toolOperation is not null || (tool.RequiresCleanDraft && controller.HasChanges)) return;
         toolOperation = new CancellationTokenSource();
-        var gate = new ProgressGate<OperationProgress>(value => Notify(value.Detail));
+        toolRunning = tool.Id;
+        RefreshTools();
+        var gate = new ProgressGate<OperationProgress>(value =>
+        {
+            Notify(value.Detail);
+            if (toolStops is null) { toolStops = tool.Id; RefreshTools(); }
+        });
         try
         {
             var result = await tool.RunForResultAsync(new LauncherToolContext(controller.Profile, controller.Snapshot.Values, TopLevel.GetTopLevel(this), new Progress<OperationProgress>(value => Dispatcher.UIThread.Post(() => gate.Report(value))), toolOperation.Token));
@@ -672,7 +698,7 @@ public sealed partial class CompanionView
         }
         catch (OperationCanceledException) { gate.Close(); toolResults.Remove(tool.Id); Notify(TrF($"{GameText(tool.Title)} was cancelled.")); }
         catch (Exception error) { gate.Close(); toolResults[tool.Id] = LauncherToolResult.Failure(error.Message); Notify(error.Message, true); }
-        finally { gate.Close(); toolOperation.Dispose(); toolOperation = null; Navigate(current); }
+        finally { gate.Close(); toolOperation.Dispose(); toolOperation = null; toolRunning = toolStops = null; Navigate(current); }
     }
 
     /// <summary>Releases the controller backend and cancels network work. Hosts call this when the window closes.</summary>

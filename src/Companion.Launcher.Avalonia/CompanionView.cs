@@ -254,8 +254,15 @@ public sealed partial class CompanionView : UserControl
             else if (!BuildExtensionPage(id)) BuildOptions(id[8..]);
         }
         catch (Exception error) { page.Children.Add(Text(Tr("Could not open this page"), 22)); page.Children.Add(Text(error.Message)); Notify(error.Message); }
+        // A page opens at its top. One that is only built again (a setting changed, a tool ended) stays where the player was.
+        var now = reading is null ? id : $"{id}:{reading}:{readingPage}";
+        if (now != shownPage) pageScroll.Offset = default;
+        shownPage = now;
         Refresh(); UpdateResponsiveLayout();
     }
+
+    /// <summary>The page, or the page of a document, that is on view.</summary>
+    string? shownPage;
 
     void BuildPlay()
     {

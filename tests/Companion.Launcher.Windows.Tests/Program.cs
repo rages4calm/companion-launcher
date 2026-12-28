@@ -34,6 +34,12 @@ internal static class Program
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             if (args.Contains("--only-check")) { BackgroundChecks(Path.Combine(data, "check"), output); Console.WriteLine("Background checks passed: " + output); return 0; }
+            if (args.Contains("--tools-only"))
+            {
+                Console.WriteLine(JsonSerializer.Serialize(SectionToolsPage(Path.Combine(data, "section-tools"), output)));
+                Console.WriteLine(JsonSerializer.Serialize(LongTool(Path.Combine(data, "long-tool"), output)));
+                return 0;
+            }
             if (args.Contains("--scaling-only"))
             {
                 if (!args.Contains("--language-only")) foreach (var scale in new[] { 1f, 1.25f, 1.5f, 1.75f, 2f, 2.25f, 2.5f })
@@ -159,6 +165,7 @@ internal static class Program
             results.Add(ManyPages(Path.Combine(data, "many"), output));
             results.Add(JukeboxPage(Path.Combine(data, "jukebox"), output));
             results.Add(SectionToolsPage(Path.Combine(data, "section-tools"), output));
+            results.Add(LongTool(Path.Combine(data, "long-tool"), output));
             results.Add(CreditsPage(Path.Combine(data, "credits"), output));
             results.Add(ConflictingOptions(Path.Combine(data, "conflicts"), output));
             results.Add(BackgroundChecks(Path.Combine(data, "check"), output));
@@ -872,6 +879,44 @@ internal static class Program
         PumpUntil(() => VisibleStatus(form, "Loose tool finished."), "A tool without a result no longer says it finished.");
         form.Hide();
         return new { name = "section-tools", passed = true };
+    }
+
+    /// <summary>0.30.0: a tool that reports its progress takes long, so its card gets a Stop button.</summary>
+    private static object LongTool(string root, string output)
+    {
+        Directory.CreateDirectory(root);
+        var adapter = new SectionToolsAdapter(root);
+        using var form = new LauncherForm(new LauncherController(adapter)) { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-32000, -32000), Width = 1100, Height = 700 };
+        form.Show();
+        Application.DoEvents();
+        void Go(string page) { Navigation(form, page).PerformClick(); Application.DoEvents(); }
+        Button Find(string name) => Descendants(form).OfType<Button>().Single(button => button.Name == name);
+        Go("Tools");
+        Require(!Find("tool-stop:make").Visible, "There is a Stop button while nothing runs.");
+        Find("tool-run:make").Focus();
+        Find("tool-run:make").PerformClick();
+        Application.DoEvents();
+        Require(!Find("tool-stop:make").Visible && !Find("tool-run:loose").Enabled, "A second tool can be opened, or a tool that says nothing about its progress has a Stop button.");
+        adapter.Report.SetResult();
+        PumpUntil(() => Find("tool-stop:make").Visible, "A tool that reports its progress cannot be stopped.");
+        Require(!Find("tool-run:make").Enabled && !Find("tool-stop:loose").Visible, "Not only the tool at work has the Stop button.");
+        Require(form.ActiveControl == Find("tool-stop:make"), "A controller that was on Open is not on Stop now.");
+        Application.DoEvents();
+        var card = Descendants(form).Single(control => control.Name == "tool:make");
+        var stop = Find("tool-stop:make");
+        var place = card.RectangleToClient(stop.RectangleToScreen(stop.ClientRectangle));
+        Require(place.Top >= 0 && place.Left >= 0 && place.Bottom <= card.ClientSize.Height && place.Right <= card.ClientSize.Width, $"The Stop button is cut off on its card: {place} in {card.ClientSize}.");
+        Capture(form, Path.Combine(output, "tool-stop.png"));
+        Go("Multiworld");
+        Go("Tools");
+        Require(Find("tool-stop:make") is { Visible: true, Enabled: true }, "The Stop button is gone after looking at another page.");
+        Find("tool-stop:make").PerformClick();
+        Require(adapter.Stopped && !Find("tool-stop:make").Enabled && Find("tool-stop:make").Text == "Stopping…", "Stop does not stop the tool, or does not say so.");
+        adapter.End.SetResult();
+        PumpUntil(() => VisibleStatus(form, "was cancelled."), "The launcher does not say that the tool was stopped.");
+        Require(!Find("tool-stop:make").Visible && Find("tool-run:make").Enabled && Find("tool-run:loose").Enabled, "The tool cannot be started again.");
+        form.Hide();
+        return new { name = "long-tool", passed = true };
     }
 
     /// <summary>0.13.0: the Jukebox page plays the synthetic engine's tone stream (no music, no SDL: a test output).</summary>
@@ -1763,7 +1808,20 @@ internal sealed class SectionToolsAdapter(string dataRoot) : JsonGameAdapterBase
         new LauncherTool("test", "Test the connection", "Tries the room now.", async _ => { await Task.Yield(); return LauncherToolResult.Failure("Could not connect: wrong password"); },
             RequiresCleanDraft: false, Section: "Multiworld") { After = "mw.host" },
         new LauncherTool("loose", "Loose tool", "No section, no result.", _ => Task.CompletedTask),
+        new LauncherTool("make", "Make the pictures", "Takes long.", Make),
     };
+    public TaskCompletionSource Report { get; } = new();
+    public TaskCompletionSource End { get; } = new();
+    public bool Stopped { get; private set; }
+    private async Task<LauncherToolResult> Make(LauncherToolContext context)
+    {
+        using var stop = context.CancellationToken.Register(() => Stopped = true);
+        await Report.Task;
+        context.Progress?.Report(new OperationProgress("1 of 9", 0.1));
+        await End.Task;
+        context.CancellationToken.ThrowIfCancellationRequested();
+        return LauncherToolResult.Success("Made.");
+    }
     private async Task<LauncherToolResult> Install(LauncherToolContext context)
     {
         await Task.Run(() => { Directory.CreateDirectory(InstallTarget); File.WriteAllText(Path.Combine(InstallTarget, "synthetic.world"), "synthetic"); }, context.CancellationToken);

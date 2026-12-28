@@ -79,6 +79,7 @@ public sealed partial class LauncherForm
     private void LeavingPage()
     {
         diagramView = null;
+        toolCards.Clear();
         steamNote = null;
         stickReadout = null;
         inputTimer.Stop();
@@ -781,6 +782,12 @@ public sealed partial class LauncherForm
     /// <summary>The last result of each tool, shown on its card until the launcher closes (0.15.0).</summary>
     private readonly Dictionary<string, LauncherToolResult> toolResults = new(StringComparer.Ordinal);
 
+    /// <summary>The tool at work, and the same once it has reported progress: then it takes long, and its card gets a Stop button (0.30.0).</summary>
+    private string? toolRunning, toolStops;
+    /// <summary>Brings the buttons of each card on view up to date with the tool at work.</summary>
+    private readonly List<Action> toolCards = new();
+    private void RefreshTools() { foreach (var show in toolCards.ToArray()) show(); }
+
     private void AddToolCard(LauncherTool tool)
     {
         // The card grows to fit its title, description and last result (0.15.0; it was a fixed 92 pixels).
@@ -804,10 +811,28 @@ public sealed partial class LauncherForm
         var run = palette.Button(Tr("Open"), () => StartOnUi(() => RunToolAsync(tool)), width: 130);
         run.Name = "tool-run:" + tool.Id;
         run.AccessibleName = GameText(tool.Title);
-        run.Enabled = toolOperation is null && runningGames.Count == 0 && !(tool.RequiresCleanDraft && controller.HasChanges);
-        run.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-        card.Controls.Add(run, 1, 0);
-        card.SetRowSpan(run, 3);
+        // Under "Open", so that a double click on that one can never stop what it has just started.
+        var stop = palette.Button(Tr("Stop"), () => { toolOperation?.Cancel(); RefreshTools(); }, width: 130);
+        stop.Name = "tool-stop:" + tool.Id;
+        stop.AccessibleName = TrF($"Stop: {GameText(tool.Title)}");
+        var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty, BackColor = palette.Surface, Anchor = AnchorStyles.Top | AnchorStyles.Right };
+        buttons.Controls.Add(run);
+        buttons.Controls.Add(stop);
+        card.Controls.Add(buttons, 1, 0);
+        card.SetRowSpan(buttons, 3);
+        var stops = false;
+        void Show()
+        {
+            stops = toolStops == tool.Id && toolOperation is not null;
+            var held = stops && !stop.Visible && run.Focused;   // the controller goes on to the new button
+            stop.Visible = stops;
+            stop.Enabled = toolOperation is not { IsCancellationRequested: true };
+            stop.Text = stop.Enabled ? Tr("Stop") : Tr("Stopping…");
+            if (held) stop.Focus();
+            run.Enabled = !stops && (toolOperation is null || toolRunning == tool.Id) && runningGames.Count == 0 && !(tool.RequiresCleanDraft && controller.HasChanges);
+        }
+        Show();
+        toolCards.Add(() => { Show(); Fit(); });
         void Fit()
         {
             var width = Math.Max(Px(100), card.ClientSize.Width - card.Padding.Horizontal - Px(150 + 8));
@@ -815,7 +840,7 @@ public sealed partial class LauncherForm
             // The label's own wrapped size: it also breaks a long path that has no spaces, which a word-break measure misses.
             int Measure(Label label) => LauncherPalette.HeightOf(label, width) + label.Margin.Vertical;
             var words = Measure(title) + Measure(description) + (outcome.Visible ? Measure(outcome) : 0);
-            card.Height = Math.Max(Px(92), Math.Max(words, run.Height) + card.Padding.Vertical + Px(6));
+            card.Height = Math.Max(Px(92), Math.Max(words, run.Height + (stops ? stop.Height + stop.Margin.Vertical + run.Margin.Vertical : 0)) + card.Padding.Vertical + Px(6));
         }
         card.SizeChanged += (_, _) => Fit();
         Fit();
@@ -828,7 +853,13 @@ public sealed partial class LauncherForm
         toolOperation = new CancellationTokenSource();
         // Progress<T> posts each report; the gate drops the ones still queued when the tool ends, so a late
         // status line can never replace the outcome below.
-        var gate = new ProgressGate<OperationProgress>(value => Notify(value.Detail));
+        toolRunning = tool.Id;
+        RefreshTools();
+        var gate = new ProgressGate<OperationProgress>(value =>
+        {
+            Notify(value.Detail);
+            if (toolStops is null && !IsDisposed) { toolStops = tool.Id; RefreshTools(); }
+        });
         var progress = new Progress<OperationProgress>(gate.Report);
         try
         {
@@ -849,6 +880,7 @@ public sealed partial class LauncherForm
             gate.Close();
             toolOperation.Dispose();
             toolOperation = null;
+            toolRunning = toolStops = null;
             if (!IsDisposed) ShowPage(currentPage);
         }
     }

@@ -254,6 +254,8 @@
     "Volume": "Volume",
     "Play {0}": "Tocar {0}",
     "Stop": "Parar",
+    "Stop: {0}": "Parar: {0}",
+    "Stopping…": "Parando…",
     "Track {0} · starting…": "Faixa {0} · iniciando…",
     "Track {0} · {1}:{2:00}{3}": "Faixa {0} · {1}:{2:00}{3}",
     " · fading out": " · diminuindo",

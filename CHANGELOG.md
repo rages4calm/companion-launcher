@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.30.0
+
+(One line again: 0.29.0 brought the PlayStation parts to everyone.)
+- **A tool that takes long has a Stop button** on its card, in the Windows launcher and in the one for Linux and Android. Until now
+  the only way to stop one was to close the launcher. The button appears with the tool's first progress report, so a tool that is done
+  in a moment, or that only asks for a file, never shows it. It cancels the `CancellationToken` the tool already receives.
+- While a tool runs, the other tools' buttons are greyed out. Before, pressing one did nothing.
+- **Fixed: on Android and Linux a page opened as far down as the page before had been scrolled.** Each page now opens at its top, and so does
+  each page of a document. A page that is only built again, after a setting or a tool, stays where it was.
+
 ## 0.29.0
 
 - 0.28.0 (below) for the PlayStation line: Android finds updates, and the browser downloads them.

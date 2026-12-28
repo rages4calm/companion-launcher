@@ -721,6 +721,9 @@ private async Task<LauncherToolResult> TestAsync(LauncherToolContext context) =>
   failure, and in the status line, instead of "<Title> finished.". Each card keeps its last result while the launcher
   is open. A tool returning a plain `Task` still says "finished."; a thrown exception still shows as a failure (and
   now on the card too); cancelling clears the card. No message box is needed.
+- **Stop (0.30.0):** once a tool has reported progress (`context.Progress`), its card shows a **Stop** button that cancels
+  `context.CancellationToken`. So a tool that reports progress has to look at the token often, leave usable files behind, and end with
+  `OperationCanceledException`. A tool that reports nothing gets no button.
 - **Placement:** `Section` puts a tool on that section's page; `After = "<option id>"` puts it right after that
   option's row (several tools after one option keep their order). Without `After`, or with an option that is not on
   that page, it goes at the top, under the intro. A tool whose section has no settings page (Music, Language,
@@ -751,7 +754,7 @@ What they add on top of 0.2.0, and where it lands now:
 - **Settings.** Lagoon's native INI editor maps onto `IniDocument` plus `NativeFileStore`.
   Its edition chooser, X68000 setup and save-copy tools stay game code, exposed as tools.
 
-A migration should bump the pins to 0.29.0 in a branch of that game, build against copied
+A migration should bump the pins to 0.30.0 in a branch of that game, build against copied
 fixtures, prove that settings, save and token paths are unchanged, and replace the released
 launcher only when the owner asks.
 
