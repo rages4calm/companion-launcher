@@ -449,7 +449,8 @@ button, and the Updates page is there for every game that implements `IUpdatable
 its first release too. A check then says "You have the latest version (x.y.z)", "No releases
 published yet" (`UpdateCheck.PublishedReleases == 0`, also when GitHub answers 404), or that no
 release for this computer exists yet. `UpdateService.PlatformPublished` (the source names an asset for this computer) now only decides whether
-the quiet start-up check runs.
+the launcher checks by itself: at start, again after a failure (20 seconds, 2 and 10 minutes, then hourly), and every 3 hours
+while it stays open and no game runs (0.31.0). A shell of your own asks `QuietCheckDue` and then calls `QuietCheckAsync`.
 
 A copy that RecompLauncher installed is updated by RecompLauncher. The updater detects it from
 `RECOMPLAUNCHER=1` or a `recompdata` folder in the install (`UpdateService.ManagedByRecompLauncher`).
@@ -754,7 +755,7 @@ What they add on top of 0.2.0, and where it lands now:
 - **Settings.** Lagoon's native INI editor maps onto `IniDocument` plus `NativeFileStore`.
   Its edition chooser, X68000 setup and save-copy tools stay game code, exposed as tools.
 
-A migration should bump the pins to 0.30.0 in a branch of that game, build against copied
+A migration should bump the pins to 0.31.0 in a branch of that game, build against copied
 fixtures, prove that settings, save and token paths are unchanged, and replace the released
 launcher only when the owner asks.
 

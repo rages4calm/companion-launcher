@@ -1144,11 +1144,24 @@ internal static class Program
         { FeedOverride = new Uri(feed) };
         var adapter = new UpdatableProbeAdapter(Path.Combine(userData, "settings"), Path.Combine(AppContext.BaseDirectory, "Engine", "SampleEngine.exe"),
             source, Path.Combine(userData, "ui-probe"), install);
-        var service = new UpdateService(adapter, null, platform) { InstallOptions = new() { ShortcutDirectories = Array.Empty<string>() } };
+        var clock = DateTimeOffset.Now;
+        var service = new UpdateService(adapter, null, platform) { InstallOptions = new() { ShortcutDirectories = Array.Empty<string>() }, Now = () => clock };
+        File.Move(feed, feed + ".away");   // the first check fails, as before the network is up
         using var form = new LauncherForm(new LauncherController(adapter), service)
         { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-32000, -32000) };
         form.Show();
-        PumpUntil(() => Navigation(form, "Updates").Text.Contains("1.1.0"), "The start-up check did not announce the new version on the Updates button.");
+        PumpUntil(() => service.LastAutomaticCheck?.Error is not null, "The failed start-up check was not kept.");
+        Button Offer() => Descendants(form).OfType<Button>().Single(button => button.Name == "play.update");
+        Require(!Offer().Visible, "The Play page offered an update before one was found.");
+        File.Move(feed + ".away", feed);
+        clock = clock.AddSeconds(20);
+        PumpUntil(() => Navigation(form, "Updates").Text.Contains("1.1.0"), "The second try did not announce the new version on the Updates button.");
+        Require(Offer().Visible && Offer().Text == "Version 1.1.0 is available", "The Play page does not offer the new version.");
+        Capture(form, Path.Combine(output, "play-update.png"));
+        Offer().PerformClick();
+        Require(Descendants(form).OfType<Label>().Any(label => label.Name == "update.automatic" && label.Text.Contains("found version 1.1.0")), "The Updates page does not say when the launcher checked.");
+        Navigation(form, "Play").PerformClick();
+        Require(Offer().Visible, "The update button was gone after leaving the Play page.");
         Navigation(form, "Updates").PerformClick();
         Require(Descendants(form).OfType<TextBox>().Single(box => box.Name == "update.notes").Text.Contains("Synthetic notes"), "Release notes were not shown.");
         var optOut = Descendants(form).OfType<CheckBox>().Single(box => box.Name == "update.check-on-start");
@@ -1165,6 +1178,8 @@ internal static class Program
         Require(File.ReadAllText(Path.Combine(install, "Probe.Companion.exe")) == "old launcher" && Hash(save) == saveHash, "The previous version or player data changed.");
         Require(VisibleStatus(form, "Installed and verified 1.1.0"), "The install result was not shown.");
         Capture(form, Path.Combine(output, "updates-installed.png"));
+        Navigation(form, "Play").PerformClick();
+        Require(!Offer().Visible, "The Play page still offers a version that is installed.");
         form.Hide();
         service.Dispose();
 
@@ -1411,6 +1426,9 @@ internal static class Program
         Directory.CreateDirectory(pack);
         foreach (var n in new[] { 1, 2, 4 }) { var track = new byte[64]; "MSU1"u8.CopyTo(track); File.WriteAllBytes(Path.Combine(pack, $"Synthetic Pack-{n}.pcm"), track); }
         Uri? opened = null;
+        var formThread = Environment.CurrentManagedThreadId;
+        var strayThread = 0;
+        foreach (var label in Descendants(form).OfType<Label>()) label.TextChanged += (_, _) => { if (Environment.CurrentManagedThreadId != formThread) strayThread++; };
         form.PickPath = kind => kind == "music-folder" ? pack : kind == "language-patch" ? Path.Combine(root, "testish.ips") : null;
         form.OpenWebPage = page => opened = page;
         Navigation(form, "Music").PerformClick();
@@ -1420,6 +1438,7 @@ internal static class Program
         Require(VisibleStatus(form, "Missing (original music plays): 3 Track 3"), "Missing tracks are not named.");
         Descendants(form).OfType<Button>().Single(button => button.Name == "music-pack-page:synthetic").PerformClick();
         Require(opened?.Host == "example.invalid" && VisibleStatus(form, "use Import ZIP"), "The download page did not open, or the note claims a download.");
+        Require(strayThread == 0, "The music import changed the window from another thread.");
         Capture(form, Path.Combine(output, "music.png"));
         Descendants(form).OfType<Button>().Single(button => button.Name == "music.remove").PerformClick();
         Require(!Directory.Exists(adapter.MusicDirectory(controller.Profile)), "Remove left the pack behind.");

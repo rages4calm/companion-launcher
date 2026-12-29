@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.31.0
+
+- **The launcher's own update check tries again.** It asked once at start and hid every error, so a network that was not up yet, or
+  one refusal by GitHub, meant no notice until the next start. (Players of the Breath of Fire III port reported that only the button
+  worked.) It now tries again after 20 seconds, 2 minutes, 10 minutes and then every hour, and asks every 3 hours while the launcher
+  stays open. It does not ask while a game runs.
+- **A new version shows on a button beside Play** ("Version 1.2.1 is available") that opens Updates and stays until that version is
+  installed or skipped. Before, the notice was a status line that the next message replaced, plus the sidebar link, which phones do not have.
+- The Updates page says when the launcher last checked by itself and what came of it, with the reason if it did not work.
+- **Fixed: a music import could close the Windows launcher.** Its progress messages were written to the window from another thread.
+- For other shells: `UpdateService.QuietCheckDue`, `LastAutomaticCheck` and `AutomaticCheckLine()`. Games change nothing.
+
 ## 0.30.0
 
 (One line again: 0.29.0 brought the PlayStation parts to everyone.)

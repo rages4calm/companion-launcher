@@ -122,9 +122,10 @@ public sealed partial class LauncherForm
         var game = (IMusicPackGame)controller.Adapter;
         musicOperation = new CancellationTokenSource();
         var gate = new ProgressGate<OperationProgress>(value => Notify(value.Detail));
+        var progress = new Progress<OperationProgress>(gate.Report);   // made here, not in the task: it reports on the thread that made it
         try
         {
-            var status = await Task.Run(() => MusicPackImporter.ImportAsync(game, controller.Profile, source, new Progress<OperationProgress>(gate.Report), musicOperation.Token));
+            var status = await Task.Run(() => MusicPackImporter.ImportAsync(game, controller.Profile, source, progress, musicOperation.Token));
             gate.Close();
             var known = game.KnownPacks.FirstOrDefault(p => p.Id == status.KnownPackId);
             Notify((known is not null ? TrF($"Recognised {known.Title}. ") : "") + status.Summary(game.Tracks.Count));

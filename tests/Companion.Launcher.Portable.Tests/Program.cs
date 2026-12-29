@@ -773,14 +773,29 @@ internal static class Program
                 ["browser_download_url"] = new Uri(zip).AbsoluteUri, ["digest"] = "sha256:" + Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(zip))).ToLowerInvariant() } } } }));
         var source = new UpdateSource("owner", "probe", new Dictionary<string, string> { [platform] = "probe-{version}-" + platform + ".zip" }, "probe-launcher") { FeedOverride = new Uri(feed) };
         var adapter = new UpdatableProbe(Path.Combine(userData, "settings"), source, Path.Combine(userData, "example-trail"), install);
-        using var service = new UpdateService(adapter, null, platform) { InstallOptions = new() { ShortcutDirectories = Array.Empty<string>() } };
+        var clock = DateTimeOffset.Now;
+        using var service = new UpdateService(adapter, null, platform) { InstallOptions = new() { ShortcutDirectories = Array.Empty<string>() }, Now = () => clock };
+        File.Move(feed, feed + ".away");   // the first check fails, as before the network is up
         var view = new CompanionView(new LauncherController(adapter), new DesktopLaunchService(), service);
         var window = new Window { Width = 1120, Height = 800, Content = view };
         window.Show(); Pump();
         T Control<T>(string name) where T : Avalonia.Controls.Control => window.GetVisualDescendants().OfType<T>().Single(control => control.Name == name);
         bool Has(string name) => window.GetVisualDescendants().OfType<Avalonia.Controls.Control>().Any(control => control.Name == name);
         void Click(string name) { Control<Button>(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump(); }
+        Until(() => service.LastAutomaticCheck?.Error is not null);
+        Check(!Control<Button>("play.update").IsVisible, "no update button before one is found");
+        File.Move(feed + ".away", feed);
+        view.CheckForUpdatesWhenDue(); Pump();
+        Check(service.LastAutomaticCheck!.Check is null, "not asked again at once");
+        clock = clock.AddSeconds(20);
+        view.CheckForUpdatesWhenDue();
         Until(() => Control<Button>("nav:updates").Content?.ToString()?.Contains("1.1.0") == true);
+        Check(Control<Button>("play.update") is { IsVisible: true } offer && offer.Content?.ToString() == "Version 1.1.0 is available", "the Play page offers the version the second try found");
+        using (var image = window.CaptureRenderedFrame()!) image.Save(Path.Combine(output, "desktop-play-update.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+        Click("play.update");
+        Check(view.CurrentPage == "updates" && Control<TextBlock>("update-automatic").Text!.Contains("found version 1.1.0"), "the button opens Updates, which says when the launcher checked");
+        view.Navigate("play"); Pump();
+        Check(Control<Button>("play.update").IsVisible, "the button is still there after leaving the page");
         Check(view.PageIds.Contains("updates"), "opted-in game shows the Updates page");
         view.Navigate("updates"); Pump();
         Check(Control<TextBlock>("update-notes").Text == "Synthetic portable notes", "release notes shown");
@@ -788,6 +803,9 @@ internal static class Program
         Check(!UpdatePreferences.Load(adapter.UpdateDataDirectory).CheckOnStart, "opt-out stored under the data root");
         Click("update-skip");
         Check(service.Preferences.SkippedVersion == "1.1.0" && !Has("update-skip"), "skip stored and the skip action withdrawn");
+        view.Navigate("play"); Pump();
+        Check(!Control<Button>("play.update").IsVisible, "a skipped version leaves the Play page");
+        view.Navigate("updates"); Pump();
         Click("update-install");
         Until(() => Has("update-restart"));
         var target = Path.Combine(root, "Games", "Probe", "v1.1.0");
@@ -818,7 +836,12 @@ internal static class Program
                 window = new Window { Width = 412, Height = 1100, Content = view };
                 window.Show(); Pump();
                 bool Says(string words) => window.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text?.Contains(words, StringComparison.Ordinal) == true);
-                if (declared) Until(() => Says("Version 1.1.0 is available"));
+                if (declared)
+                {
+                    Until(() => Control<Button>("play.update").IsVisible);
+                    using var play = window.CaptureRenderedFrame()!;
+                    play.Save(Path.Combine(output, "android-play-update.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+                }
                 view.Navigate("updates"); Pump();
                 if (!declared) { Click("update-check"); Until(() => Has("update-page")); }
                 Check(!Has("update-install") && !Says("beside this folder") && Says("installs it over this app"), "a phone is not told about version folders");

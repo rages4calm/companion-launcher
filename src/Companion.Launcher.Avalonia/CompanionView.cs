@@ -172,7 +172,10 @@ public sealed partial class CompanionView : UserControl
         Navigate("play");
         Notify(Tr("Changes save as soon as you make them."));
         InitializeChecks();
-        if (updates is not null) AttachedToVisualTree += (_, _) => { if (!updatesStarted) { updatesStarted = true; _ = StartUpdatesAsync(); } };
+        if (updates is null) return;
+        updateTimer.Tick += (_, _) => CheckForUpdatesWhenDue();
+        AttachedToVisualTree += (_, _) => { updateTimer.Start(); if (!updatesStarted) { updatesStarted = true; _ = StartUpdatesAsync(); } };
+        DetachedFromVisualTree += (_, _) => updateTimer.Stop();
     }
 
     static IBrush Brush(string value, string fallback) { try { return new SolidColorBrush(Color.Parse(value)); } catch (FormatException) { return new SolidColorBrush(Color.Parse(fallback)); } }
@@ -241,7 +244,7 @@ public sealed partial class CompanionView : UserControl
         current = id;
         navigation.SelectedIndex = pages.Keys.ToList().IndexOf(id);
         MarkRail(id);
-        page.Children.Clear(); editControls.Clear(); unavailable.Clear(); availability = null; languageShown = null; play = resume = null; updateDetail = null; updateProgress = null; fitStage = null;
+        page.Children.Clear(); editControls.Clear(); unavailable.Clear(); availability = null; languageShown = null; play = resume = playUpdate = null; updateAutomatic = null; updateDetail = null; updateProgress = null; fitStage = null;
         readerBitmap?.Dispose(); readerBitmap = null;
         if (id != "library") reading = null;
         try
@@ -293,6 +296,12 @@ public sealed partial class CompanionView : UserControl
         if (readiness.Ready || first is null) { play.Background = accent; play.Foreground = background; }
         actions.Children.Add(play);
         if (controller.Definition.CanResume) { resume = Button(Tr("Resume quick save"), "resume", () => _ = LaunchAsync(true)); resume.MinHeight = 50; actions.Children.Add(resume); }
+        if (updates is not null)
+        {
+            playUpdate = Button("", "play.update", () => Navigate("updates")); playUpdate.MinHeight = 50;
+            actions.Children.Add(playUpdate);
+            ShowUpdateNotice();
+        }
         foot.Children.Add(actions);
         page.Children.Add(BuildStage(readiness, foot));
         AddPlayChoices(readiness);
@@ -480,12 +489,49 @@ public sealed partial class CompanionView : UserControl
                     : TrF($"Updated to {finished.Version}. Your settings and saves came along."));
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-        var quiet = await service.QuietCheckAsync();
-        if (quiet?.Latest is not { } latest) return;
-        updateCheck ??= quiet;
-        foreach (var button in rail.Children.OfType<Button>().Where(button => button.Name == "nav:updates")) { announced = latest.Version.ToString(); button.Content = UpdatesTitle(); }
+        await QuietUpdateCheckAsync();
+    }
+
+    readonly DispatcherTimer updateTimer = new() { Interval = TimeSpan.FromSeconds(5) };
+    bool quietCheckRunning;
+    Button? playUpdate;
+    TextBlock? updateAutomatic;
+
+    /// <summary>The launcher's own check (0.31.0): at start, again after a failure, and every few hours while no game runs.
+    /// A timer calls this; it does nothing until <see cref="UpdateService.QuietCheckDue"/>.</summary>
+    public void CheckForUpdatesWhenDue()
+    {
+        if (updates is null || !updatesStarted || quietCheckRunning || busy || updateOperation is not null || updateInstalled is not null) return;
+        if (updates.QuietCheckDue) _ = QuietUpdateCheckAsync();
+    }
+
+    async Task QuietUpdateCheckAsync()
+    {
+        if (quietCheckRunning) return;
+        quietCheckRunning = true;
+        UpdateCheck? quiet;
+        try { quiet = await updates!.QuietCheckAsync(); }
+        finally { quietCheckRunning = false; }
+        if (updateAutomatic is not null) updateAutomatic.Text = updates.AutomaticCheckLine() ?? "";
+        if (quiet?.Latest is not { } latest || updateOperation is not null || updateInstalled is not null) return;
+        if (updateCheck?.Latest is { } known && known.Version >= latest.Version) { ShowUpdateNotice(); return; }   // already said
+        updateCheck = quiet;
+        ShowUpdateNotice();
         if (current == "updates") Navigate("updates");
         else Notify(TrF($"Version {latest.Version} is available. Open Updates to read what's new."));
+    }
+
+    /// <summary>The lasting signs of a new version: the sidebar link and the button beside Play (the only one on a phone,
+    /// which has no sidebar). They go when it is installed or skipped.</summary>
+    void ShowUpdateNotice()
+    {
+        var latest = updateInstalled is null && updateCheck is { IsNewer: true, Latest: { } found } && !updates!.IsSkipped(found) ? found : null;
+        announced = latest?.Version.ToString();
+        foreach (var button in rail.Children.OfType<Button>().Where(button => button.Name == "nav:updates")) button.Content = UpdatesTitle();
+        if (playUpdate is null) return;
+        playUpdate.Content = latest is null ? "" : TrF($"Version {latest.Version} is available");
+        playUpdate.IsVisible = latest is not null;
+        fitStage?.Invoke();
     }
 
     string? InstallBlockedReason()
@@ -564,9 +610,12 @@ public sealed partial class CompanionView : UserControl
         page.Children.Add(actions);
         page.Children.Add(LabeledSwitch("update-check-on-start", Tr("Check for updates when the launcher starts"), service.Preferences.CheckOnStart, on =>
         {
-            try { service.SetCheckOnStart(on); Notify(on ? Tr("The launcher will check for updates when it starts.") : Tr("The launcher will not check for updates on its own.")); }
+            try { service.SetCheckOnStart(on); if (updateAutomatic is not null) updateAutomatic.Text = service.AutomaticCheckLine() ?? ""; Notify(on ? Tr("The launcher will check for updates when it starts.") : Tr("The launcher will not check for updates on its own.")); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Notify(TrF($"Could not save that choice: {error.Message}"), true); }
         }));
+        updateAutomatic = Text(service.AutomaticCheckLine() ?? "", 13, muted);
+        updateAutomatic.Name = "update-automatic";
+        page.Children.Add(updateAutomatic);
         page.Children.Add(Text(service.OpensInBrowser
             ? Tr("Your browser downloads the new version, and Android installs it over this app. Do not remove this app first: your settings and saves stay only if the new version is installed over it.")
             : Tr("Updates install beside this folder as a new version folder. Your settings and saves stay in your user data folder and are never deleted, and this version stays in place as a fallback. Downloads are refused unless they match their published SHA-256 checksum."), 13, muted));
@@ -607,6 +656,7 @@ public sealed partial class CompanionView : UserControl
     {
         if (updateDetail is not null) updateDetail.Text = Tr("Checking for a newer version…");
         updateCheck = await updates!.CheckAsync(token);
+        ShowUpdateNotice();
         updateMessage = !updateCheck.IsNewer ? UpdateSummary(updateCheck)
             : updates.OpensInBrowser ? Tr("Read what's new, then choose Download in the browser.") : Tr("Read what's new, then choose Download and install.");
     });
@@ -626,6 +676,7 @@ public sealed partial class CompanionView : UserControl
                     : value is { Phase: "Carrying your files", Total: > 1 } ? TrF($"Carrying your files · {value.Done:N0} of {value.Total:N0}") : Tr(value.Phase) + "…";
             }));
             updateInstalled = await updates!.DownloadAndInstallAsync(release, progress, token);
+            ShowUpdateNotice();
             updateMessage = TrF($"Installed and verified {release.Version} in {updateInstalled.NewDirectory}. {string.Join(" ", updateInstalled.Warnings)}").Trim();
         });
     }
@@ -636,7 +687,7 @@ public sealed partial class CompanionView : UserControl
         try
         {
             updates!.SkipVersion(latest.Version);
-            foreach (var button in rail.Children.OfType<Button>().Where(button => button.Name == "nav:updates")) { announced = null; button.Content = UpdatesTitle(); }
+            ShowUpdateNotice();
             updateMessage = TrF($"Version {latest.Version} will not be announced at start-up. A later version will be.");
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { updateMessage = TrF($"Could not save that choice: {error.Message}"); }

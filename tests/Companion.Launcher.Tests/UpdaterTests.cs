@@ -446,6 +446,7 @@ internal static class UpdaterTests
         var offline = new FakeHandler { Offline = true };
         using var quiet = new UpdateService(new FakeGame(env.Install, Path.Combine(env.Root, "fresh-prefs"), "1.0.0", run.Game.UpdateSource), offline, Platform);
         Check(await quiet.QuietCheckAsync() is null, "offline start-up check is silent");
+        await RetriesByItself(env, run);
         using var android = new UpdateService(run.Game, new FakeHandler(), null);
         Check(!android.PlatformPublished && android.CannotInstallReason is not null && (await android.CheckAsync()).Latest is null, "no self-update on an unknown platform");
         var dev = new FakeGame(Path.Combine(env.Root, "bin-debug"), env.UserDataUpdates, "1.0.0", run.Game.UpdateSource);
@@ -467,6 +468,39 @@ internal static class UpdaterTests
         using var unmanaged = new UpdateService(new FakeGame(env.Install, Path.Combine(env.Root, "managed-prefs"), "1.0.0", run.Game.UpdateSource), managedHandler, Platform)
             { EnvironmentVariable = _ => null };
         Check(!unmanaged.ManagedByRecompLauncher && (await unmanaged.QuietCheckAsync())?.Latest is not null, "the same copy started on its own still checks");
+    }
+
+    /// <summary>0.31.0: a failed start-up check is kept, tried again at growing intervals, and repeated every 3 hours.</summary>
+    private static async Task RetriesByItself(Env env, Run run)
+    {
+        var clock = new DateTimeOffset(2026, 1, 2, 12, 0, 0, TimeSpan.Zero);
+        var handler = new FakeHandler { Offline = true };
+        handler.Add(run.Game.UpdateSource.FeedUri, run.Handler.Text(run.Game.UpdateSource.FeedUri));
+        using var service = new UpdateService(new FakeGame(env.Install, Path.Combine(env.Root, "retry-prefs"), "1.0.0", run.Game.UpdateSource), handler, Platform)
+            { Now = () => clock, EnvironmentVariable = _ => null };
+        Check(service.QuietCheckDue && service.LastAutomaticCheck is null && service.AutomaticCheckLine()!.Contains("not checked by itself yet", StringComparison.Ordinal), "a check is due at start");
+        foreach (var wait in new[] { 20, 120, 600, 3600, 3600 })
+        {
+            Check(await service.QuietCheckAsync() is null && service.LastAutomaticCheck is { Check: null, Error.Length: > 0 }, "a failed check is kept, not thrown");
+            Check(service.AutomaticCheckLine()!.Contains("did not work: Could not reach the update server", StringComparison.Ordinal), "the Updates page can say why");
+            clock = clock.AddSeconds(wait - 1);
+            Check(!service.QuietCheckDue, $"not asked again before {wait} seconds");
+            clock = clock.AddSeconds(1);
+            Check(service.QuietCheckDue, $"asked again after {wait} seconds");
+        }
+        handler.Offline = false;
+        Check((await service.QuietCheckAsync())?.Latest?.Version.ToString() == "1.3.0", "the retry finds the release once the network is there");
+        Check(service.LastAutomaticCheck is { Error: null } && service.AutomaticCheckLine()!.Contains("found version 1.3.0", StringComparison.Ordinal), "and says what it found");
+        clock = clock.AddHours(3).AddSeconds(-1);
+        Check(!service.QuietCheckDue, "no more requests for 3 hours");
+        clock = clock.AddSeconds(1);
+        Check(service.QuietCheckDue, "an open launcher asks again after 3 hours");
+        handler.Offline = true;
+        await service.QuietCheckAsync();
+        clock = clock.AddSeconds(20);
+        Check(service.QuietCheckDue, "the short waits start over after a success");
+        service.SetCheckOnStart(false);
+        Check(!service.QuietCheckDue && service.AutomaticCheckLine() is null, "nothing is due after opting out");
     }
 
     // ---------- file feed (shell tests use this) ----------
@@ -627,7 +661,7 @@ internal static class UpdaterTests
     {
         private readonly Dictionary<string, (byte[] Body, Uri? FinalUrl)> responses = new(StringComparer.Ordinal);
         public List<Uri> Requests { get; } = new();
-        public bool Offline { get; init; }
+        public bool Offline { get; set; }
         public void Add(Uri url, string text) => Add(url, Encoding.UTF8.GetBytes(text));
         public void Add(Uri url, byte[] body) => responses[url.AbsoluteUri] = (body, null);
         public void Redirect(Uri url, Uri final, byte[] body) => responses[url.AbsoluteUri] = (body, final);

@@ -226,7 +226,7 @@ public sealed partial class LauncherForm : Form
         }
         ShowPage("play");
         Notify(Tr("Changes save as soon as you make them."));
-        gameTimer.Tick += (_, _) => RefreshRunningGames();
+        gameTimer.Tick += (_, _) => { RefreshRunningGames(); CheckForUpdatesWhenDue(); };
         gameTimer.Start();
         FormClosing += HandleClosing;
         Activated += (_, _) => ReloadAfterExternalChange();
@@ -306,7 +306,8 @@ public sealed partial class LauncherForm : Form
         page.SuspendLayout();
         foreach (var control in page.Controls.Cast<Control>().ToArray()) control.Dispose();
         page.Controls.Clear();
-        playButton = resumeButton = null;
+        playButton = resumeButton = playUpdateButton = null;
+        updateAutomatic = null;
         stage = null;
         readinessLabel = null;
         LeavingPage();
@@ -432,6 +433,15 @@ public sealed partial class LauncherForm : Form
             resumeButton = palette.Button(Tr("Resume quick save"), () => Launch(true), width: 208);
             resumeButton.Height = Px(52);
             actions.Controls.Add(resumeButton);
+        }
+        if (updates is not null)
+        {
+            playUpdateButton = palette.Button("", () => ShowPage("updates"), width: 208);
+            playUpdateButton.Name = "play.update";
+            playUpdateButton.Height = Px(52);
+            playUpdateButton.Visible = false;
+            actions.Controls.Add(playUpdateButton);
+            ShowUpdateNotice();
         }
         if (readiness is not null) AddPlayChoices(readiness);
         var profileDetails = new[]
@@ -678,17 +688,53 @@ public sealed partial class LauncherForm : Form
                     : TrF($"Updated to {finished.Version}. Your settings and saves came along."));
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-        var quiet = await service.QuietCheckAsync();
-        if (quiet?.Latest is not { } latest || IsDisposed) return;
-        updateCheck ??= quiet;
-        if (navigationButtons.TryGetValue("updates", out var button))
-        {
-            announced = latest.Version.ToString();
-            button.Text = UpdatesTitle();
-            button.AccessibleDescription = TrF($"Version {latest.Version} is available");
-        }
+        watchingUpdates = true;
+        await QuietUpdateCheckAsync();
+    }
+
+    private bool watchingUpdates, quietCheckRunning;
+    private Button? playUpdateButton;
+    private Label? updateAutomatic;
+
+    /// <summary>The launcher's own check (0.31.0): at start, again after a failure, and every few hours while no game runs.</summary>
+    private void CheckForUpdatesWhenDue()
+    {
+        if (!watchingUpdates || quietCheckRunning || runningGames.Count > 0 || setupCancellation is not null || updateOperation is not null || updateInstalled is not null) return;
+        if (updates!.QuietCheckDue) StartOnUi(QuietUpdateCheckAsync);
+    }
+
+    private async Task QuietUpdateCheckAsync()
+    {
+        if (quietCheckRunning) return;
+        quietCheckRunning = true;
+        UpdateCheck? quiet;
+        try { quiet = await updates!.QuietCheckAsync(); }
+        finally { quietCheckRunning = false; }
+        if (IsDisposed) return;
+        if (updateAutomatic is not null) updateAutomatic.Text = updates.AutomaticCheckLine() ?? "";
+        if (quiet?.Latest is not { } latest || updateOperation is not null || updateInstalled is not null) return;
+        if (updateCheck?.Latest is { } known && known.Version >= latest.Version) { ShowUpdateNotice(); return; }   // already said
+        updateCheck = quiet;
+        ShowUpdateNotice();
         if (currentPage == "updates") ShowPage("updates");
         else if (status.ForeColor != palette.Error) Notify(TrF($"Version {latest.Version} is available. Open Updates to read what's new."));
+    }
+
+    /// <summary>The lasting signs of a new version: the sidebar link and the button beside Play. They go when it is installed or skipped.</summary>
+    private void ShowUpdateNotice()
+    {
+        var latest = updateInstalled is null && updateCheck is { IsNewer: true, Latest: { } found } && !updates!.IsSkipped(found) ? found : null;
+        announced = latest?.Version.ToString();
+        var words = latest is null ? "" : TrF($"Version {latest.Version} is available");
+        if (navigationButtons.TryGetValue("updates", out var button))
+        {
+            button.Text = UpdatesTitle();
+            button.AccessibleDescription = words;
+        }
+        if (playUpdateButton is null) return;
+        if (latest is not null) palette.Relabel(playUpdateButton, words, 208);
+        playUpdateButton.Visible = latest is not null;
+        ResizePage();   // the stage grows if the button needs a line of its own
     }
 
     private bool CanInstallUpdate(out string? reason)
@@ -764,9 +810,12 @@ public sealed partial class LauncherForm : Form
         }
         page.Controls.Add(LabeledSwitch("update.check-on-start", Tr("Check for updates when the launcher starts"), service.Preferences.CheckOnStart, on =>
         {
-            try { service.SetCheckOnStart(on); Notify(on ? Tr("The launcher will check for updates when it starts.") : Tr("The launcher will not check for updates on its own.")); }
+            try { service.SetCheckOnStart(on); if (updateAutomatic is not null) updateAutomatic.Text = service.AutomaticCheckLine() ?? ""; Notify(on ? Tr("The launcher will check for updates when it starts.") : Tr("The launcher will not check for updates on its own.")); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Notify(TrF($"Could not save that choice: {error.Message}"), true); }
         }, Pad(0, 8, 0, 6)));
+        updateAutomatic = palette.Label(service.AutomaticCheckLine() ?? "", 10, palette.Muted);
+        updateAutomatic.Name = "update.automatic";
+        page.Controls.Add(updateAutomatic);
         page.Controls.Add(palette.Label(Tr("Updates install beside this folder as a new version folder. Your settings and saves stay in your user data folder and are never deleted, and this version stays in place as a fallback. Downloads are refused unless they match their published SHA-256 checksum."), 10, palette.Muted));
     }
 
@@ -802,6 +851,7 @@ public sealed partial class LauncherForm : Form
         if (updateProgress is not null) updateProgress.Style = ProgressBarStyle.Marquee;
         if (updateDetail is not null) updateDetail.Text = Tr("Checking for a newer version…");
         updateCheck = await updates!.CheckAsync(token);
+        ShowUpdateNotice();
         SetUpdateMessage(updateCheck.IsNewer ? Tr("Read what's new, then choose Download and install.") : updateCheck.Latest is not null ? Tr("Nothing to do.") : updateCheck.PublishedReleases == 0 ? Tr("No releases published yet.") : Tr("No release for this computer has been published yet."), false);
     });
 
@@ -820,6 +870,7 @@ public sealed partial class LauncherForm : Form
                     : value is { Phase: "Carrying your files", Total: > 1 } ? TrF($"Carrying your files · {value.Done:N0} of {value.Total:N0}") : Tr(value.Phase) + "…";
             });
             updateInstalled = await updates!.DownloadAndInstallAsync(release, progress, token);
+            ShowUpdateNotice();
             var shortcuts = updateInstalled.Shortcuts.Count == 0 ? "" : updateInstalled.Shortcuts.Count == 1 ? Tr(" Updated 1 shortcut.") : TrF($" Updated {updateInstalled.Shortcuts.Count} shortcuts.");
             SetUpdateMessage(TrF($"Installed and verified {release.Version} in {updateInstalled.NewDirectory}.{shortcuts} {string.Join(" ", updateInstalled.Warnings)}").Trim(), false);
         });
@@ -831,8 +882,7 @@ public sealed partial class LauncherForm : Form
         try
         {
             updates!.SkipVersion(latest.Version);
-            announced = null;
-            if (navigationButtons.TryGetValue("updates", out var button)) button.Text = UpdatesTitle();
+            ShowUpdateNotice();
             SetUpdateMessage(TrF($"Version {latest.Version} will not be announced at start-up. A later version will be."), false);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { SetUpdateMessage(TrF($"Could not save that choice: {error.Message}"), true); }

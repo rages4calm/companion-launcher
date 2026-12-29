@@ -35,6 +35,9 @@ public sealed record UpdatePreferences(bool CheckOnStart, string? SkippedVersion
     }
 }
 
+/// <summary>What came of the launcher's last own check: the release list's answer, or why there was none.</summary>
+public sealed record AutomaticCheck(DateTimeOffset At, UpdateCheck? Check, string? Error);
+
 /// <summary>
 /// What a shell needs: check (manually or quietly at start), skip, opt out, download + verify + install, and the
 /// new version's first-start report. Never installs without an explicit call from the player's action.
@@ -112,24 +115,65 @@ public sealed class UpdateService : IDisposable
         // Asked by the player even where this platform has no builds yet: the answer is then "nothing for this computer".
         if (Platform is null) return new(CurrentVersion, null);
         var (latest, published) = await client.FetchAsync(Platform, cancel).ConfigureAwait(false);
+        failures = 0;
+        nextQuietCheck = Now() + BetweenChecks;
         return new(CurrentVersion, latest) { PublishedReleases = published };
+    }
+
+    // ---------- the launcher's own check (0.31.0: tried again after a failure, and again while the launcher stays open) ----------
+
+    private static readonly TimeSpan[] AfterFailure = { TimeSpan.FromSeconds(20), TimeSpan.FromMinutes(2), TimeSpan.FromMinutes(10), TimeSpan.FromHours(1) };
+    private static readonly TimeSpan BetweenChecks = TimeSpan.FromHours(3);
+    private int failures;
+    private DateTimeOffset nextQuietCheck = DateTimeOffset.MinValue;
+
+    /// <summary>The clock (tests replace it). Wall time, so a computer that slept checks soon after it wakes.</summary>
+    public Func<DateTimeOffset> Now { get; init; } = () => DateTimeOffset.Now;
+
+    /// <summary>The last check the launcher made by itself, or null before the first one ends.</summary>
+    public AutomaticCheck? LastAutomaticCheck { get; private set; }
+
+    /// <summary>Whether this copy checks by itself: the player's choice, a declared package, and a version to compare with.</summary>
+    // An Android app that does not know its own version would announce the one it already is at every start.
+    private bool ChecksItself => Preferences.CheckOnStart && PlatformPublished && !ManagedByRecompLauncher && !(OpensInBrowser && CurrentVersion is null);
+
+    /// <summary>True when a shell should call <see cref="QuietCheckAsync"/>: at start, 20 seconds, 2 minutes, 10 minutes and
+    /// then every hour after failures, and every 3 hours otherwise. Shells ask often, and not while a game runs.</summary>
+    public bool QuietCheckDue => Now() >= nextQuietCheck && ChecksItself;
+
+    /// <summary>One line for the Updates page about the launcher's own check, or null when there is nothing to say.</summary>
+    public string? AutomaticCheckLine()
+    {
+        if (!Preferences.CheckOnStart || !PlatformPublished || ManagedByRecompLauncher) return null;
+        if (!ChecksItself) return Tr("This app does not know its own version, so it does not check by itself.");
+        if (LastAutomaticCheck is not { } last) return Tr("The launcher has not checked by itself yet.");
+        var time = last.At.ToString(last.At.Date == Now().Date ? "t" : "g", System.Globalization.CultureInfo.CurrentCulture);
+        return last.Error is { } error ? TrF($"The launcher's own check at {time} did not work: {error}")
+            : last.Check is { IsNewer: true, Latest: { } latest } ? TrF($"The launcher checked by itself at {time} and found version {latest.Version}.")
+            : TrF($"The launcher checked by itself at {time} and found nothing newer.");
     }
 
     /// <summary>
     /// The start-up check: returns a newer, not-skipped release, or null. Does nothing (no request at all) when the
-    /// player opted out. Errors are swallowed: offline or rate-limited simply means no notice.
+    /// player opted out. An error does not reach the caller: it is kept in <see cref="LastAutomaticCheck"/>, and
+    /// <see cref="QuietCheckDue"/> says when to try again.
     /// </summary>
     public async Task<UpdateCheck?> QuietCheckAsync(CancellationToken cancel = default)
     {
-        if (!Preferences.CheckOnStart || !PlatformPublished || ManagedByRecompLauncher) return null;
-        // An app that does not know its own version would announce the one it already is at every start.
-        if (OpensInBrowser && CurrentVersion is null) return null;
+        if (!ChecksItself) return null;
         try
         {
             var check = await CheckAsync(cancel).ConfigureAwait(false);
+            LastAutomaticCheck = new(Now(), check, null);
             return check.IsNewer && !IsSkipped(check.Latest!) ? check : null;
         }
-        catch (Exception error) when (error is UpdateException or IOException or HttpRequestException or OperationCanceledException) { return null; }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { return null; }
+        catch (Exception error)   // nobody waits for this check, so an error of any kind is kept for the Updates page
+        {
+            LastAutomaticCheck = new(Now(), null, error.Message);
+            nextQuietCheck = Now() + AfterFailure[Math.Min(failures++, AfterFailure.Length - 1)];
+            return null;
+        }
     }
 
     public bool IsSkipped(UpdateRelease release) =>
