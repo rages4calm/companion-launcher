@@ -127,9 +127,14 @@ var pidFile = Path.Combine(temporary, "child.pid");
 using (var cancellation = new CancellationTokenSource())
 {
     var pending = SetupProcessRunner.RunAsync(plan with { Arguments = new[] { "--wait", pidFile } }, cancellation.Token);
-    for (var n = 0; n < 100 && !File.Exists(pidFile); n++) await Task.Delay(20);
-    Check(File.Exists(pidFile), "cancellation fixture actually started");
-    var pid = int.Parse(File.ReadAllText(pidFile));
+    var pid = 0;
+    for (var n = 0; n < 500 && pid == 0; n++)
+    {
+        try { if (File.Exists(pidFile)) int.TryParse(File.ReadAllText(pidFile), out pid); }
+        catch (IOException) { }   // the child is still writing it
+        if (pid == 0) await Task.Delay(20);
+    }
+    Check(pid != 0, "cancellation fixture actually started");
     cancellation.Cancel();
     try { await pending; throw new Exception("FAIL cancelled child should throw"); } catch (OperationCanceledException) { checks++; }
     var alive = false;
